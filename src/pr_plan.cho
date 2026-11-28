@@ -1,0 +1,567 @@
+edition 9;
+module forge.pr_plan;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.gate_task;
+import forge.publish_plan;
+
+// What `forge company pr` and its worker agree on (docs/pr-publish.md): the refusal tags, the operator file's `github` object, the request bodies
+// of the GitHub API the worker sends through the operator's `fetch`, the reading of `fetch`'s envelope, the lines of `git diff-tree -z`, base64,
+// and the text of the pull request. Pure: no row beyond `heap`.
+
+pub fn rule_not_configured() -> [] &static [byte] {
+    return "pr-not-configured";
+}
+
+pub fn rule_not_published() -> [] &static [byte] {
+    return "pr-not-published";
+}
+
+pub fn rule_text_missing() -> [] &static [byte] {
+    return "pr-text-missing";
+}
+
+pub fn rule_worker_failed() -> [] &static [byte] {
+    return "pr-worker-failed";
+}
+
+pub fn rule_checkout_invalid() -> [] &static [byte] {
+    return "pr-checkout-invalid";
+}
+
+pub fn rule_commit_missing() -> [] &static [byte] {
+    return "pr-commit-missing";
+}
+
+pub fn rule_commit_unsupported() -> [] &static [byte] {
+    return "pr-commit-unsupported";
+}
+
+pub fn rule_file_too_large() -> [] &static [byte] {
+    return "pr-file-too-large";
+}
+
+pub fn rule_base_moved() -> [] &static [byte] {
+    return "pr-base-moved";
+}
+
+pub fn rule_branch_exists() -> [] &static [byte] {
+    return "pr-branch-exists";
+}
+
+pub fn rule_tree_mismatch() -> [] &static [byte] {
+    return "pr-tree-mismatch";
+}
+
+pub fn rule_fetch_failed() -> [] &static [byte] {
+    return "pr-fetch-failed";
+}
+
+pub fn rule_http_status() -> [] &static [byte] {
+    return "pr-http-status";
+}
+
+pub fn rule_answer_malformed() -> [] &static [byte] {
+    return "pr-answer-malformed";
+}
+
+// The tag a worker's reply names, if it is one of the worker's own; anything else is `pr-worker-failed` (a worker does not invent tags).
+pub fn worker_tag[&t](tag: &t [byte]) -> [] &static [byte] {
+    if bytes.equal(tag, rule_checkout_invalid()) {
+        return rule_checkout_invalid();
+    }
+    if bytes.equal(tag, rule_commit_missing()) {
+        return rule_commit_missing();
+    }
+    if bytes.equal(tag, rule_commit_unsupported()) {
+        return rule_commit_unsupported();
+    }
+    if bytes.equal(tag, rule_file_too_large()) {
+        return rule_file_too_large();
+    }
+    if bytes.equal(tag, rule_base_moved()) {
+        return rule_base_moved();
+    }
+    if bytes.equal(tag, rule_branch_exists()) {
+        return rule_branch_exists();
+    }
+    if bytes.equal(tag, rule_tree_mismatch()) {
+        return rule_tree_mismatch();
+    }
+    if bytes.equal(tag, rule_fetch_failed()) {
+        return rule_fetch_failed();
+    }
+    if bytes.equal(tag, rule_http_status()) {
+        return rule_http_status();
+    }
+    if bytes.equal(tag, rule_answer_malformed()) {
+        return rule_answer_malformed();
+    }
+    return rule_worker_failed();
+}
+
+// The largest request body the worker sends (cancho-fetch's `--max-request-bytes` ceiling), and the largest it sends without that flag.
+pub fn max_request() -> [] int {
+    return 1048576;
+}
+
+pub fn plain_request() -> [] int {
+    return 65536;
+}
+
+// At most this many changed paths in one commit.
+pub fn max_paths() -> [] int {
+    return 64;
+}
+
+// ---- the operator file's `github` --------------------------------------------------------------------------------------------------------
+
+fn keys_exact[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    let n = json.count(tp, node);
+    if n != 4 {
+        return false;
+    }
+    var k = node + 1;
+    var j = 0;
+    while j < n {
+        if json.string_plain(tp, k) == false {
+            return false;
+        }
+        let key = json.string_view(src, tp, k);
+        let known = bytes.equal(key, "fetch") || bytes.equal(key, "author_name") || bytes.equal(key, "author_email") || bytes.equal(key, "base");
+        if known == false {
+            return false;
+        }
+        k = json.skip(tp, k + 1);
+        j = j + 1;
+    }
+    return true;
+}
+
+fn plain_text[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] &s [byte] {
+    if node < 0 || json.is_string(tp, node) == false || json.string_plain(tp, node) == false {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, node);
+}
+
+// A name for a commit's author: 1 to 100 bytes, no control byte and none of `<>"\`.
+pub fn author_name_ok[&n](name: &n [byte]) -> [] bool {
+    if len(name) < 1 || len(name) > 100 {
+        return false;
+    }
+    var i = 0;
+    while i < len(name) {
+        let c = int_of(name[i]);
+        if c < 32 || c == 127 || c == 60 || c == 62 || c == 34 || c == 92 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// An address: 3 to 254 bytes, exactly one `@` neither first nor last, no blank, control byte or `<>"\`.
+pub fn author_email_ok[&e](email: &e [byte]) -> [] bool {
+    if len(email) < 3 || len(email) > 254 {
+        return false;
+    }
+    var at = 0 - 1;
+    var i = 0;
+    while i < len(email) {
+        let c = int_of(email[i]);
+        if c <= 32 || c == 127 || c == 60 || c == 62 || c == 34 || c == 92 {
+            return false;
+        }
+        if c == 64 {
+            if at >= 0 {
+                return false;
+            }
+            at = i;
+        }
+        i = i + 1;
+    }
+    return at > 0 && at < len(email) - 1;
+}
+
+// Why the `github` of the operator file is refused, or "" when there is none or it is of the shape (docs/pr-publish.md section 4).
+pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let node = json.get(src, tp, 0, "github");
+    if node < 0 {
+        return "";
+    }
+    if json.is_object(tp, node) == false || keys_exact(src, tp, node) == false {
+        return "github: not an object of exactly fetch, author_name, author_email and base";
+    }
+    let fetch = plain_text(src, tp, json.get(src, tp, node, "fetch"));
+    if len(fetch) < 2 || int_of(fetch[0]) != 47 || gate_task.path_ok(fetch) == false {
+        return "github.fetch: not an absolute path";
+    }
+    if author_name_ok(plain_text(src, tp, json.get(src, tp, node, "author_name"))) == false {
+        return "github.author_name: not 1 to 100 bytes with no control byte and none of <>\"\\";
+    }
+    if author_email_ok(plain_text(src, tp, json.get(src, tp, node, "author_email"))) == false {
+        return "github.author_email: not an address with one @";
+    }
+    if publish_plan.branch_ok(plain_text(src, tp, json.get(src, tp, node, "base"))) == false {
+        return "github.base: not a branch name";
+    }
+    return "";
+}
+
+pub fn ok[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return len(reason(src, tp)) == 0;
+}
+
+// The value of `name` in the operator file's `github` (a file `ok` took), or an empty slice.
+pub fn field[&s, &t](src: &s [byte], tp: &t [int], name: &static [byte]) -> [] &s [byte] {
+    return plain_text(src, tp, json.get(src, tp, json.get(src, tp, 0, "github"), name));
+}
+
+// ---- base64 (RFC 4648, with padding) ----------------------------------------------------------------------------------------------------
+
+fn b64_char(v: int) -> [] byte {
+    if v < 26 {
+        return byte_of(65 + v);
+    }
+    if v < 52 {
+        return byte_of(97 + v - 26);
+    }
+    if v < 62 {
+        return byte_of(48 + v - 52);
+    }
+    if v == 62 {
+        return byte_of(43);
+    }
+    return byte_of(47);
+}
+
+pub fn base64_len(n: int) -> [] int {
+    return (n + 2) / 3 * 4;
+}
+
+pub fn base64[&h, &d](heap: &!h Heap, data: &d [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, base64_len(len(data)) + 1);
+    var i = 0;
+    while i + 2 < len(data) {
+        let v = int_of(data[i]) * 65536 + int_of(data[i + 1]) * 256 + int_of(data[i + 2]);
+        out = buffer.push(heap, out, b64_char(v / 262144));
+        out = buffer.push(heap, out, b64_char(v / 4096 % 64));
+        out = buffer.push(heap, out, b64_char(v / 64 % 64));
+        out = buffer.push(heap, out, b64_char(v % 64));
+        i = i + 3;
+    }
+    let rest = len(data) - i;
+    if rest == 1 {
+        let v = int_of(data[i]) * 65536;
+        out = buffer.push(heap, out, b64_char(v / 262144));
+        out = buffer.push(heap, out, b64_char(v / 4096 % 64));
+        out = buffer.append(heap, out, "==");
+    } else if rest == 2 {
+        let v = int_of(data[i]) * 65536 + int_of(data[i + 1]) * 256;
+        out = buffer.push(heap, out, b64_char(v / 262144));
+        out = buffer.push(heap, out, b64_char(v / 4096 % 64));
+        out = buffer.push(heap, out, b64_char(v / 64 % 64));
+        out = buffer.push(heap, out, byte_of(61));
+    }
+    return out;
+}
+
+// ---- `git diff-tree -r --no-renames --no-commit-id -z <parent> <commit>` ---------------------------------------------------------------
+//
+// One entry: `:<old mode> <new mode> <old id> <new id> <status>` NUL `<path>` NUL, the modes six octal digits and the ids 40 hex digits, so
+// the header is 98 bytes. `entry_end` answers the index after the entry at `pos`, or -1 when the bytes there are not one.
+
+fn hex40[&t](t: &t [byte]) -> [] bool {
+    if len(t) != 40 {
+        return false;
+    }
+    var i = 0;
+    while i < 40 {
+        let c = int_of(t[i]);
+        if (c >= 48 && c <= 57 || c >= 97 && c <= 102) == false {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn entry_end[&t](text: &t [byte], pos: int) -> [] int {
+    if pos < 0 || pos + 100 > len(text) || int_of(text[pos]) != 58 || int_of(text[pos + 7]) != 32 || int_of(text[pos + 14]) != 32 || int_of(text[pos + 55]) != 32 || int_of(text[pos + 96]) != 32 || int_of(text[pos + 98]) != 0 {
+        return 0 - 1;
+    }
+    if hex40(text[pos + 15..pos + 55]) == false || hex40(text[pos + 56..pos + 96]) == false {
+        return 0 - 1;
+    }
+    var e = pos + 99;
+    while e < len(text) && int_of(text[e]) != 0 {
+        e = e + 1;
+    }
+    if e >= len(text) || e == pos + 99 {
+        return 0 - 1;
+    }
+    return e + 1;
+}
+
+pub fn entry_old_mode[&t](text: &t [byte], pos: int) -> [] &t [byte] {
+    return text[pos + 1..pos + 7];
+}
+
+pub fn entry_new_mode[&t](text: &t [byte], pos: int) -> [] &t [byte] {
+    return text[pos + 8..pos + 14];
+}
+
+pub fn entry_new_id[&t](text: &t [byte], pos: int) -> [] &t [byte] {
+    return text[pos + 56..pos + 96];
+}
+
+// `A` 65, `D` 68, `M` 77, `T` 84 (a change of type), anything else is a status this worker does not take.
+pub fn entry_status[&t](text: &t [byte], pos: int) -> [] int {
+    return int_of(text[pos + 97]);
+}
+
+pub fn entry_path[&t](text: &t [byte], pos: int, end: int) -> [] &t [byte] {
+    return text[pos + 99..end - 1];
+}
+
+// A mode a tree entry of a blob may have: a file, an executable, a link.
+pub fn blob_mode[&m](mode: &m [byte]) -> [] bool {
+    return bytes.equal(mode, "100644") || bytes.equal(mode, "100755") || bytes.equal(mode, "120000");
+}
+
+// Is the entry at `pos` (one `entry_end` took) one this worker publishes: added, modified or retyped to a blob mode, or deleted from one?
+pub fn entry_supported[&t](text: &t [byte], pos: int) -> [] bool {
+    let s = entry_status(text, pos);
+    if s == 68 {
+        return blob_mode(entry_old_mode(text, pos));
+    }
+    return (s == 65 || s == 77 || s == 84) && blob_mode(entry_new_mode(text, pos));
+}
+
+// ---- the request bodies ---------------------------------------------------------------------------------------------------------------
+
+fn finished[&h](heap: &!h Heap, w: json.Writer) -> [heap] buffer.Buffer {
+    return json.finish(json.end_object(heap, w));
+}
+
+// `POST /repos/O/N/git/blobs`: the content in base64.
+pub fn blob_body[&h, &d](heap: &!h Heap, data: &d [byte]) -> [heap] buffer.Buffer {
+    let enc = base64(heap, data);
+    var w = json.writer(heap, base64_len(len(data)) + 64);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "content");
+    borrow enc as &eb in {
+        w = json.put_string(heap, w, buffer.bytes(eb));
+    }
+    buffer.drop(heap, enc);
+    w = json.put_key(heap, w, "encoding");
+    w = json.put_string(heap, w, "base64");
+    return finished(heap, w);
+}
+
+// The bytes a blob's request body will have, without making it: what `pr-file-too-large` is judged on.
+pub fn blob_body_len(n: int) -> [] int {
+    return base64_len(n) + 34;
+}
+
+// `POST /repos/O/N/git/trees`: open with the base tree, add an entry per changed path (an empty `id` is a deletion, `"sha": null`), close.
+pub fn tree_open[&h, &b](heap: &!h Heap, base_tree: &b [byte]) -> [heap] json.Writer {
+    var w = json.writer(heap, 512);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "base_tree");
+    w = json.put_string(heap, w, base_tree);
+    w = json.put_key(heap, w, "tree");
+    return json.begin_array(heap, w);
+}
+
+pub fn tree_add[&h, &p, &m, &i](heap: &!h Heap, w: json.Writer, path: &p [byte], mode: &m [byte], id: &i [byte]) -> [heap] json.Writer {
+    var o = json.begin_object(heap, w);
+    o = json.put_key(heap, o, "path");
+    o = json.put_string(heap, o, path);
+    o = json.put_key(heap, o, "mode");
+    o = json.put_string(heap, o, mode);
+    o = json.put_key(heap, o, "type");
+    o = json.put_string(heap, o, "blob");
+    o = json.put_key(heap, o, "sha");
+    if len(id) == 0 {
+        o = json.put_null(heap, o);
+    } else {
+        o = json.put_string(heap, o, id);
+    }
+    return json.end_object(heap, o);
+}
+
+pub fn tree_close[&h](heap: &!h Heap, w: json.Writer) -> [heap] buffer.Buffer {
+    return finished(heap, json.end_array(heap, w));
+}
+
+// `POST /repos/O/N/git/commits`: the message, the tree, the one parent, the operator's author (the committer is then the author).
+pub fn commit_body[&h, &m, &t, &p, &n, &e](heap: &!h Heap, message: &m [byte], tree: &t [byte], parent: &p [byte], name: &n [byte], email: &e [byte]) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, len(message) + 256);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "message");
+    w = json.put_string(heap, w, message);
+    w = json.put_key(heap, w, "tree");
+    w = json.put_string(heap, w, tree);
+    w = json.put_key(heap, w, "parents");
+    w = json.begin_array(heap, w);
+    w = json.put_string(heap, w, parent);
+    w = json.end_array(heap, w);
+    w = json.put_key(heap, w, "author");
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "name");
+    w = json.put_string(heap, w, name);
+    w = json.put_key(heap, w, "email");
+    w = json.put_string(heap, w, email);
+    w = json.end_object(heap, w);
+    return finished(heap, w);
+}
+
+// `POST /repos/O/N/git/refs`.
+pub fn ref_body[&h, &b, &s](heap: &!h Heap, branch: &b [byte], sha: &s [byte]) -> [heap] buffer.Buffer {
+    let name = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "refs/heads/"), branch);
+    var w = json.writer(heap, 192);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "ref");
+    borrow name as &nb in {
+        w = json.put_string(heap, w, buffer.bytes(nb));
+    }
+    buffer.drop(heap, name);
+    w = json.put_key(heap, w, "sha");
+    w = json.put_string(heap, w, sha);
+    return finished(heap, w);
+}
+
+// `POST /repos/O/N/pulls`.
+pub fn pull_body[&h, &t, &d, &b, &y](heap: &!h Heap, title: &t [byte], head: &d [byte], base: &b [byte], body: &y [byte]) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, len(body) + len(title) + 256);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "title");
+    w = json.put_string(heap, w, title);
+    w = json.put_key(heap, w, "head");
+    w = json.put_string(heap, w, head);
+    w = json.put_key(heap, w, "base");
+    w = json.put_string(heap, w, base);
+    w = json.put_key(heap, w, "body");
+    w = json.put_string(heap, w, body);
+    return finished(heap, w);
+}
+
+// ---- `fetch`'s envelope (schema fetch.v1) ---------------------------------------------------------------------------------------------
+
+// The HTTP status of an envelope `src` parsed into `tp`: 100 to 599 when `ok` is true and `data.status` is one; -1 when `fetch` refused
+// (`ok` false and an `error.rule`); -2 when it is neither (`pr-answer-malformed`).
+pub fn status[&s, &t](src: &s [byte], tp: &t [int]) -> [] int {
+    if json.is_object(tp, 0) == false {
+        return 0 - 2;
+    }
+    let okn = json.get(src, tp, 0, "ok");
+    if okn < 0 || json.is_bool(tp, okn) == false {
+        return 0 - 2;
+    }
+    if json.to_bool(tp, okn) == false {
+        if len(fetch_rule(src, tp)) > 0 {
+            return 0 - 1;
+        }
+        return 0 - 2;
+    }
+    let st = json.get(src, tp, json.get(src, tp, 0, "data"), "status");
+    if st < 0 || json.is_int(tp, st) == false || json.fits_int(src, tp, st) == false {
+        return 0 - 2;
+    }
+    let v = json.to_int(src, tp, st);
+    if v < 100 || v > 599 {
+        return 0 - 2;
+    }
+    return v;
+}
+
+// The rule of a refusal of `fetch`, when it is a plain `fetch.`/`args.` name of at most 64 bytes, else an empty slice.
+pub fn fetch_rule[&s, &t](src: &s [byte], tp: &t [int]) -> [] &s [byte] {
+    let r = plain_text(src, tp, json.get(src, tp, json.get(src, tp, 0, "error"), "rule"));
+    if len(r) < 1 || len(r) > 64 {
+        return src[0..0];
+    }
+    var i = 0;
+    while i < len(r) {
+        let c = int_of(r[i]);
+        if (c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 46 || c == 45) == false {
+            return src[0..0];
+        }
+        i = i + 1;
+    }
+    return r;
+}
+
+// The response body of an envelope (`data.body`, decoded), and whether there was one as text: a body `fetch` gave in base64
+// (`data.body_encoding`) is not one the GitHub API sends, and is malformed.
+pub fn body_of[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int]) -> [heap] (buffer.Buffer, bool) {
+    let data = json.get(src, tp, 0, "data");
+    let node = json.get(src, tp, data, "body");
+    if node < 0 || json.is_string(tp, node) == false || json.get(src, tp, data, "body_encoding") >= 0 {
+        return (buffer.empty(heap, 1), false);
+    }
+    let n = json.string_length(src, tp, node);
+    if n < 0 {
+        return (buffer.empty(heap, 1), false);
+    }
+    let room = box_slice(heap, n, byte_of(0));
+    borrow mut room as &!rw in {
+        json.string_into(src, tp, node, contents(rw));
+    }
+    var out = buffer.empty(heap, n + 1);
+    borrow room as &rr in {
+        out = buffer.append(heap, out, contents(rr));
+    }
+    unbox_slice(heap, room);
+    return (out, true);
+}
+
+// ---- the text of the pull request -----------------------------------------------------------------------------------------------------
+
+fn first_line_end[&t](text: &t [byte]) -> [] int {
+    var e = 0;
+    while e < len(text) && int_of(text[e]) != 10 {
+        e = e + 1;
+    }
+    return e;
+}
+
+// `steps/<id>/pr.md` is a title line, an empty line, then the body: is `text` of that shape, with a title of 1 to 256 bytes?
+pub fn text_ok[&t](text: &t [byte]) -> [] bool {
+    let e = first_line_end(text);
+    return e >= 1 && e <= 256 && e + 1 < len(text) && int_of(text[e + 1]) == 10;
+}
+
+pub fn title_of[&t](text: &t [byte]) -> [] &t [byte] {
+    return text[0..first_line_end(text)];
+}
+
+pub fn not_done_marker() -> [] &static [byte] {
+    return "Not done: the branch was not pushed";
+}
+
+pub fn done_text() -> [] &static [byte] {
+    return "Pushed by `forge company pr`: the commit was rebuilt on GitHub through the operator's `fetch` (Git Data API, no `git push`), and the tree GitHub answered was checked equal to the tree of the local commit. Nothing was merged.";
+}
+
+// The body: what follows the empty line, with the paragraph that begins with `not_done_marker` (up to the next empty line or the end)
+// replaced by `done_text`.
+pub fn body_of_text[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] buffer.Buffer {
+    let rest = text[first_line_end(text) + 2..len(text)];
+    let at = bytes.find(rest, not_done_marker());
+    var out = buffer.empty(heap, len(rest) + 256);
+    if at < 0 {
+        return buffer.append(heap, out, rest);
+    }
+    out = buffer.append(heap, out, rest[0..at]);
+    out = buffer.append(heap, out, done_text());
+    var e = at;
+    while e < len(rest) && (int_of(rest[e]) != 10 || e + 1 < len(rest) && int_of(rest[e + 1]) != 10) {
+        e = e + 1;
+    }
+    return buffer.append(heap, out, rest[e..len(rest)]);
+}

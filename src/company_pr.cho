@@ -1,0 +1,451 @@
+edition 9;
+module forge.company_pr;
+
+import std.buffer;
+import std.bytes;
+import std.dirs;
+import std.io;
+import std.json;
+import std.process;
+import forge.company_cmd;
+import forge.company_derive;
+import forge.company_graph;
+import forge.company_manifest;
+import forge.company_state;
+import forge.company_step;
+import forge.journal_io;
+import forge.lock;
+import forge.pr_plan;
+import forge.publish_plan;
+import forge.repo_row;
+import forge.repo_vcs;
+import forge.task;
+import forge.worker;
+
+// `forge company pr <company-dir> <operator-file> <step id>` (docs/pr-publish.md, docs/company.md section 31): put the commit that `forge company
+// publish` (or a `repo.publish` step) made for a step on GitHub as a branch and a pull request. Forge itself opens no connection: it starts the
+// worker `repo_pr` beneath the operator's workers directory, as every company verb starts a worker, and the worker sends every request through the
+// operator's `fetch` (the `github` object of the operator file), which holds the token. On success it appends `company.pr.opened` and prints it; when
+// the journal holds one for the step already it starts nothing and prints that one.
+//
+// Refusals, exit 1, nothing written: `pr-not-configured` (no `github` in the operator file; no `repos` row with a slug and a checkout for the step's
+// repository, a slug off the publish allow-list, or a repository kept by `cancho vcs`), `pr-not-published` (no `company.step.published` for the step),
+// `pr-text-missing` (no `steps/<id>/pr.md` of a title, an empty line and a body), `pr-worker-failed` (the worker ended without a reply of the shape),
+// and the worker's own (docs/pr-publish.md section 3). Authority: the rows the forge binary holds already (`worker.run`, the lock, file reads and the
+// journal's append); the worker has its own report (docs/authority-repo-pr.txt).
+
+fn worker_name() -> [] &static [byte] {
+    return "repo_pr";
+}
+
+fn deadline_ms() -> [] int {
+    return 900000;
+}
+
+fn journal_cap() -> [] int {
+    return 67108864;
+}
+
+pub fn pr_cmd[&h, &f, &x, &c, &i, &g](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, args: &g Args) -> [args, heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    if arg_count(args) != 6 {
+        return company_step.exit_usage();
+    }
+    let dir = arg(args, 3);
+    let opath = arg(args, 4);
+    let step = arg(args, 5);
+    let mpath = company_cmd.under(heap, dir, "company.json");
+    let jpath = company_cmd.under(heap, dir, "company.journal");
+    let lpath = company_cmd.under(heap, dir, "lock");
+    var code = company_step.exit_refused();
+    borrow mpath as &mp in {
+        borrow jpath as &jp in {
+            borrow lpath as &lp in {
+                if journal_io.path_ok(fs, buffer.bytes(mp)) == false || journal_io.path_ok(fs, buffer.bytes(jp)) == false || journal_io.path_ok(fs, buffer.bytes(lp)) == false || journal_io.path_ok(fs, opath) == false {
+                    company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+                    code = company_step.exit_usage();
+                } else if company_step.inside(dir, opath) {
+                    company_cmd.refuse(io, "operator-invalid");
+                    company_cmd.line(io, "reason: ", "the operator file is inside the company directory");
+                } else {
+                    match lock.acquire(fs, buffer.bytes(lp)) {
+                        lock.Lock::Refused(rule) => {
+                            company_cmd.refuse(io, task.rule_code_name(rule));
+                        }
+                        lock.Lock::Failed(errno) => {
+                            company_cmd.line(io, "error: ", "cannot take the lock of the company directory");
+                            code = company_step.exit_io();
+                        }
+                        lock.Lock::Held(held) => {
+                            code = with_manifest(heap, fs, exec, clock, io, dir, buffer.bytes(mp), buffer.bytes(jp), opath, step);
+                            lock.let_go(held);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    buffer.drop(heap, mpath);
+    buffer.drop(heap, jpath);
+    buffer.drop(heap, lpath);
+    return code;
+}
+
+// The manifest, with the steps the admitted changes derive (a published step is most often one of those).
+fn with_manifest[&h, &f, &x, &c, &i, &d, &m, &j, &o, &s](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, dir: &d [byte], mpath: &m [byte], jpath: &j [byte], opath: &o [byte], step: &s [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let (text, errno) = company_cmd.read_limited(heap, fs, mpath, company_manifest.max_bytes() + 1);
+    var code = company_step.exit_refused();
+    if errno != 0 {
+        company_cmd.refuse(io, company_manifest.rule_name(company_manifest.Refusal::ManifestMalformed));
+    } else {
+        borrow text as &tb in {
+            match company_manifest.parse(heap, buffer.bytes(tb)) {
+                company_manifest.ManifestResult::Refused(why) => {
+                    company_cmd.refuse(io, company_manifest.rule_name(why));
+                }
+                company_manifest.ManifestResult::Held(held) => {
+                    let (man, derive_why) = company_derive.load(heap, fs, dir, jpath, held);
+                    if derive_why != 0 {
+                        company_cmd.refuse(io, company_derive.rule_of_code(derive_why));
+                    } else {
+                        borrow man as &hm in {
+                            code = with_journal(heap, fs, exec, clock, io, hm, dir, jpath, opath, step);
+                        }
+                    }
+                    company_manifest.drop(heap, man);
+                }
+            }
+        }
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// The branch of the last `company.step.published` record of `step` (read as `company_state.published_commit` reads the commit), or empty.
+fn published_branch[&h, &j, &s](heap: &!h Heap, journal: &j [byte], step: &s [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    var pos = 0;
+    while pos < len(journal) {
+        var e = pos;
+        while e < len(journal) && int_of(journal[e]) != 10 {
+            e = e + 1;
+        }
+        let line = journal[pos..e];
+        if bytes.find(line, company_state.kind_published()) >= 0 {
+            let tape = box_slice(heap, json.tape_len(line), 0);
+            borrow mut tape as &!tw in {
+                if json.parse(line, contents(tw)) > 0 {
+                    let tp = contents(tw);
+                    let kind = json.get(line, tp, 0, "kind");
+                    let task_node = json.get(line, tp, 0, "task");
+                    let branch = json.get(line, tp, 0, "branch");
+                    if json.is_string(tp, kind) && json.is_string(tp, task_node) && json.string_plain(tp, branch) && bytes.equal(json.string_view(line, tp, kind), company_state.kind_published()) && bytes.equal(json.string_view(line, tp, task_node), step) {
+                        buffer.drop(heap, out);
+                        out = buffer.append(heap, buffer.empty(heap, 64), json.string_view(line, tp, branch));
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        pos = e + 1;
+    }
+    return out;
+}
+
+// The journal, replayed; an opened pull request is printed; the published commit and branch are found.
+fn with_journal[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], opath: &o [byte], step: &s [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let (journal, errno) = company_cmd.read_limited(heap, fs, jpath, journal_cap());
+    var code = company_step.exit_refused();
+    if errno != 0 {
+        company_cmd.refuse(io, pr_plan.rule_not_published());
+        company_cmd.line(io, "reason: ", "the company journal cannot be read");
+    } else {
+        borrow journal as &jb in {
+            let state = company_state.replay(heap, buffer.bytes(jb), hm);
+            borrow state as &st in {
+                let report = company_state.report_of(st);
+                if report.rule != 0 {
+                    company_cmd.refuse(io, task.rule_code_name(report.rule));
+                    company_cmd.line(io, "reason: ", "the company journal is refused; pr reads only a journal that replays");
+                } else {
+                    let opened = company_state.pr_opened(heap, buffer.bytes(jb), step);
+                    let commit = company_state.published_commit(heap, buffer.bytes(jb), step);
+                    let branch = published_branch(heap, buffer.bytes(jb), step);
+                    let at = company_graph.index_of(hm, step);
+                    borrow opened as &ob in {
+                        borrow commit as &cb in {
+                            borrow branch as &bb in {
+                                if len(buffer.bytes(ob)) > 0 {
+                                    company_cmd.line(io, "pr: ", buffer.bytes(ob));
+                                    company_cmd.line(io, "already: ", "the journal holds the pull request of this step; nothing was started");
+                                    code = company_step.exit_done();
+                                } else if at < 0 || repo_vcs.revision_sized(buffer.bytes(cb)) == false || publish_plan.branch_ok(buffer.bytes(bb)) == false {
+                                    company_cmd.refuse(io, pr_plan.rule_not_published());
+                                    company_cmd.line(io, "reason: ", "the journal holds no publish of this step (forge company publish, or a repo.publish step)");
+                                } else {
+                                    code = with_operator(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, opath, step, buffer.bytes(cb), buffer.bytes(bb));
+                                }
+                            }
+                        }
+                    }
+                    buffer.drop(heap, opened);
+                    buffer.drop(heap, commit);
+                    buffer.drop(heap, branch);
+                }
+            }
+            company_state.drop(heap, state);
+        }
+    }
+    buffer.drop(heap, journal);
+    return code;
+}
+
+// The operator file: its shape, its `github`, the repository's row.
+fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, records: int, at: int, dir: &d [byte], jpath: &j [byte], opath: &o [byte], step: &s [byte], commit: &k [byte], branch: &b [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let (text, errno) = company_cmd.read_limited(heap, fs, opath, 65536);
+    var code = company_step.exit_refused();
+    if errno != 0 {
+        company_cmd.refuse(io, "operator-invalid");
+    } else {
+        borrow text as &tb in {
+            let src = buffer.bytes(tb);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            var parsed = false;
+            borrow mut tape as &!tw in {
+                parsed = json.parse(src, contents(tw)) > 0;
+            }
+            borrow tape as &tr in {
+                let tp = contents(tr);
+                if parsed == false || company_step.operator_ok(src, tp) == false {
+                    company_cmd.refuse(io, "operator-invalid");
+                    if parsed {
+                        let why = company_step.operator_reason(src, tp);
+                        if len(why) > 0 {
+                            company_cmd.line(io, "reason: ", why);
+                        }
+                    }
+                } else {
+                    let repo_id = company_manifest.step_repo(hm, company_manifest.step_at(hm, at));
+                    let row = repo_row.row_of(src, tp, repo_id);
+                    let slug = repo_row.field_text(src, tp, row, "slug");
+                    let checkout = repo_row.field_text(src, tp, row, "checkout");
+                    if json.get(src, tp, 0, "github") < 0 {
+                        company_cmd.refuse(io, pr_plan.rule_not_configured());
+                        company_cmd.line(io, "reason: ", "the operator file has no github object (fetch, author_name, author_email, base)");
+                    } else if row < 0 || len(slug) == 0 || len(checkout) == 0 {
+                        company_cmd.refuse(io, pr_plan.rule_not_configured());
+                        company_cmd.line(io, "reason: ", "the operator file has no repos row with a slug and a checkout for the step's repository");
+                    } else if repo_row.vcs_kind(src, tp, row) != repo_vcs.git() {
+                        company_cmd.refuse(io, pr_plan.rule_not_configured());
+                        company_cmd.line(io, "reason: ", "the repository is kept by cancho vcs, which has no remote yet (docs/pr-publish.md section 9)");
+                    } else if publish_plan.repo_ok(slug) == false {
+                        company_cmd.refuse(io, pr_plan.rule_not_configured());
+                        company_cmd.line(io, "reason: ", "the repository is not on the publish allow-list");
+                    } else if journal_io.path_ok(fs, checkout) == false {
+                        company_cmd.refuse(io, pr_plan.rule_not_configured());
+                        company_cmd.line(io, "reason: ", "the checkout is not an absolute path Forge takes");
+                    } else {
+                        code = with_text(heap, fs, exec, clock, io, records, dir, jpath, src, tp, step, commit, branch, slug, checkout);
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// `steps/<id>/pr.md`: the title and the body of the pull request.
+fn with_text[&h, &f, &x, &c, &i, &d, &j, &o, &t, &s, &k, &b, &g, &u](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, records: int, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte], commit: &k [byte], branch: &b [byte], slug: &g [byte], checkout: &u [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let rel = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "steps/"), step), "/pr.md");
+    var path = buffer.empty(heap, 1);
+    borrow rel as &rb in {
+        buffer.drop(heap, path);
+        path = company_cmd.under(heap, dir, buffer.bytes(rb));
+    }
+    buffer.drop(heap, rel);
+    var code = company_step.exit_refused();
+    borrow path as &pb in {
+        var errno = 0 - 1;
+        var text = buffer.empty(heap, 1);
+        if journal_io.path_ok(fs, buffer.bytes(pb)) {
+            buffer.drop(heap, text);
+            let (t, e) = company_cmd.read_limited(heap, fs, buffer.bytes(pb), 65536);
+            text = t;
+            errno = e;
+        }
+        borrow text as &tb in {
+            let md = buffer.bytes(tb);
+            if errno != 0 || len(md) >= 65536 || pr_plan.text_ok(md) == false {
+                company_cmd.refuse(io, pr_plan.rule_text_missing());
+                company_cmd.line(io, "reason: ", "steps/<id>/pr.md is not a title line, an empty line and a body");
+            } else {
+                let body = pr_plan.body_of_text(heap, md);
+                let req = request(heap, src, tp, slug, checkout, branch, commit, pr_plan.title_of(md), body);
+                borrow req as &qb in {
+                    code = ask(heap, fs, exec, clock, io, records, jpath, company_step.op_text(src, tp, "workers"), step, buffer.bytes(qb));
+                }
+                buffer.drop(heap, req);
+            }
+        }
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, path);
+    return code;
+}
+
+pub fn request[&h, &o, &t, &g, &u, &b, &k, &n](heap: &!h Heap, src: &o [byte], tp: &t [int], slug: &g [byte], checkout: &u [byte], branch: &b [byte], commit: &k [byte], title: &n [byte], body: buffer.Buffer) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, 1024);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "checkout");
+    w = json.put_string(heap, w, checkout);
+    w = json.put_key(heap, w, "slug");
+    w = json.put_string(heap, w, slug);
+    w = json.put_key(heap, w, "branch");
+    w = json.put_string(heap, w, branch);
+    w = json.put_key(heap, w, "commit");
+    w = json.put_string(heap, w, commit);
+    w = json.put_key(heap, w, "base");
+    w = json.put_string(heap, w, pr_plan.field(src, tp, "base"));
+    w = json.put_key(heap, w, "fetch");
+    w = json.put_string(heap, w, pr_plan.field(src, tp, "fetch"));
+    w = json.put_key(heap, w, "author_name");
+    w = json.put_string(heap, w, pr_plan.field(src, tp, "author_name"));
+    w = json.put_key(heap, w, "author_email");
+    w = json.put_string(heap, w, pr_plan.field(src, tp, "author_email"));
+    w = json.put_key(heap, w, "title");
+    w = json.put_string(heap, w, title);
+    w = json.put_key(heap, w, "body");
+    borrow body as &bb in {
+        w = json.put_string(heap, w, buffer.bytes(bb));
+    }
+    buffer.drop(heap, body);
+    w = json.end_object(heap, w);
+    return json.finish(w);
+}
+
+fn ask[&h, &f, &x, &c, &i, &j, &w, &s, &q](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, records: int, jpath: &j [byte], workers: &w [byte], step: &s [byte], request: &q [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    var code = company_step.exit_refused();
+    if journal_io.path_ok(fs, workers) == false {
+        company_cmd.refuse(io, pr_plan.rule_worker_failed());
+        return code;
+    }
+    match open_dir(fs, workers) {
+        DirOpened::Failed(errno) => {
+            company_cmd.refuse(io, pr_plan.rule_worker_failed());
+            company_cmd.line(io, "reason: ", "the workers directory cannot be opened");
+        }
+        DirOpened::Ok(opened) => {
+            var wdir = opened;
+            borrow wdir as &wd in {
+                let (out, ran) = worker.run(heap, exec, wd, clock, worker_name(), request, 1048576, deadline_ms());
+                borrow out as &ob in {
+                    code = settle(heap, fs, io, records, jpath, step, ran, buffer.bytes(ob));
+                }
+                buffer.drop(heap, out);
+            }
+            dir_close(wdir);
+        }
+    }
+    return code;
+}
+
+fn ended(ran: process.Ran) -> [] bool {
+    match ran {
+        process.Ran::Code(n) => {
+            return n == 0;
+        }
+        process.Ran::Signaled(s) => {
+            return false;
+        }
+        process.Ran::TimedOut => {
+            return false;
+        }
+        process.Ran::TooMuch => {
+            return false;
+        }
+        process.Ran::Failed(e) => {
+            return false;
+        }
+    }
+}
+
+// The worker's reply: a pull request (recorded, printed), a refusal of its own, or nothing usable.
+fn settle[&h, &f, &i, &j, &s, &o](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], ran: process.Ran, out: &o [byte]) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
+    var code = company_step.exit_refused();
+    if ended(ran) == false {
+        company_cmd.refuse(io, pr_plan.rule_worker_failed());
+        company_cmd.line(io, "reason: ", "the worker did not end with a reply");
+        return code;
+    }
+    let tape = box_slice(heap, json.tape_len(out), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(out, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed == false || json.is_object(tp, 0) == false || json.is_bool(tp, json.get(out, tp, 0, "ok")) == false {
+            company_cmd.refuse(io, pr_plan.rule_worker_failed());
+            company_cmd.line(io, "reason: ", "the worker's reply is not what the request asked for");
+        } else if json.to_bool(tp, json.get(out, tp, 0, "ok")) {
+            let num = json.get(out, tp, 0, "number");
+            let url = json.get(out, tp, 0, "url");
+            let commit = json.get(out, tp, 0, "commit");
+            var number = 0;
+            if num >= 0 && json.is_int(tp, num) && json.fits_int(out, tp, num) {
+                number = json.to_int(out, tp, num);
+            }
+            if number < 1 || json.string_plain(tp, url) == false || json.string_plain(tp, commit) == false || !repo_vcs.revision_sized(json.string_view(out, tp, commit)) || bytes.find(json.string_view(out, tp, url), "https://github.com/") != 0 {
+                company_cmd.refuse(io, pr_plan.rule_worker_failed());
+                company_cmd.line(io, "reason: ", "the worker's reply names no pull request");
+            } else {
+                code = recorded(heap, fs, io, records, jpath, step, number, json.string_view(out, tp, url), json.string_view(out, tp, commit), json.to_bool(tp, json.get(out, tp, 0, "found")));
+            }
+        } else {
+            let rule = json.get(out, tp, 0, "rule");
+            var tag = pr_plan.rule_worker_failed();
+            if json.is_string(tp, rule) {
+                tag = pr_plan.worker_tag(json.string_view(out, tp, rule));
+            }
+            company_cmd.refuse(io, tag);
+            let message = json.get(out, tp, 0, "message");
+            if json.is_string(tp, message) {
+                let clean = publish_plan.put_clean(heap, buffer.empty(heap, 128), json.string_view(out, tp, message));
+                borrow clean as &cb in {
+                    company_cmd.line(io, "reason: ", buffer.bytes(cb));
+                }
+                buffer.drop(heap, clean);
+            }
+            let detail = json.get(out, tp, 0, "detail");
+            if json.is_string(tp, detail) && json.string_length(out, tp, detail) > 0 {
+                let clean = publish_plan.put_clean(heap, buffer.empty(heap, 128), json.string_view(out, tp, detail));
+                borrow clean as &cb in {
+                    company_cmd.line(io, "detail: ", buffer.bytes(cb));
+                }
+                buffer.drop(heap, clean);
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return code;
+}
+
+fn recorded[&h, &f, &i, &j, &s, &u, &c](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], number: int, url: &u [byte], commit: &c [byte], found: bool) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
+    let ev = company_state.pr_opened_record(heap, records + 1, step, number, url, commit);
+    var ok = false;
+    borrow ev as &eb in {
+        ok = journal_io.append(fs, jpath, buffer.bytes(eb), false) == 0;
+    }
+    buffer.drop(heap, ev);
+    company_cmd.line(io, "pr: ", url);
+    company_cmd.line(io, "commit: ", commit);
+    if found {
+        company_cmd.line(io, "found: ", "a pull request for the branch was there already; it is recorded, not opened again");
+    }
+    if ok == false {
+        company_cmd.line(io, "error: ", "the pull request exists, but company.journal could not be written");
+        return company_step.exit_io();
+    }
+    return company_step.exit_done();
+}

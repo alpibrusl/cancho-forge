@@ -1272,3 +1272,22 @@ URL and intake files that issue again. Seen on 2026-11-28 on a copy of the pilot
 `url=` existed: an intake of that issue, marked open for the test, filed it a second time. A record cannot be amended, so a journal from before
 `url=` keeps the gap for its old changes; their issues being closed is what keeps intake from filing them.
 
+## 31. Opening the pull request: `forge company pr` ([`pr-publish.md`](pr-publish.md))
+
+**Status: slice P1 built and tested against a stand-in for `fetch` (`tests/conformance/company_pr.sh`, `tests/pr_plan_test.cho`); never run
+against GitHub.** `forge company pr <company-dir> <operator-file> <step-id>` takes the commit a publish recorded for the step
+(`company.step.published`) and puts it on GitHub as a branch and a pull request. Forge opens no connection and its authority report is
+unchanged (`docs/authority.txt`): it starts the worker `repo_pr` beneath the operator's `workers`, whose report is `docs/authority-repo-pr.txt`
+(`/bin/sh` and a clock: no file system, no network), and the worker sends every request through the operator's `fetch`, built for
+`https://api.github.com` with the token baked in. There is no `git push`: the commit is rebuilt with the Git Data API and the tree GitHub
+answers must be the local commit's (`pr-tree-mismatch` otherwise).
+
+The operator file gains `github` (closed, every key required): `{"fetch": <absolute path>, "author_name", "author_email", "base"}`; the remote
+commit's author is that one. The journal gains **`company.pr.opened`** (`task` the step, `number`, `url`, `commit` the remote commit); a rerun of a
+step that has one starts nothing and prints it, exit 0. Refusals, exit 1 and no record: `pr-not-configured`, `pr-not-published`,
+`pr-text-missing`, `pr-worker-failed`, and the worker's `pr-checkout-invalid`, `pr-commit-missing`, `pr-commit-unsupported`,
+`pr-file-too-large`, `pr-base-moved`, `pr-branch-exists`, `pr-tree-mismatch`, `pr-fetch-failed`, `pr-http-status`, `pr-answer-malformed`
+(each printed with a `reason:` and, from the worker, a `detail:`); `operator-invalid` for a `github` object that is not of the shape.
+
+**Where the design and the code differ.** None known. Not built: the flow step `repo.pr` (design section 7); a remote for `cancho vcs` (design
+section 9). Not measured: a run against GitHub itself, and the time a commit of many files takes (one `fetch` process per blob).
