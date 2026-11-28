@@ -270,9 +270,10 @@ run "$w/codv" "$w/opdv.json"
 check "derive: a patch that touches when is accepted with the regenerated file in it (generated/ is not in publish_allow and not counted)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -q '^+++ tree/generated/out.txt' '$w/codv/steps/chg/ev/change.patch' && grep -qx '+4' '$w/codv/steps/chg/ev/change.patch' && grep -q '^+++ tree/src/a.cho' '$w/codv/steps/chg/ev/change.patch'"
 check "derive: the command's output and its diff are evidence; its copies are gone" sh -c "[ -f '$w/codv/steps/chg/ev/derive.log' ] && grep -q 'generated/out.txt' '$w/codv/steps/chg/ev/derive.patch' && [ ! -e '$w/codv/steps/chg/ev/derive' ]"
 git -C "$w/ckdv" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckdv" config user.email forge@example.invalid; git -C "$w/ckdv" config user.name forge
 sed 's/"kind":"library","checkout"/"kind":"library","slug":"alpibrusl\/cancho-diff","checkout"/' "$w/opdv.json" > "$w/opdv-pub.json"
 "$F" company publish "$w/codv" "$w/opdv-pub.json" chg forge/dv > "$w/out" 2>&1; echo $? > "$w/rc"
-check "derive: the publish takes the regenerated file with the patch: on the branch beside the model's file" sh -c "[ \$(cat '$w/rc') = 0 ] && git -C '$w/ckdv' show --stat --format= forge/dv | grep -q 'generated/out.txt' && git -C '$w/ckdv' show --stat --format= forge/dv | grep -q 'src/a.cho' && [ \"\$(git -C '$w/ckdv' show forge/dv:generated/out.txt)\" = 4 ]"
+check "derive: the publish takes the regenerated file with the patch: on the branch beside the model's file" sh -c "grep -q . '$w/out' && [ \$(cat '$w/rc') = 0 ] && git -C '$w/ckdv' show --stat --format= forge/dv | grep -q 'generated/out.txt' && git -C '$w/ckdv' show --stat --format= forge/dv | grep -q 'src/a.cho' && [ \"\$(git -C '$w/ckdv' show forge/dv:generated/out.txt)\" = 4 ]"
 DERIVE='{"when":["tests/**"],"command":"sh scripts/derive.sh","writes":["generated/**"]}' operator opdv2 "$w/ckdv"
 mkco codv2 good
 run "$w/codv2" "$w/opdv2.json"
