@@ -22,7 +22,7 @@ libs=$(ls src/*.cho | grep -v '/main\.cho$')
 w="$scratch/cc"
 mkdir "$w" "$w/workers" "$w/tools" || exit 1
 cp scripts/standin_cancho_change.sh "$w/tools/cancho-build" && chmod +x "$w/tools/cancho-build" || exit 1
-if ! { $C build src/*.cho --std -o "$w/forge" && $C build workers/repo_change.cho $libs --std -o "$w/workers/repo_change" && $C build workers/check_guard.cho $libs --std -o "$w/workers/check_guard" && $C build workers/repo_publish.cho $libs --std -o "$w/workers/repo_publish" && $C build workers/authority_review.cho $libs --std -o "$w/workers/authority_review"; }; then
+if ! { $C build src/*.cho --std -o "$w/forge" && $C build workers/repo_change.cho $libs --std -o "$w/workers/repo_change" && $C build workers/check_guard.cho $libs --std -o "$w/workers/check_guard" && $C build workers/repo_publish.cho $libs --std -o "$w/workers/repo_publish" && $C build workers/authority_review.cho $libs --std -o "$w/workers/authority_review" && $C build workers/repo_pr.cho $libs --std -o "$w/workers/repo_pr"; }; then
   echo "FAIL company change: a program did not build"
   exit 1
 fi
@@ -399,6 +399,47 @@ check "autopub: publish.txt names the branch and the commit, and Forge hashed it
 check "autopub: the checkout is on its branch, clean, nothing was pushed (no remote refs)" sh -c "[ -z \"\$(git -C '$w/ckap' status --porcelain --untracked-files=all)\" ] && [ -z \"\$(git -C '$w/ckap' for-each-ref refs/remotes)\" ]"
 run "$w/coap" "$w/op-ap.json"
 check "autopub: a second run does nothing: pub admitted once and published once" sh -c "[ \$(grep -c '\"task\":\"pub\"' '$w/coap/company.journal' | tr -d ' ') = 2 ] && [ \$(grep -c 'company.step.published' '$w/coap/company.journal' | tr -d ' ') = 1 ]"
+# ---- repo.pr as a step of the company (docs/pr-publish.md section 7): the published commit put on GitHub where the operator granted auto_pr. GitHub is
+# tests/conformance/stub_fetch.py, a stand-in for the operator's fetch that keeps a real bare git repository as the remote (no network).
+mkrepo ckpr
+git -C "$w/ckpr" branch -q -M main
+git -C "$w/ckpr" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckpr" config user.email forge@example.invalid; git -C "$w/ckpr" config user.name forge
+prst="$w/prstate"
+mkdir "$prst" && git clone -q --bare "$w/ckpr" "$prst/remote.git" && printf '{}' > "$prst/knobs.json" && : > "$prst/log" || exit 1
+printf '#!/bin/sh\nPATH=%s:/usr/bin:/bin\nexport PATH\nexec %s %s %s "$@"\n' "$(dirname "$(command -v git)")" "$(command -v python3)" "$(pwd)/tests/conformance/stub_fetch.py" "$prst" > "$w/prfetch"
+chmod +x "$w/prfetch"
+PRGH=",\"github\":{\"fetch\":\"$w/prfetch\",\"author_name\":\"An Operator\",\"author_email\":\"operator@example.org\",\"base\":\"main\"}"
+PRAP=",\"auto_publish\":{\"diff\":{\"branch_prefix\":\"forge/\"}}"
+aprow op-pr-no "$PRAP$PRGH" "$w/ckpr"
+aprow op-pr "$PRAP$PRGH,\"auto_pr\":{\"diff\":{}}" "$w/ckpr"
+aprow op-pr-nogh "$PRAP,\"auto_pr\":{\"diff\":{}}" "$w/ckpr"
+aprow op-pr-bad "$PRAP$PRGH,\"auto_pr\":{\"diff\":{\"x\":1}}" "$w/ckpr"
+prsteps=',{"id":"pub","role":"system","task_type":"repo.publish","needs":["chg"],"input":"publish"},{"id":"opr","role":"system","task_type":"repo.pr","needs":["pub"],"input":"pull request"}'
+mkco copr good "$prsteps"
+mkdir -p "$w/copr/steps/pub/ev" "$w/copr/steps/opr/ev"
+run "$w/copr" "$w/op-pr-nogh.json"
+check "prstep: auto_pr without a github object is operator-invalid, exit 1, nothing admitted" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: operator-invalid' '$w/out' && grep -q 'auto_pr: needs the github object' '$w/out' && [ ! -s '$w/copr/company.journal' ]"
+run "$w/copr" "$w/op-pr-bad.json"
+check "prstep: an auto_pr entry that is not an empty object is operator-invalid" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: operator-invalid' '$w/out' && grep -q 'auto_pr: each entry' '$w/out'"
+run "$w/copr" "$w/op-pr-no.json"
+check "prstep: no auto_pr entry for the repository: chg and pub accepted, pr-auto-not-granted, exit 1, the step not admitted, nothing sent" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'accepted: chg' '$w/out' && grep -qx 'accepted: pub' '$w/out' && grep -qx 'refusal: pr-auto-not-granted' '$w/out' && ! grep -q '\"task\":\"opr\"' '$w/copr/company.journal' && [ ! -s '$prst/log' ]"
+printf '{"status":{"post /repos/alpibrusl/cancho-diff/pulls":[500,1]}}' > "$prst/knobs.json"
+run "$w/copr" "$w/op-pr.json"
+check "prstep: a refused pull request holds the step: check-unavailable, exit 14, the reason pr-refused" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: pr-http-status' '$w/out' && grep -q '\"kind\":\"company.step.check_unavailable\",\"task\":\"opr\",\"reason\":\"pr-refused\"' '$w/copr/company.journal' && ! grep -q company.pr.opened '$w/copr/company.journal'"
+"$F" company decide "$w/copr" retry:opr approved "the remote answered 500 once" > /dev/null 2>&1
+run "$w/copr" "$w/op-pr.json"
+check "prstep: retried, the flow runs to its end with no person command between: opr accepted, done" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: opr' '$w/out' && grep -qx 'done: steps accepted 3' '$w/out'"
+check "prstep: the journal records the pull request of the change step, once" sh -c "[ \$(grep -c company.pr.opened '$w/copr/company.journal' | tr -d ' ') = 1 ] && grep company.pr.opened '$w/copr/company.journal' | grep -q '\"task\":\"chg\"'"
+check "prstep: pr.txt names the pull request and the published commit, and Forge hashed it" sh -c "grep -q '^pr https://github.com/alpibrusl/cancho-diff/pull/' '$w/copr/steps/opr/ev/pr.txt' && grep -qx \"commit \$(git -C '$w/ckpr' rev-parse refs/heads/forge/co-chg)\" '$w/copr/steps/opr/ev/pr.txt' && grep 'company.step.accepted' '$w/copr/company.journal' | grep -q '\"task\":\"opr\",\"artifact\":\"steps/opr/ev/pr.txt\"'"
+check "prstep: the remote branch holds the local commit's tree" sh -c "[ \"\$(git -C '$prst/remote.git' rev-parse 'refs/heads/forge/co-chg^{tree}')\" = \"\$(git -C '$w/ckpr' rev-parse 'refs/heads/forge/co-chg^{tree}')\" ]"
+lines=$(wc -l < "$prst/log" | tr -d ' ')
+run "$w/copr" "$w/op-pr.json"
+check "prstep: a run after success starts nothing: opr admitted twice (once held), nothing sent" sh -c "[ \$(cat '$w/rc') = 0 ] && [ \$(grep -c 'admitted\",\"task\":\"opr\"' '$w/copr/company.journal' | tr -d ' ') = 2 ] && [ \"\$(wc -l < '$prst/log' | tr -d ' ')\" = '$lines' ]"
+mkco copr2 good ',{"id":"opr","role":"system","task_type":"repo.pr","needs":["chg"],"input":"pull request"}'
+mkdir -p "$w/copr2/steps/opr/ev"
+run "$w/copr2" "$w/op-pr.json"
+check "prstep: a repo.pr step that needs the change step and no publish is pr-step-invalid, exit 1, not admitted" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: pr-step-invalid' '$w/out' && ! grep -q '\"task\":\"opr\"' '$w/copr2/company.journal'"
 # ---- a crash between the commit and the journal record (docs/auto-publish.md section 4): the branch is adopted when it is what the publish would make
 apsteps=',{"id":"pub","role":"system","task_type":"repo.publish","needs":["chg"],"input":"publish"},{"id":"rev","role":"reviewer","task_type":"repo.authority","needs":["chg","pub"],"input":"review"}'
 mkcr() { # n: checkout ckar<n> and company coar<n>, the change accepted, the publish refused for want of a grant

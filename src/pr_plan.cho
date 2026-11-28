@@ -55,6 +55,16 @@ pub fn rule_tree_mismatch() -> [] &static [byte] {
     return "pr-tree-mismatch";
 }
 
+// A `repo.pr` step (docs/pr-publish.md section 7) that does not need exactly one `repo.publish` step of a `repo.change` step.
+pub fn rule_step_invalid() -> [] &static [byte] {
+    return "pr-step-invalid";
+}
+
+// A `repo.pr` step for a repository the operator's `auto_pr` does not name.
+pub fn rule_auto_not_granted() -> [] &static [byte] {
+    return "pr-auto-not-granted";
+}
+
 pub fn rule_fetch_failed() -> [] &static [byte] {
     return "pr-fetch-failed";
 }
@@ -186,9 +196,45 @@ pub fn author_email_ok[&e](email: &e [byte]) -> [] bool {
     return at > 0 && at < len(email) - 1;
 }
 
-// Why the `github` of the operator file is refused, or "" when there is none or it is of the shape (docs/pr-publish.md section 4).
+// Why the `auto_pr` of the operator file is refused, or "" (docs/pr-publish.md section 7): an object of at most 64 repository ids, each an empty
+// object, and only beside a `github` object.
+fn auto_pr_reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let all = json.get(src, tp, 0, "auto_pr");
+    if all < 0 {
+        return "";
+    }
+    if json.get(src, tp, 0, "github") < 0 {
+        return "auto_pr: needs the github object";
+    }
+    if json.is_object(tp, all) == false || json.count(tp, all) > 64 {
+        return "auto_pr: not an object of at most 64 repository ids";
+    }
+    let n = json.count(tp, all);
+    var k = all + 1;
+    var j = 0;
+    while j < n {
+        if json.string_plain(tp, k) == false || len(json.string_view(src, tp, k)) == 0 || json.is_object(tp, k + 1) == false || json.count(tp, k + 1) != 0 {
+            return "auto_pr: each entry is a repository id and an empty object";
+        }
+        k = json.skip(tp, k + 1);
+        j = j + 1;
+    }
+    return "";
+}
+
+// Did the operator's `auto_pr` grant the `repo.pr` step to repository `repo`?
+pub fn auto_granted[&s, &t, &r](src: &s [byte], tp: &t [int], repo: &r [byte]) -> [] bool {
+    let all = json.get(src, tp, 0, "auto_pr");
+    return all >= 0 && len(repo) > 0 && json.get(src, tp, all, repo) >= 0;
+}
+
+// Why the `github` (or the `auto_pr`) of the operator file is refused, or "" when there is none or it is of the shape (docs/pr-publish.md sections 4 and 7).
 pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
     let node = json.get(src, tp, 0, "github");
+    let auto = auto_pr_reason(src, tp);
+    if len(auto) > 0 {
+        return auto;
+    }
     if node < 0 {
         return "";
     }
