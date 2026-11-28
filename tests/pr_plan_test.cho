@@ -1,0 +1,237 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.pr_plan;
+
+// Unit tests for what `forge company pr` and its worker agree on (docs/pr-publish.md): base64, the lines of `git diff-tree -z`, the request
+// bodies of the GitHub API, the reading of fetch's envelope, the text of the pull request, the operator file's `github`. Run with `cancho test`.
+
+fn b64_is[&h, &d, &w](heap: &!h Heap, data: &d [byte], want: &w [byte]) -> [heap] bool {
+    let out = pr_plan.base64(heap, data);
+    var same = false;
+    borrow out as &ob in {
+        same = bytes.equal(buffer.bytes(ob), want) && len(want) == pr_plan.base64_len(len(data));
+    }
+    buffer.drop(heap, out);
+    return same;
+}
+
+fn test_base64_gives_the_vectors_of_rfc_4648[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(b64_is(heap, "", ""));
+    test.assert(b64_is(heap, "f", "Zg=="));
+    test.assert(b64_is(heap, "fo", "Zm8="));
+    test.assert(b64_is(heap, "foo", "Zm9v"));
+    test.assert(b64_is(heap, "foob", "Zm9vYg=="));
+    test.assert(b64_is(heap, "fooba", "Zm9vYmE="));
+    test.assert(b64_is(heap, "foobar", "Zm9vYmFy"));
+    // the last two letters of the alphabet: bytes fb ff and ff ff
+    let hi = box_slice(heap, 3, byte_of(255));
+    borrow hi as &hb in {
+        test.assert(b64_is(heap, contents(hb), "////"));
+    }
+    unbox_slice(heap, hi);
+    return 0;
+}
+
+fn entry_line[&h, &s, &p](heap: &!h Heap, out: buffer.Buffer, header: &s [byte], path: &p [byte]) -> [heap] buffer.Buffer {
+    return buffer.push(heap, buffer.append(heap, buffer.push(heap, buffer.append(heap, out, header), byte_of(0)), path), byte_of(0));
+}
+
+fn test_diff_tree_entries_are_read_and_judged[&h](heap: &!h Heap) -> [heap] int {
+    var d = buffer.empty(heap, 512);
+    d = entry_line(heap, d, ":100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M", "a.txt");
+    d = entry_line(heap, d, ":000000 100755 0000000000000000000000000000000000000000 3333333333333333333333333333333333333333 A", "dir/run.sh");
+    d = entry_line(heap, d, ":100644 000000 4444444444444444444444444444444444444444 0000000000000000000000000000000000000000 D", "gone.txt");
+    d = entry_line(heap, d, ":000000 160000 0000000000000000000000000000000000000000 5555555555555555555555555555555555555555 A", "sub");
+    d = entry_line(heap, d, ":100644 120000 6666666666666666666666666666666666666666 7777777777777777777777777777777777777777 T", "now-a-link");
+    borrow d as &db in {
+        let t = buffer.bytes(db);
+        let e1 = pr_plan.entry_end(t, 0);
+        test.assert(e1 > 0);
+        test.assert(bytes.equal(pr_plan.entry_path(t, 0, e1), "a.txt"));
+        test.assert(bytes.equal(pr_plan.entry_new_id(t, 0), "2222222222222222222222222222222222222222"));
+        test.assert(pr_plan.entry_status(t, 0) == 77 && pr_plan.entry_supported(t, 0));
+        let e2 = pr_plan.entry_end(t, e1);
+        test.assert(bytes.equal(pr_plan.entry_path(t, e1, e2), "dir/run.sh") && bytes.equal(pr_plan.entry_new_mode(t, e1), "100755"));
+        test.assert(pr_plan.entry_supported(t, e1));
+        let e3 = pr_plan.entry_end(t, e2);
+        test.assert(pr_plan.entry_status(t, e2) == 68 && pr_plan.entry_supported(t, e2) && bytes.equal(pr_plan.entry_old_mode(t, e2), "100644"));
+        let e4 = pr_plan.entry_end(t, e3);
+        // a submodule is not a blob: not taken
+        test.assert(e4 > 0 && pr_plan.entry_supported(t, e3) == false);
+        let e5 = pr_plan.entry_end(t, e4);
+        test.assert(e5 == len(t) && pr_plan.entry_supported(t, e4));
+    }
+    buffer.drop(heap, d);
+    return 0;
+}
+
+fn test_a_diff_tree_line_not_of_the_form_is_refused[&h](heap: &!h Heap) -> [heap] int {
+    // a rename's score (R100) shifts the layout; a short id; no path; no closing NUL
+    var r = entry_line(heap, buffer.empty(heap, 256), ":100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 R100", "a");
+    var s = entry_line(heap, buffer.empty(heap, 256), ":100644 100644 111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M", "a");
+    var n = entry_line(heap, buffer.empty(heap, 256), ":100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M", "");
+    var c = buffer.append(heap, buffer.push(heap, buffer.append(heap, buffer.empty(heap, 256), ":100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M"), byte_of(0)), "a");
+    borrow r as &rb in {
+        test.assert(pr_plan.entry_end(buffer.bytes(rb), 0) < 0);
+    }
+    borrow s as &sb in {
+        test.assert(pr_plan.entry_end(buffer.bytes(sb), 0) < 0);
+    }
+    borrow n as &nb in {
+        test.assert(pr_plan.entry_end(buffer.bytes(nb), 0) < 0);
+    }
+    borrow c as &cb in {
+        test.assert(pr_plan.entry_end(buffer.bytes(cb), 0) < 0);
+    }
+    buffer.drop(heap, r);
+    buffer.drop(heap, s);
+    buffer.drop(heap, n);
+    buffer.drop(heap, c);
+    return 0;
+}
+
+fn is[&h](heap: &!h Heap, got: buffer.Buffer, want: &static [byte]) -> [heap] bool {
+    var same = false;
+    borrow got as &gb in {
+        same = bytes.equal(buffer.bytes(gb), want);
+    }
+    buffer.drop(heap, got);
+    return same;
+}
+
+fn test_the_request_bodies_are_the_json_the_api_takes[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(is(heap, pr_plan.blob_body(heap, "foo"), "{\"content\":\"Zm9v\",\"encoding\":\"base64\"}"));
+    test.assert(pr_plan.blob_body_len(3) == len("{\"content\":\"Zm9v\",\"encoding\":\"base64\"}"));
+    var w = pr_plan.tree_open(heap, "bt");
+    w = pr_plan.tree_add(heap, w, "a.txt", "100644", "id1");
+    w = pr_plan.tree_add(heap, w, "gone", "100644", "");
+    test.assert(is(heap, pr_plan.tree_close(heap, w), "{\"base_tree\":\"bt\",\"tree\":[{\"path\":\"a.txt\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"id1\"},{\"path\":\"gone\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":null}]}"));
+    test.assert(is(heap, pr_plan.commit_body(heap, "m\n\"q\"", "t", "p", "A Name", "a@b.c"), "{\"message\":\"m\\n\\\"q\\\"\",\"tree\":\"t\",\"parents\":[\"p\"],\"author\":{\"name\":\"A Name\",\"email\":\"a@b.c\"}}"));
+    test.assert(is(heap, pr_plan.ref_body(heap, "forge/x", "s"), "{\"ref\":\"refs/heads/forge/x\",\"sha\":\"s\"}"));
+    test.assert(is(heap, pr_plan.pull_body(heap, "T", "forge/x", "main", "B"), "{\"title\":\"T\",\"head\":\"forge/x\",\"base\":\"main\",\"body\":\"B\"}"));
+    return 0;
+}
+
+fn envelope_status[&h, &s](heap: &!h Heap, src: &s [byte]) -> [heap] int {
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(src, contents(tw)) > 0;
+    }
+    var st = 0 - 9;
+    borrow tape as &tr in {
+        if parsed {
+            st = pr_plan.status(src, contents(tr));
+        }
+    }
+    unbox_slice(heap, tape);
+    return st;
+}
+
+fn body_is[&h, &s](heap: &!h Heap, src: &s [byte], want: &static [byte]) -> [heap] bool {
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(src, contents(tw)) > 0;
+    }
+    var same = false;
+    borrow tape as &tr in {
+        if parsed {
+            let (b, has) = pr_plan.body_of(heap, src, contents(tr));
+            borrow b as &bb in {
+                same = has && bytes.equal(buffer.bytes(bb), want);
+            }
+            buffer.drop(heap, b);
+        }
+    }
+    unbox_slice(heap, tape);
+    return same;
+}
+
+fn test_the_envelope_of_fetch_gives_a_status_a_refusal_or_nothing[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(envelope_status(heap, "{\"ok\":true,\"data\":{\"status\":200,\"body\":\"{}\"}}"), 200);
+    test.assert_eq(envelope_status(heap, "{\"ok\":true,\"data\":{\"status\":404,\"body\":\"\"}}"), 404);
+    test.assert_eq(envelope_status(heap, "{\"ok\":false,\"error\":{\"rule\":\"fetch.timeout\"}}"), 0 - 1);
+    // a refusal with no rule, a rule that is not a plain name, a status out of range, a status that is a string, no `ok`, not an object
+    test.assert_eq(envelope_status(heap, "{\"ok\":false,\"error\":{}}"), 0 - 2);
+    test.assert_eq(envelope_status(heap, "{\"ok\":false,\"error\":{\"rule\":\"rm -rf /\"}}"), 0 - 2);
+    test.assert_eq(envelope_status(heap, "{\"ok\":true,\"data\":{\"status\":99}}"), 0 - 2);
+    test.assert_eq(envelope_status(heap, "{\"ok\":true,\"data\":{\"status\":\"200\"}}"), 0 - 2);
+    test.assert_eq(envelope_status(heap, "{\"data\":{\"status\":200}}"), 0 - 2);
+    test.assert_eq(envelope_status(heap, "[1]"), 0 - 2);
+    test.assert(body_is(heap, "{\"ok\":true,\"data\":{\"status\":200,\"body\":\"{\\\"sha\\\":\\\"x\\\"}\\n\"}}", "{\"sha\":\"x\"}\n"));
+    test.assert(body_is(heap, "{\"ok\":true,\"data\":{\"status\":200,\"body\":\"AAAA\",\"body_encoding\":\"base64\"}}", "") == false);
+    test.assert(body_is(heap, "{\"ok\":true,\"data\":{\"status\":200}}", "") == false);
+    return 0;
+}
+
+fn test_the_text_of_the_pull_request_replaces_the_not_done_paragraph[&h](heap: &!h Heap) -> [heap] int {
+    let md = "Title here\n\nFirst paragraph.\n\nNot done: the branch was not pushed and this pull request was not opened;\nboth are a person's act.\n\nLast.\n";
+    test.assert(pr_plan.text_ok(md));
+    test.assert(bytes.equal(pr_plan.title_of(md), "Title here"));
+    let body = pr_plan.body_of_text(heap, md);
+    borrow body as &bb in {
+        let b = buffer.bytes(bb);
+        test.assert(bytes.find(b, "Not done") < 0);
+        test.assert(bytes.find(b, pr_plan.done_text()) == len("First paragraph.\n\n"));
+        test.assert(bytes.equal(b[len(b) - 8..len(b)], "\n\nLast.\n"));
+    }
+    buffer.drop(heap, body);
+    // at the end of the text, with no paragraph after it
+    let tail = pr_plan.body_of_text(heap, "T\n\nA.\n\nNot done: the branch was not pushed.\n");
+    borrow tail as &tb in {
+        let t = buffer.bytes(tb);
+        test.assert(bytes.equal(t[0..4], "A.\n\n") && bytes.find(t, "Not done") < 0 && bytes.find(t, pr_plan.done_text()) == 4);
+    }
+    buffer.drop(heap, tail);
+    test.assert(is(heap, pr_plan.body_of_text(heap, "T\n\nNothing to replace.\n"), "Nothing to replace.\n"));
+    // no title, no empty line after it, nothing after it
+    test.assert(pr_plan.text_ok("\n\nbody") == false);
+    test.assert(pr_plan.text_ok("T\nbody") == false);
+    test.assert(pr_plan.text_ok("T\n") == false);
+    return 0;
+}
+
+fn github_reason[&h, &s](heap: &!h Heap, src: &s [byte]) -> [heap] int {
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(src, contents(tw)) > 0;
+    }
+    var n = 0 - 1;
+    borrow tape as &tr in {
+        if parsed {
+            n = len(pr_plan.reason(src, contents(tr)));
+        }
+    }
+    unbox_slice(heap, tape);
+    return n;
+}
+
+fn test_the_github_object_is_closed_and_every_value_checked[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(github_reason(heap, "{}"), 0);
+    test.assert_eq(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A B\",\"author_email\":\"a@b.c\",\"base\":\"main\"}}"), 0);
+    // a key missing, a key more, a relative fetch, a hidden component, an author with <, an email with two @, a blank in it, a base with ..
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A\",\"author_email\":\"a@b.c\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A\",\"author_email\":\"a@b.c\",\"base\":\"main\",\"token\":\"t\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"opt/fetch\",\"author_name\":\"A\",\"author_email\":\"a@b.c\",\"base\":\"main\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/home/.keys/fetch\",\"author_name\":\"A\",\"author_email\":\"a@b.c\",\"base\":\"main\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A <x>\",\"author_email\":\"a@b.c\",\"base\":\"main\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A\",\"author_email\":\"a@b@c\",\"base\":\"main\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A\",\"author_email\":\"a @b.c\",\"base\":\"main\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":{\"fetch\":\"/opt/fetch\",\"author_name\":\"A\",\"author_email\":\"a@b.c\",\"base\":\"../main\"}}") > 0);
+    test.assert(github_reason(heap, "{\"github\":\"yes\"}") > 0);
+    return 0;
+}
+
+fn test_a_worker_tag_is_one_of_its_own_or_worker_failed() -> [] int {
+    test.assert(bytes.equal(pr_plan.worker_tag("pr-tree-mismatch"), "pr-tree-mismatch"));
+    test.assert(bytes.equal(pr_plan.worker_tag("pr-base-moved"), "pr-base-moved"));
+    test.assert(bytes.equal(pr_plan.worker_tag("pr-not-configured"), "pr-worker-failed"));
+    test.assert(bytes.equal(pr_plan.worker_tag("anything"), "pr-worker-failed"));
+    return 0;
+}

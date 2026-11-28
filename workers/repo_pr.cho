@@ -1,0 +1,988 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import std.json;
+import std.process;
+import forge.gate_task;
+import forge.pr_plan;
+import forge.publish_plan;
+
+// The pull request worker (docs/pr-publish.md section 3): one JSON request on standard input, one JSON line on standard output, exit 0. It is
+// started by `forge company pr` and by nothing else. The request names a checkout, the repository's `owner/name`, the branch and the commit
+// `forge company publish` made, the base branch, the operator's author, the title and body of the pull request, and the operator's `fetch`.
+// It reads the commit with git, on the checkout, read-only, and rebuilds it on GitHub with the Git Data API, every request through `fetch`
+// (built for api.github.com with the token baked in: this worker never reads, holds or names the token). It never runs `git push`.
+//
+// Values reach a shell only as positional arguments (`/bin/sh -c '<fixed text>' <value>...`): no request field is spliced into a script.
+//
+// Authority (`cancho authority`, docs/authority-repo-pr.txt): `Exec` narrowed to `/bin/sh` (for git and for the operator's fetch), a clock for
+// the deadlines; no file system, no network.
+
+fn request_cap() -> [] int {
+    return 1048576;
+}
+
+fn deadline_ms() -> [] int {
+    return 60000;
+}
+
+fn read_request[&h, &i](heap: &!h Heap, io: &!i Io) -> [heap, io_read] (buffer.Buffer, bool) {
+    var all = buffer.empty(heap, 1024);
+    var c = getchar(io);
+    var n = 0;
+    while c >= 0 {
+        if n >= request_cap() {
+            return (all, false);
+        }
+        all = buffer.push(heap, all, byte_of(c));
+        n = n + 1;
+        c = getchar(io);
+    }
+    return (all, true);
+}
+
+fn arg_push[&h, &a](heap: &!h Heap, b: buffer.Buffer, a: &a [byte]) -> [heap] buffer.Buffer {
+    return buffer.push(heap, buffer.append(heap, b, a), byte_of(0));
+}
+
+fn dec[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+    if n >= 10 {
+        return buffer.push(heap, dec(heap, b, n / 10), byte_of(48 + n % 10));
+    }
+    return buffer.push(heap, b, byte_of(48 + n));
+}
+
+// `/bin/sh` with the argument vector `argv` (`-c`, the script, `$0`, `$1`...; each ended by NUL), `input` on standard input, at most `most` bytes
+// of output kept. The exit status (0 or more), -3 for more output than `most`, -1 for any other end (a signal, the deadline, no shell).
+fn sh[&h, &x, &c, &a, &n](heap: &!h Heap, exec: &x Exec("/bin/sh"), clock: &c Clock, argv: &a [byte], input: &n [byte], most: int) -> [heap, exec("/bin/sh"), clock, poll] (int, buffer.Buffer) {
+    match process.channels() {
+        process.Channels::Failed(e) => {
+            return (0 - 1, buffer.empty(heap, 1));
+        }
+        process.Channels::Ok(to_child, child_in, from_child, child_out) => {
+            var status = 0 - 1;
+            var out = buffer.empty(heap, 1);
+            match exec_spawn(exec, "/bin/sh", argv, "", Stdio::Pipe(child_in), Stdio::Pipe(child_out), Stdio::Null) {
+                Spawned::Failed(e) => {
+                    process.close(to_child, from_child);
+                }
+                Spawned::Ok(child) => {
+                    let (got, ran) = process.capture(heap, clock, child, to_child, from_child, input, most, deadline_ms());
+                    buffer.drop(heap, out);
+                    out = got;
+                    match ran {
+                        process.Ran::Code(n) => {
+                            status = n;
+                        }
+                        process.Ran::Signaled(s) => {
+                            status = 0 - 1;
+                        }
+                        process.Ran::TimedOut => {
+                            status = 0 - 1;
+                        }
+                        process.Ran::TooMuch => {
+                            status = 0 - 3;
+                        }
+                        process.Ran::Failed(e) => {
+                            status = 0 - 1;
+                        }
+                    }
+                }
+            }
+            return (status, out);
+        }
+    }
+}
+
+// A script of git on the checkout: `$0` is the checkout, `$1`.. the values.
+fn git_argv[&h, &k, &a, &b](heap: &!h Heap, script: &static [byte], checkout: &k [byte], one: &a [byte], two: &b [byte]) -> [heap] buffer.Buffer {
+    var v = arg_push(heap, buffer.empty(heap, 256), "-c");
+    v = arg_push(heap, v, script);
+    v = arg_push(heap, v, checkout);
+    v = arg_push(heap, v, one);
+    return arg_push(heap, v, two);
+}
+
+fn inspect_script() -> [] &static [byte] {
+    return "cd \"$0\" 2>/dev/null || exit 11\nroot=$(git rev-parse --show-toplevel 2>/dev/null) || exit 11\n[ \"$root\" = \"$(pwd -P)\" ] || exit 11\nurl=$(git remote get-url origin 2>/dev/null) || exit 11\ncase \"$url\" in\n  \"https://github.com/$1\"|\"https://github.com/$1.git\"|\"git@github.com:$1\"|\"git@github.com:$1.git\") ;;\n  *) exit 11 ;;\nesac\ngit cat-file -e \"$2^{commit}\" 2>/dev/null || exit 12\nset -- $(git rev-list --parents -n 1 \"$2\")\n[ $# -eq 2 ] || exit 13\nc=$1\nprintf '%s\\n%s\\n%s\\n' \"$(git rev-parse \"$c^1\")\" \"$(git rev-parse \"$c^{tree}\")\" \"$(git rev-parse \"$c^1^{tree}\")\"\n";
+}
+
+// ---- fetch -----------------------------------------------------------------------------------------------------------------------------
+
+fn fetch_script() -> [] &static [byte] {
+    return "exec \"$0\" --host api.github.com --accept application/vnd.github+json --timeout-ms 30000 --max-bytes 4194304 \"$@\"";
+}
+
+// One request through the operator's `fetch`. (status, body): the HTTP status and the response body; -1 and fetch's rule when fetch refused;
+// -2 and nothing when the answer is not an envelope.
+fn call[&h, &x, &c, &f, &p, &b](heap: &!h Heap, exec: &x Exec("/bin/sh"), clock: &c Clock, fetch: &f [byte], method: &static [byte], path: &p [byte], body: &b [byte]) -> [heap, exec("/bin/sh"), clock, poll] (int, buffer.Buffer) {
+    var v = arg_push(heap, buffer.empty(heap, 256), "-c");
+    v = arg_push(heap, v, fetch_script());
+    v = arg_push(heap, v, fetch);
+    if bytes.equal(method, "post") {
+        v = arg_push(heap, v, "--body-stdin");
+        v = arg_push(heap, v, "--content-type");
+        v = arg_push(heap, v, "application/json");
+        if len(body) > pr_plan.plain_request() {
+            v = arg_push(heap, v, "--max-request-bytes");
+            v = buffer.push(heap, dec(heap, v, pr_plan.max_request()), byte_of(0));
+        }
+    }
+    v = arg_push(heap, v, method);
+    v = arg_push(heap, v, path);
+    var code = 0 - 2;
+    var out = buffer.empty(heap, 1);
+    borrow v as &vb in {
+        let (st, got) = sh(heap, exec, clock, buffer.bytes(vb), body, 8388608);
+        borrow got as &gb in {
+            let src = buffer.bytes(gb);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            var parsed = false;
+            borrow mut tape as &!tw in {
+                parsed = st >= 0 && json.parse(src, contents(tw)) > 0;
+            }
+            borrow tape as &tr in {
+                let tp = contents(tr);
+                if parsed {
+                    code = pr_plan.status(src, tp);
+                    if code == 0 - 1 {
+                        buffer.drop(heap, out);
+                        out = buffer.append(heap, buffer.empty(heap, 64), pr_plan.fetch_rule(src, tp));
+                    } else if code > 0 {
+                        let (text, has) = pr_plan.body_of(heap, src, tp);
+                        if has {
+                            buffer.drop(heap, out);
+                            out = text;
+                        } else {
+                            buffer.drop(heap, text);
+                            code = 0 - 2;
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        buffer.drop(heap, got);
+    }
+    buffer.drop(heap, v);
+    return (code, out);
+}
+
+// ---- reading the JSON GitHub answers ---------------------------------------------------------------------------------------------------
+
+// The plain string at `[index].a.b` of `text` (index -1: the root is the object; `b` "" for one level), or an empty buffer.
+fn string_at[&h, &t](heap: &!h Heap, text: &t [byte], index: int, a: &static [byte], b: &static [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed {
+            var node = 0;
+            if index >= 0 {
+                if json.is_array(tp, 0) && index < json.count(tp, 0) {
+                    node = json.at(tp, 0, index);
+                } else {
+                    node = 0 - 1;
+                }
+            }
+            if node >= 0 && json.is_object(tp, node) {
+                node = json.get(text, tp, node, a);
+                if len(b) > 0 && node >= 0 {
+                    if json.is_array(tp, node) && json.count(tp, node) > 0 {
+                        node = json.at(tp, node, 0);
+                    }
+                    if node >= 0 && json.is_object(tp, node) {
+                        node = json.get(text, tp, node, b);
+                    } else {
+                        node = 0 - 1;
+                    }
+                }
+                if node >= 0 && json.is_string(tp, node) && json.string_plain(tp, node) {
+                    out = buffer.append(heap, out, json.string_view(text, tp, node));
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return out;
+}
+
+// The whole number at `[index].a` of `text`, or -1.
+fn int_at[&h, &t](heap: &!h Heap, text: &t [byte], index: int, a: &static [byte]) -> [heap] int {
+    var n = 0 - 1;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed {
+            var node = 0;
+            if index >= 0 {
+                if json.is_array(tp, 0) && index < json.count(tp, 0) {
+                    node = json.at(tp, 0, index);
+                } else {
+                    node = 0 - 1;
+                }
+            }
+            if node >= 0 && json.is_object(tp, node) {
+                let v = json.get(text, tp, node, a);
+                if v >= 0 && json.is_int(tp, v) && json.fits_int(text, tp, v) {
+                    n = json.to_int(text, tp, v);
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return n;
+}
+
+// The number of elements of `parents` of the object `text`, else -1.
+fn parents_count[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    var n = 0 - 1;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed && json.is_object(tp, 0) {
+            let node = json.get(text, tp, 0, "parents");
+            if node >= 0 && json.is_array(tp, node) {
+                n = json.count(tp, node);
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return n;
+}
+
+// The number of elements of `text` when it is an array, else -1.
+fn array_count[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    var n = 0 - 1;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        if parsed && json.is_array(contents(tr), 0) {
+            n = json.count(contents(tr), 0);
+        }
+    }
+    unbox_slice(heap, tape);
+    return n;
+}
+
+fn hex40[&t](t: &t [byte]) -> [] bool {
+    if len(t) != 40 {
+        return false;
+    }
+    var i = 0;
+    while i < 40 {
+        let c = int_of(t[i]);
+        if (c >= 48 && c <= 57 || c >= 97 && c <= 102) == false {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// ---- answers ---------------------------------------------------------------------------------------------------------------------------
+
+fn answer_failed[&h, &i, &d](heap: &!h Heap, io: &!i Io, rule: &static [byte], message: &static [byte], detail: &d [byte]) -> [heap, io_write] int {
+    var w = json.writer(heap, 256);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "ok");
+    w = json.put_bool(heap, w, false);
+    w = json.put_key(heap, w, "rule");
+    w = json.put_string(heap, w, rule);
+    w = json.put_key(heap, w, "message");
+    w = json.put_string(heap, w, message);
+    let clean = publish_plan.put_clean(heap, buffer.empty(heap, 64), detail);
+    w = json.put_key(heap, w, "detail");
+    borrow clean as &cb in {
+        w = json.put_string(heap, w, buffer.bytes(cb));
+    }
+    buffer.drop(heap, clean);
+    w = json.end_object(heap, w);
+    let out = json.finish(w);
+    borrow out as &o in {
+        buffer.write(io, o);
+    }
+    io.newline(io);
+    buffer.drop(heap, out);
+    return 0;
+}
+
+// What a status the step did not expect says: `<method> <path> <status>`, or fetch's rule, or that the answer was not an envelope.
+fn unexpected[&h, &i, &p, &b](heap: &!h Heap, io: &!i Io, method: &static [byte], path: &p [byte], code: int, body: &b [byte]) -> [heap, io_write] int {
+    if code == 0 - 1 {
+        return answer_failed(heap, io, pr_plan.rule_fetch_failed(), "fetch refused the request", body);
+    }
+    var d = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 128), method), " "), path);
+    if code == 0 - 2 {
+        d = buffer.append(heap, d, ": not a fetch.v1 envelope with a text body");
+        var rc = 0;
+        borrow d as &db in {
+            rc = answer_failed(heap, io, pr_plan.rule_answer_malformed(), "the answer of fetch is not one this worker reads", buffer.bytes(db));
+        }
+        buffer.drop(heap, d);
+        return rc;
+    }
+    d = dec(heap, buffer.append(heap, d, " "), code);
+    var rc = 0;
+    borrow d as &db in {
+        rc = answer_failed(heap, io, pr_plan.rule_http_status(), "GitHub answered a status this step does not expect", buffer.bytes(db));
+    }
+    buffer.drop(heap, d);
+    return rc;
+}
+
+fn answer_ok[&h, &i, &u, &c](heap: &!h Heap, io: &!i Io, number: int, url: &u [byte], commit: &c [byte], found: bool) -> [heap, io_write] int {
+    var w = json.writer(heap, 256);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "ok");
+    w = json.put_bool(heap, w, true);
+    w = json.put_key(heap, w, "number");
+    w = json.put_int(heap, w, number);
+    w = json.put_key(heap, w, "url");
+    w = json.put_string(heap, w, url);
+    w = json.put_key(heap, w, "commit");
+    w = json.put_string(heap, w, commit);
+    w = json.put_key(heap, w, "found");
+    w = json.put_bool(heap, w, found);
+    w = json.end_object(heap, w);
+    let out = json.finish(w);
+    borrow out as &o in {
+        buffer.write(io, o);
+    }
+    io.newline(io);
+    buffer.drop(heap, out);
+    return 0;
+}
+
+// ---- the request ---------------------------------------------------------------------------------------------------------------------
+
+fn text_of[&s, &t](src: &s [byte], tape: &t [int], name: &static [byte]) -> [] &s [byte] {
+    let node = json.get(src, tape, 0, name);
+    if node >= 0 && json.is_string(tape, node) && json.string_plain(tape, node) {
+        return json.string_view(src, tape, node);
+    }
+    return src[0..0];
+}
+
+fn decoded_of[&h, &s, &t](heap: &!h Heap, src: &s [byte], tape: &t [int], name: &static [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    let node = json.get(src, tape, 0, name);
+    if node < 0 || json.is_string(tape, node) == false {
+        return out;
+    }
+    let n = json.string_length(src, tape, node);
+    if n < 0 {
+        return out;
+    }
+    let room = box_slice(heap, n, byte_of(0));
+    borrow mut room as &!rw in {
+        json.string_into(src, tape, node, contents(rw));
+    }
+    borrow room as &rr in {
+        out = buffer.append(heap, out, contents(rr));
+    }
+    unbox_slice(heap, room);
+    return out;
+}
+
+fn absolute[&p](p: &p [byte]) -> [] bool {
+    return len(p) > 1 && int_of(p[0]) == 47 && gate_task.path_ok(p);
+}
+
+// `owner/name`: two names of 1 to 100 bytes of `A-Za-z0-9._-` around one `/`.
+fn slug_ok[&s](s: &s [byte]) -> [] bool {
+    if len(s) < 3 || len(s) > 201 {
+        return false;
+    }
+    var slash = 0 - 1;
+    var i = 0;
+    while i < len(s) {
+        let c = int_of(s[i]);
+        if c == 47 {
+            if slash >= 0 {
+                return false;
+            }
+            slash = i;
+        } else if (c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 46 || c == 45 || c == 95) == false {
+            return false;
+        }
+        i = i + 1;
+    }
+    return slash > 0 && slash < len(s) - 1;
+}
+
+fn owner_of[&s](s: &s [byte]) -> [] &s [byte] {
+    var i = 0;
+    while i < len(s) && int_of(s[i]) != 47 {
+        i = i + 1;
+    }
+    return s[0..i];
+}
+
+fn serve_checked[&h, &i, &c, &x, &s, &t](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), src: &s [byte], tp: &t [int]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let checkout = text_of(src, tp, "checkout");
+    let slug = text_of(src, tp, "slug");
+    let branch = text_of(src, tp, "branch");
+    let commit = text_of(src, tp, "commit");
+    let base = text_of(src, tp, "base");
+    let fetch = text_of(src, tp, "fetch");
+    let name = text_of(src, tp, "author_name");
+    let email = text_of(src, tp, "author_email");
+    let title = decoded_of(heap, src, tp, "title");
+    let body = decoded_of(heap, src, tp, "body");
+    var code = 0;
+    var good = absolute(checkout) && slug_ok(slug) && publish_plan.branch_ok(branch) && publish_plan.branch_ok(base) && hex40(commit) && absolute(fetch);
+    good = good && pr_plan.author_name_ok(name) && pr_plan.author_email_ok(email);
+    borrow title as &tb in {
+        good = good && len(buffer.bytes(tb)) > 0;
+    }
+    if good == false {
+        code = answer_failed(heap, io, pr_plan.rule_worker_failed(), "the request is not of the shape this worker takes", "");
+    } else {
+        borrow title as &tb in {
+            borrow body as &bb in {
+                code = inspect(heap, io, clock, exec, checkout, slug, branch, commit, base, fetch, name, email, buffer.bytes(tb), buffer.bytes(bb));
+            }
+        }
+    }
+    buffer.drop(heap, title);
+    buffer.drop(heap, body);
+    return code;
+}
+
+// Step 1: the checkout and the commit, with git.
+fn inspect[&h, &i, &c, &x, &k, &s, &b, &m, &a, &f, &n, &e, &t, &y](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], branch: &b [byte], commit: &m [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let argv = git_argv(heap, inspect_script(), checkout, slug, commit);
+    var code = 0;
+    borrow argv as &ab in {
+        let (st, out) = sh(heap, exec, clock, buffer.bytes(ab), "", 4096);
+        borrow out as &ob in {
+            let o = buffer.bytes(ob);
+            if st == 11 {
+                code = answer_failed(heap, io, pr_plan.rule_checkout_invalid(), "the checkout is not the toplevel of a git repository whose origin is the repository on github.com", "");
+            } else if st == 12 {
+                code = answer_failed(heap, io, pr_plan.rule_commit_missing(), "the checkout does not hold the published commit", commit);
+            } else if st == 13 {
+                code = answer_failed(heap, io, pr_plan.rule_commit_unsupported(), "the commit does not have exactly one parent", commit);
+            } else if st != 0 || len(o) != 123 || hex40(o[0..40]) == false || hex40(o[41..81]) == false || hex40(o[82..122]) == false {
+                code = answer_failed(heap, io, pr_plan.rule_checkout_invalid(), "git did not answer the parent and the trees of the commit", "");
+            } else {
+                code = with_message(heap, io, clock, exec, checkout, slug, branch, commit, base, fetch, name, email, title, body, o[0..40], o[41..81], o[82..122]);
+            }
+        }
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, argv);
+    return code;
+}
+
+fn with_message[&h, &i, &c, &x, &k, &s, &b, &m, &a, &f, &n, &e, &t, &y, &p, &r, &q](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], branch: &b [byte], commit: &m [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], ptree: &q [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let argv = git_argv(heap, "exec git -C \"$0\" log -1 --format=%B \"$1\"", checkout, commit, "");
+    var code = 0;
+    borrow argv as &ab in {
+        let (st, msg) = sh(heap, exec, clock, buffer.bytes(ab), "", 65536);
+        borrow msg as &mb in {
+            if st != 0 || len(buffer.bytes(mb)) == 0 {
+                code = answer_failed(heap, io, pr_plan.rule_commit_missing(), "git did not answer the message of the commit", commit);
+            } else {
+                code = existing(heap, io, clock, exec, checkout, slug, branch, commit, base, fetch, name, email, title, body, parent, tree, ptree, buffer.bytes(mb));
+            }
+        }
+        buffer.drop(heap, msg);
+    }
+    buffer.drop(heap, argv);
+    return code;
+}
+
+fn repo_path[&h, &s, &r](heap: &!h Heap, slug: &s [byte], rest: &r [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 128), "/repos/"), slug), rest);
+}
+
+// Does the branch name a commit whose tree is `tree` and whose one parent is `parent` (Forge's commit, from an earlier run)? 1 yes, with the
+// commit in `out`; 0 the branch is not there; 2 it is there and is not; a negative code (and the answer written) when a request failed.
+fn branch_state[&h, &i, &c, &x, &f, &s, &b, &r, &p](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), fetch: &f [byte], slug: &s [byte], branch: &b [byte], tree: &r [byte], parent: &p [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] (int, buffer.Buffer) {
+    let path = repo_path(heap, slug, "/git/ref/heads/");
+    let full = buffer.append(heap, path, branch);
+    var verdict = 0 - 1;
+    var sha = buffer.empty(heap, 48);
+    borrow full as &pb in {
+        let (code, answer) = call(heap, exec, clock, fetch, "get", buffer.bytes(pb), "");
+        borrow answer as &ab in {
+            if code == 404 {
+                verdict = 0;
+            } else if code != 200 {
+                unexpected(heap, io, "get", buffer.bytes(pb), code, buffer.bytes(ab));
+            } else {
+                let found = string_at(heap, buffer.bytes(ab), 0 - 1, "object", "sha");
+                borrow found as &fb in {
+                    if hex40(buffer.bytes(fb)) == false {
+                        answer_failed(heap, io, pr_plan.rule_answer_malformed(), "the branch's answer names no commit", buffer.bytes(pb));
+                    } else {
+                        let cpath = buffer.append(heap, repo_path(heap, slug, "/git/commits/"), buffer.bytes(fb));
+                        borrow cpath as &cb in {
+                            let (c2, cans) = call(heap, exec, clock, fetch, "get", buffer.bytes(cb), "");
+                            borrow cans as &kb in {
+                                if c2 != 200 {
+                                    unexpected(heap, io, "get", buffer.bytes(cb), c2, buffer.bytes(kb));
+                                } else {
+                                    let t = string_at(heap, buffer.bytes(kb), 0 - 1, "tree", "sha");
+                                    let p = string_at(heap, buffer.bytes(kb), 0 - 1, "parents", "sha");
+                                    let n = parents_count(heap, buffer.bytes(kb));
+                                    var ours = false;
+                                    borrow t as &tb in {
+                                        borrow p as &qb in {
+                                            ours = bytes.equal(buffer.bytes(tb), tree) && bytes.equal(buffer.bytes(qb), parent) && n == 1;
+                                        }
+                                    }
+                                    buffer.drop(heap, t);
+                                    buffer.drop(heap, p);
+                                    if ours {
+                                        verdict = 1;
+                                        sha = buffer.append(heap, sha, buffer.bytes(fb));
+                                    } else {
+                                        verdict = 2;
+                                    }
+                                }
+                            }
+                            buffer.drop(heap, cans);
+                        }
+                        buffer.drop(heap, cpath);
+                    }
+                }
+                buffer.drop(heap, found);
+            }
+        }
+        buffer.drop(heap, answer);
+    }
+    buffer.drop(heap, full);
+    return (verdict, sha);
+}
+
+// Step 2: is the branch there already?
+fn existing[&h, &i, &c, &x, &k, &s, &b, &m, &a, &f, &n, &e, &t, &y, &p, &r, &q, &g](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], branch: &b [byte], commit: &m [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], ptree: &q [byte], message: &g [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let (state, sha) = branch_state(heap, io, clock, exec, fetch, slug, branch, tree, parent);
+    var code = 0;
+    if state == 1 {
+        borrow sha as &sb in {
+            code = pull(heap, io, clock, exec, fetch, slug, branch, base, title, body, buffer.bytes(sb));
+        }
+    } else if state == 2 {
+        code = answer_failed(heap, io, pr_plan.rule_branch_exists(), "the branch exists on GitHub and is not the published commit's tree on its parent", branch);
+    } else if state == 0 {
+        code = base_check(heap, io, clock, exec, checkout, slug, branch, base, fetch, name, email, title, body, parent, tree, ptree, message);
+    }
+    buffer.drop(heap, sha);
+    return code;
+}
+
+// Step 3: the base branch still names the parent.
+fn base_check[&h, &i, &c, &x, &k, &s, &b, &a, &f, &n, &e, &t, &y, &p, &r, &q, &g](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], branch: &b [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], ptree: &q [byte], message: &g [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let path = buffer.append(heap, repo_path(heap, slug, "/git/ref/heads/"), base);
+    var code = 0;
+    borrow path as &pb in {
+        let (st, answer) = call(heap, exec, clock, fetch, "get", buffer.bytes(pb), "");
+        borrow answer as &ab in {
+            if st == 404 {
+                code = answer_failed(heap, io, pr_plan.rule_base_moved(), "the base branch is not on GitHub", base);
+            } else if st != 200 {
+                code = unexpected(heap, io, "get", buffer.bytes(pb), st, buffer.bytes(ab));
+            } else {
+                let head = string_at(heap, buffer.bytes(ab), 0 - 1, "object", "sha");
+                borrow head as &hb in {
+                    if bytes.equal(buffer.bytes(hb), parent) == false {
+                        code = answer_failed(heap, io, pr_plan.rule_base_moved(), "the base branch on GitHub is no longer the commit the change was made on", buffer.bytes(hb));
+                    } else {
+                        code = objects(heap, io, clock, exec, checkout, slug, branch, base, fetch, name, email, title, body, parent, tree, ptree, message);
+                    }
+                }
+                buffer.drop(heap, head);
+            }
+        }
+        buffer.drop(heap, answer);
+    }
+    buffer.drop(heap, path);
+    return code;
+}
+
+// The sizes of the blobs `ids` names (one 40-hex id per line), from `git cat-file --batch-check`: the largest, or -1 when git did not answer.
+fn largest[&h, &c, &x, &k, &d](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], ids: &d [byte]) -> [heap, exec("/bin/sh"), clock, poll] int {
+    let argv = git_argv(heap, "exec git -C \"$0\" cat-file --batch-check", checkout, "", "");
+    var most = 0 - 1;
+    borrow argv as &ab in {
+        let (st, out) = sh(heap, exec, clock, buffer.bytes(ab), ids, 65536);
+        borrow out as &ob in {
+            let o = buffer.bytes(ob);
+            if st == 0 {
+                most = 0;
+                var pos = 0;
+                while pos < len(o) && most >= 0 {
+                    // `<id> blob <size>`
+                    if pos + 46 > len(o) || bytes.equal(o[pos + 40..pos + 46], " blob ") == false {
+                        most = 0 - 1;
+                    } else {
+                        var e = pos + 46;
+                        var v = 0;
+                        while e < len(o) && int_of(o[e]) >= 48 && int_of(o[e]) <= 57 && v < 1073741824 {
+                            v = v * 10 + int_of(o[e]) - 48;
+                            e = e + 1;
+                        }
+                        if e >= len(o) || int_of(o[e]) != 10 || e == pos + 46 {
+                            most = 0 - 1;
+                        } else {
+                            if v > most {
+                                most = v;
+                            }
+                            pos = e + 1;
+                        }
+                    }
+                }
+            }
+        }
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, argv);
+    return most;
+}
+
+// Step 4: the changed paths, the blobs, the tree.
+fn objects[&h, &i, &c, &x, &k, &s, &b, &a, &f, &n, &e, &t, &y, &p, &r, &q, &g](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], branch: &b [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], ptree: &q [byte], message: &g [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let argv = git_argv(heap, "exec git -C \"$0\" diff-tree -r --no-renames --no-commit-id -z \"$1\" \"$2\"", checkout, parent, tree);
+    var code = 0;
+    borrow argv as &ab in {
+        let (st, out) = sh(heap, exec, clock, buffer.bytes(ab), "", 1048576);
+        borrow out as &ob in {
+            let d = buffer.bytes(ob);
+            // Every entry read and judged first, the blob ids gathered.
+            var pos = 0;
+            var count = 0;
+            var good = st == 0 && len(d) > 0;
+            var ids = buffer.empty(heap, 512);
+            while good && pos < len(d) {
+                let end = pr_plan.entry_end(d, pos);
+                if end < 0 || pr_plan.entry_supported(d, pos) == false {
+                    good = false;
+                } else {
+                    if pr_plan.entry_status(d, pos) != 68 {
+                        ids = buffer.push(heap, buffer.append(heap, ids, pr_plan.entry_new_id(d, pos)), byte_of(10));
+                    }
+                    count = count + 1;
+                    pos = end;
+                }
+            }
+            if good == false || count > pr_plan.max_paths() {
+                code = answer_failed(heap, io, pr_plan.rule_commit_unsupported(), "the commit changes something other than at most 64 files, links and executables", "");
+            } else {
+                var most = 0;
+                borrow ids as &ib in {
+                    if len(buffer.bytes(ib)) > 0 {
+                        most = largest(heap, clock, exec, checkout, buffer.bytes(ib));
+                    }
+                }
+                if most < 0 {
+                    code = answer_failed(heap, io, pr_plan.rule_commit_missing(), "git did not answer the sizes of the commit's files", "");
+                } else if pr_plan.blob_body_len(most) > pr_plan.max_request() {
+                    code = answer_failed(heap, io, pr_plan.rule_file_too_large(), "a file of the commit is larger than one request may carry", "");
+                } else {
+                    code = blobs(heap, io, clock, exec, checkout, slug, branch, base, fetch, name, email, title, body, parent, tree, ptree, message, d);
+                }
+            }
+            buffer.drop(heap, ids);
+        }
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, argv);
+    return code;
+}
+
+// One blob up: its content from git, `POST .../git/blobs`, the answer's id checked against git's. 0 done; otherwise the answer is written.
+fn one_blob[&h, &i, &c, &x, &k, &s, &f, &d](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], fetch: &f [byte], id: &d [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let argv = git_argv(heap, "exec git -C \"$0\" cat-file blob \"$1\"", checkout, id, "");
+    var code = 1;
+    borrow argv as &ab in {
+        let (st, content) = sh(heap, exec, clock, buffer.bytes(ab), "", pr_plan.max_request());
+        borrow content as &cb in {
+            if st == 0 - 3 {
+                answer_failed(heap, io, pr_plan.rule_file_too_large(), "a file of the commit is larger than one request may carry", id);
+            } else if st != 0 {
+                answer_failed(heap, io, pr_plan.rule_commit_missing(), "git did not answer a file of the commit", id);
+            } else {
+                let req = pr_plan.blob_body(heap, buffer.bytes(cb));
+                let path = repo_path(heap, slug, "/git/blobs");
+                borrow req as &rb in {
+                    borrow path as &pb in {
+                        if len(buffer.bytes(rb)) > pr_plan.max_request() {
+                            answer_failed(heap, io, pr_plan.rule_file_too_large(), "a file of the commit is larger than one request may carry", id);
+                        } else {
+                            let (s2, answer) = call(heap, exec, clock, fetch, "post", buffer.bytes(pb), buffer.bytes(rb));
+                            borrow answer as &nb in {
+                                if s2 != 201 {
+                                    unexpected(heap, io, "post", buffer.bytes(pb), s2, buffer.bytes(nb));
+                                } else {
+                                    let got = string_at(heap, buffer.bytes(nb), 0 - 1, "sha", "");
+                                    borrow got as &gb in {
+                                        if bytes.equal(buffer.bytes(gb), id) {
+                                            code = 0;
+                                        } else {
+                                            answer_failed(heap, io, pr_plan.rule_tree_mismatch(), "GitHub's id of a file is not git's", id);
+                                        }
+                                    }
+                                    buffer.drop(heap, got);
+                                }
+                            }
+                            buffer.drop(heap, answer);
+                        }
+                    }
+                }
+                buffer.drop(heap, req);
+                buffer.drop(heap, path);
+            }
+        }
+        buffer.drop(heap, content);
+    }
+    buffer.drop(heap, argv);
+    return code;
+}
+
+fn blobs[&h, &i, &c, &x, &k, &s, &b, &a, &f, &n, &e, &t, &y, &p, &r, &q, &g, &d](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), checkout: &k [byte], slug: &s [byte], branch: &b [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], ptree: &q [byte], message: &g [byte], diff: &d [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    var pos = 0;
+    var failed = false;
+    var w = pr_plan.tree_open(heap, ptree);
+    while pos < len(diff) && failed == false {
+        let end = pr_plan.entry_end(diff, pos);
+        let path = pr_plan.entry_path(diff, pos, end);
+        if pr_plan.entry_status(diff, pos) == 68 {
+            w = pr_plan.tree_add(heap, w, path, pr_plan.entry_old_mode(diff, pos), "");
+        } else {
+            if one_blob(heap, io, clock, exec, checkout, slug, fetch, pr_plan.entry_new_id(diff, pos)) != 0 {
+                failed = true;
+            }
+            w = pr_plan.tree_add(heap, w, path, pr_plan.entry_new_mode(diff, pos), pr_plan.entry_new_id(diff, pos));
+        }
+        pos = end;
+    }
+    let req = pr_plan.tree_close(heap, w);
+    var code = 0;
+    if failed == false {
+        let tpath = repo_path(heap, slug, "/git/trees");
+        borrow req as &rb in {
+            borrow tpath as &pb in {
+                if len(buffer.bytes(rb)) > pr_plan.max_request() {
+                    code = answer_failed(heap, io, pr_plan.rule_file_too_large(), "the tree is larger than one request may carry", "");
+                } else {
+                    let (st, answer) = call(heap, exec, clock, fetch, "post", buffer.bytes(pb), buffer.bytes(rb));
+                    borrow answer as &ab in {
+                        if st != 201 {
+                            code = unexpected(heap, io, "post", buffer.bytes(pb), st, buffer.bytes(ab));
+                        } else {
+                            let got = string_at(heap, buffer.bytes(ab), 0 - 1, "sha", "");
+                            borrow got as &gb in {
+                                if bytes.equal(buffer.bytes(gb), tree) == false {
+                                    code = answer_failed(heap, io, pr_plan.rule_tree_mismatch(), "the tree GitHub made is not the tree of the published commit", buffer.bytes(gb));
+                                } else {
+                                    code = commit_and_ref(heap, io, clock, exec, slug, branch, base, fetch, name, email, title, body, parent, tree, message);
+                                }
+                            }
+                            buffer.drop(heap, got);
+                        }
+                    }
+                    buffer.drop(heap, answer);
+                }
+            }
+        }
+        buffer.drop(heap, tpath);
+    }
+    buffer.drop(heap, req);
+    return code;
+}
+
+// Step 5: the commit, then the branch. A branch that appeared since step 2 is judged as step 2 judges it.
+fn commit_and_ref[&h, &i, &c, &x, &s, &b, &a, &f, &n, &e, &t, &y, &p, &r, &g](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), slug: &s [byte], branch: &b [byte], base: &a [byte], fetch: &f [byte], name: &n [byte], email: &e [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], message: &g [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let req = pr_plan.commit_body(heap, message, tree, parent, name, email);
+    let cpath = repo_path(heap, slug, "/git/commits");
+    var code = 0;
+    borrow req as &rb in {
+        borrow cpath as &pb in {
+            let (st, answer) = call(heap, exec, clock, fetch, "post", buffer.bytes(pb), buffer.bytes(rb));
+            borrow answer as &ab in {
+                if st != 201 {
+                    code = unexpected(heap, io, "post", buffer.bytes(pb), st, buffer.bytes(ab));
+                } else {
+                    let sha = string_at(heap, buffer.bytes(ab), 0 - 1, "sha", "");
+                    borrow sha as &sb in {
+                        if hex40(buffer.bytes(sb)) == false {
+                            code = answer_failed(heap, io, pr_plan.rule_answer_malformed(), "the commit's answer names no commit", "");
+                        } else {
+                            code = make_ref(heap, io, clock, exec, slug, branch, base, fetch, title, body, parent, tree, buffer.bytes(sb));
+                        }
+                    }
+                    buffer.drop(heap, sha);
+                }
+            }
+            buffer.drop(heap, answer);
+        }
+    }
+    buffer.drop(heap, req);
+    buffer.drop(heap, cpath);
+    return code;
+}
+
+fn make_ref[&h, &i, &c, &x, &s, &b, &a, &f, &t, &y, &p, &r, &m](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), slug: &s [byte], branch: &b [byte], base: &a [byte], fetch: &f [byte], title: &t [byte], body: &y [byte], parent: &p [byte], tree: &r [byte], sha: &m [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    let req = pr_plan.ref_body(heap, branch, sha);
+    let rpath = repo_path(heap, slug, "/git/refs");
+    var code = 0;
+    borrow req as &rb in {
+        borrow rpath as &pb in {
+            let (st, answer) = call(heap, exec, clock, fetch, "post", buffer.bytes(pb), buffer.bytes(rb));
+            borrow answer as &ab in {
+                if st == 201 {
+                    code = pull(heap, io, clock, exec, fetch, slug, branch, base, title, body, sha);
+                } else if st == 422 {
+                    let (state, theirs) = branch_state(heap, io, clock, exec, fetch, slug, branch, tree, parent);
+                    if state == 1 {
+                        borrow theirs as &tb in {
+                            code = pull(heap, io, clock, exec, fetch, slug, branch, base, title, body, buffer.bytes(tb));
+                        }
+                    } else if state >= 0 {
+                        code = answer_failed(heap, io, pr_plan.rule_branch_exists(), "the branch appeared on GitHub and is not the published commit's tree on its parent", branch);
+                    }
+                    buffer.drop(heap, theirs);
+                } else {
+                    code = unexpected(heap, io, "post", buffer.bytes(pb), st, buffer.bytes(ab));
+                }
+            }
+            buffer.drop(heap, answer);
+        }
+    }
+    buffer.drop(heap, req);
+    buffer.drop(heap, rpath);
+    return code;
+}
+
+// Step 6: the pull request, found or opened.
+fn pull[&h, &i, &c, &x, &f, &s, &b, &a, &t, &y, &m](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh"), fetch: &f [byte], slug: &s [byte], branch: &b [byte], base: &a [byte], title: &t [byte], body: &y [byte], sha: &m [byte]) -> [heap, io_write, exec("/bin/sh"), clock, poll] int {
+    var q = buffer.append(heap, buffer.append(heap, repo_path(heap, slug, "/pulls?head="), owner_of(slug)), ":");
+    q = buffer.append(heap, buffer.append(heap, q, branch), "&state=all");
+    var code = 0;
+    borrow q as &qb in {
+        let (st, answer) = call(heap, exec, clock, fetch, "get", buffer.bytes(qb), "");
+        borrow answer as &ab in {
+            let n = array_count(heap, buffer.bytes(ab));
+            if st != 200 {
+                code = unexpected(heap, io, "get", buffer.bytes(qb), st, buffer.bytes(ab));
+            } else if n < 0 {
+                code = answer_failed(heap, io, pr_plan.rule_answer_malformed(), "the list of pull requests is not a list", "");
+            } else if n > 0 {
+                code = settled(heap, io, buffer.bytes(ab), 0, sha, true);
+            } else {
+                let req = pr_plan.pull_body(heap, title, branch, base, body);
+                let ppath = repo_path(heap, slug, "/pulls");
+                borrow req as &rb in {
+                    borrow ppath as &pb in {
+                        let (s2, made) = call(heap, exec, clock, fetch, "post", buffer.bytes(pb), buffer.bytes(rb));
+                        borrow made as &mb in {
+                            if s2 != 201 {
+                                code = unexpected(heap, io, "post", buffer.bytes(pb), s2, buffer.bytes(mb));
+                            } else {
+                                code = settled(heap, io, buffer.bytes(mb), 0 - 1, sha, false);
+                            }
+                        }
+                        buffer.drop(heap, made);
+                    }
+                }
+                buffer.drop(heap, req);
+                buffer.drop(heap, ppath);
+            }
+        }
+        buffer.drop(heap, answer);
+    }
+    buffer.drop(heap, q);
+    return code;
+}
+
+fn settled[&h, &i, &t, &m](heap: &!h Heap, io: &!i Io, text: &t [byte], index: int, sha: &m [byte], found: bool) -> [heap, io_write] int {
+    let number = int_at(heap, text, index, "number");
+    let url = string_at(heap, text, index, "html_url", "");
+    var code = 0;
+    borrow url as &ub in {
+        let u = buffer.bytes(ub);
+        if number < 1 || len(u) < 20 || bytes.equal(u[0..19], "https://github.com/") == false {
+            code = answer_failed(heap, io, pr_plan.rule_answer_malformed(), "the pull request's answer names no number and URL", "");
+        } else {
+            code = answer_ok(heap, io, number, u, sha, found);
+        }
+    }
+    buffer.drop(heap, url);
+    return code;
+}
+
+fn serve[&h, &i, &c, &x](heap: &!h Heap, io: &!i Io, clock: &c Clock, exec: &x Exec("/bin/sh")) -> [heap, io_read, io_write, exec("/bin/sh"), clock, poll] int {
+    let (request, whole) = read_request(heap, io);
+    var code = 0;
+    if whole == false {
+        code = answer_failed(heap, io, pr_plan.rule_worker_failed(), "the request is over its size limit", "");
+    } else {
+        borrow request as &rb in {
+            let src = buffer.bytes(rb);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            var parsed = false;
+            borrow mut tape as &!tw in {
+                parsed = json.parse(src, contents(tw)) > 0;
+            }
+            borrow tape as &tr in {
+                if parsed && json.is_object(contents(tr), 0) {
+                    code = serve_checked(heap, io, clock, exec, src, contents(tr));
+                } else {
+                    code = answer_failed(heap, io, pr_plan.rule_worker_failed(), "the request is not a JSON object", "");
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+    }
+    buffer.drop(heap, request);
+    return code;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(net);
+    release(signals);
+    release(tty);
+    release(args);
+    release(fs);
+    let sh = narrow(exec, "/bin/sh");
+    var console = io;
+    var memory = heap;
+    var code = 0;
+    borrow clock as &c in {
+        borrow sh as &x in {
+            borrow mut console as &!i in {
+                borrow mut memory as &!h in {
+                    code = serve(h, i, c, x);
+                }
+            }
+        }
+    }
+    release(clock);
+    release(sh);
+    release(console);
+    release(memory);
+    return code;
+}
