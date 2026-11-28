@@ -283,7 +283,7 @@ Kinds, and what each is *for* (a kind selects a flow of section 3 and fixes who 
 | `ready` | every step of the flow is accepted and a patch exists (section 4.2) |
 | `released` | the change is in a release whose demo gate was approved (section 5.2) |
 | `deployed` | the release is applied on `prod` and its health probes passed |
-| `rejected`, `abandoned`, `superseded`, `reverted` | terminal. `abandoned` after `per_change.max_attempts`; `superseded` by a later change that names it; `reverted` by a change that reverts its patch |
+| `rejected`, `abandoned`, `superseded`, `reverted` | terminal. `abandoned` after `per_change.max_attempts`, or by a person's `abandon:<id>` decision (*built*, `company.md` section 32); `superseded` by a later change that names it; `reverted` by a change that reverts its patch |
 
 Journal kinds *(designed)*, framed like every company record (`v`, `seq`, `kind`, `task` = the change id, `at`): `company.change.proposed`,
 `company.change.admitted`, `company.change.rejected`, `company.change.abandoned`, `company.change.superseded`. The state is replay, not

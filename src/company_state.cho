@@ -138,7 +138,8 @@ pub fn kind_clock_set() -> [] &static [byte] {
 // A change request (docs/company-lifecycle.md section 4.1, docs/company.md section 17): `company.change.proposed` (task = the change id `chg-NNNN`;
 // repo, ckind, source_type, source_ref, title, body_sha256, body_bytes, justification) and `company.change.admitted` (task = the id). The state of a
 // change is replay, never a stored word: proposed, admitted (an `admitted` record, or an approved `admit:<id>` decision recorded after the change
-// was proposed) or rejected (a rejected `admit:<id>` decision recorded after it was proposed).
+// was proposed), rejected (a rejected `admit:<id>` decision recorded after it was proposed) or abandoned (an approved `abandon:<id>` decision
+// recorded while it was proposed or admitted: docs/company.md section 32; terminal, it derives no step).
 pub fn kind_change_proposed() -> [] &static [byte] {
     return "company.change.proposed";
 }
@@ -150,6 +151,12 @@ pub fn kind_change_admitted() -> [] &static [byte] {
 // The prefix of an admit gate: `admit:<change id>`.
 pub fn admit_prefix() -> [] &static [byte] {
     return "admit:";
+}
+
+// The prefix of an abandon gate: `abandon:<change id>` (docs/company.md section 32), a person's decision that a proposed or admitted change is
+// given up. The design's terminal state `abandoned` (docs/company-lifecycle.md section 4.1).
+pub fn abandon_prefix() -> [] &static [byte] {
+    return "abandon:";
 }
 
 // The prefix of a retry gate: `retry:<step id>` is a decision a person records with `forge company decide` to let a step whose
@@ -638,7 +645,7 @@ fn uses_model(role: company_manifest.Role) -> [] bool {
     }
 }
 
-// The state of change `id` in `changes`: 0 unknown, 1 proposed, 2 admitted, 3 rejected.
+// The state of change `id` in `changes`: 0 unknown, 1 proposed, 2 admitted, 3 rejected, 4 abandoned.
 fn change_state_in[&c, &i](changes: &c map.Map[int], id: &i [byte]) -> [] int {
     return map.get(changes, id, 0);
 }
@@ -656,6 +663,24 @@ fn decide_change[&h, &g](heap: &!h Heap, changes: map.Map[int], gate: &g [byte],
         }
         if now == 1 {
             out = map.put(heap, out, id, to);
+        }
+    }
+    return out;
+}
+
+// An approved decision of gate `gate`: when the gate is `abandon:<id>` and change `id` is proposed or admitted, it is abandoned (4). On any other
+// state it changes nothing.
+fn abandon_change[&h, &g](heap: &!h Heap, changes: map.Map[int], gate: &g [byte]) -> [heap] map.Map[int] {
+    let p = abandon_prefix();
+    var out = changes;
+    if len(gate) > len(p) && bytes.equal(gate[0..len(p)], p) {
+        let id = gate[len(p)..len(gate)];
+        var now = 0;
+        borrow out as &ob in {
+            now = change_state_in(ob, id);
+        }
+        if now == 1 || now == 2 {
+            out = map.put(heap, out, id, 4);
         }
     }
     return out;
@@ -868,6 +893,7 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                         gs = map.put(heap, gs, json.string_view(line, tp, gate), 1);
                         set_held(held, retry_step(man, json.string_view(line, tp, gate)), 0);
                         cs = decide_change(heap, cs, json.string_view(line, tp, gate), 2);
+                        cs = abandon_change(heap, cs, json.string_view(line, tp, gate));
                     } else if json.string_equals(line, tp, verdict, "rejected") {
                         gs = map.put(heap, gs, json.string_view(line, tp, gate), 2);
                         cs = decide_change(heap, cs, json.string_view(line, tp, gate), 3);
@@ -1137,12 +1163,12 @@ pub fn change_field[&i, &s](s: &s CompanyState, id: &i [byte], which: int) -> []
     return text[at..at + len_of];
 }
 
-// The state of change `id`: 0 unknown, 1 proposed, 2 admitted, 3 rejected.
+// The state of change `id`: 0 unknown, 1 proposed, 2 admitted, 3 rejected, 4 abandoned.
 pub fn change_state[&i, &s](s: &s CompanyState, id: &i [byte]) -> [] int {
     return map.get(s.changes, id, 0);
 }
 
-// How many changes the journal holds in `state` (1 proposed, 2 admitted, 3 rejected); 0 for any other number. `change_count(s, 0)` is all of them.
+// How many changes the journal holds in `state` (1 proposed, 2 admitted, 3 rejected, 4 abandoned); 0 for any other number. `change_count(s, 0)` is all of them.
 pub fn change_count[&s](s: &s CompanyState, state: int) -> [] int {
     if state == 0 {
         return map.size(s.changes);

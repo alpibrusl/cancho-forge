@@ -123,6 +123,38 @@ check "derived: a file where its directory should be is not replaced: step-dir-m
 rm -f "$cod/steps/chg-0002.fix"
 run "$cod" "$w/opd.json"
 check "derived: with the file gone Forge makes the directory and the second change is done" sh -c "[ \$(cat '$w/rc') = 0 ] && [ -d '$cod/steps/chg-0002.fix/ev' ] && grep -qx 'done: steps accepted 3' '$w/out'"
+# ---- abandoning a change (docs/company.md section 32): an admitted change whose step fails on every run is given up with `abandon:<id>`, and the
+# runs end as if it were not there (the pilot's chg-0006: a request too big to show failed in seconds on every run and every run ended 15)
+mkrepo ckab; operator opab "$w/ckab"
+mkdir -p "$w/tools-stuck" && printf '#!/bin/sh\nprintf "[CHANGE_VERDICT]\\tstuck\\n"\nexit 1\n' > "$w/tools-stuck/cancho-build" && chmod +x "$w/tools-stuck/cancho-build"
+sed "s|\"tools\":\"$w/tools\"|\"tools\":\"$w/tools-stuck\"|" "$w/opab.json" > "$w/opab-stuck.json"
+coab="$w/coab"
+mkdir -p "$coab/steps/chg/ev" "$coab/changes" || exit 1
+cp "$w/co1/prices.json" "$w/co1/audit_change.sh" "$coab/" || exit 1
+sed -e 's/"steps":\[/"intake":{"max_open_per_repo":1},"steps":[/' -e 's/"flows":{"bug":/"flows":{"feature":[{"id":"fix","role":"builder","task_type":"repo.change","needs":[],"input":"x","check":"audit_change.sh"}],"bug":/' "$cod/company.json" > "$coab/company.json"
+run "$coab" "$w/opab.json"
+"$F" company change add "$coab" repo=diff kind=bug justification=defect "title=too big" "file=$w/derived-request.txt" > "$w/out" 2>&1
+run "$coab" "$w/opab-stuck.json"
+check "abandon: an admitted change whose step fails ends the run 15" sh -c "[ \$(cat '$w/rc') = 15 ] && grep -qx 'refusal: step-failed' '$w/out'"
+run "$coab" "$w/opab-stuck.json"
+check "abandon: and so does every run after it" sh -c "[ \$(cat '$w/rc') = 15 ] && [ \$(grep -c 'admitted\",\"task\":\"chg-0001.fix\"' '$coab/company.journal' | tr -d ' ') = 2 ]"
+"$F" company change add "$coab" repo=diff kind=bug justification=defect "title=another" "file=$w/derived-request.txt" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: while it is open the repository's intake limit holds (change-rate-limited)" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: change-rate-limited' '$w/out'"
+"$F" company decide "$coab" abandon:chg-0009 approved "no such change" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: of a change the journal does not hold is gate-unknown, exit 1" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+"$F" company decide "$coab" abandon:chg-0001 approved "the request is too big to show; filed again narrower" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: of the admitted change is recorded as a decision" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"gate\":\"abandon:chg-0001\",\"verdict\":\"approved\"' '$coab/company.journal'"
+check "abandon: status counts it abandoned and no longer derives its step" sh -c "'$F' company status '$coab' format=json | grep -q '\"abandoned\":1' && ! '$F' company status '$coab' format=json | grep -q 'chg-0001.fix'"
+run "$coab" "$w/opab-stuck.json"
+check "abandon: the next run is done (exit 0), its step not admitted again" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'done: steps accepted 1' '$w/out' && [ \$(grep -c 'admitted\",\"task\":\"chg-0001.fix\"' '$coab/company.journal' | tr -d ' ') = 2 ]"
+"$F" company decide "$coab" abandon:chg-0001 approved "again" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: a second abandon of it is gate-unknown (nothing left to decide)" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+"$F" company decide "$coab" admit:chg-0001 approved "back" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: and it cannot be admitted again (terminal)" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+"$F" company change add "$coab" repo=diff kind=feature justification=operator "title=another" "file=$w/derived-request.txt" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: it no longer counts as open: a new change is filed (proposed)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q 'change chg-0002: proposed' '$w/out'"
+"$F" company decide "$coab" abandon:chg-0002 approved "not wanted" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: a proposed change can be abandoned too" sh -c "[ \$(cat '$w/rc') = 0 ] && '$F' company status '$coab' format=json | grep -q '\"proposed\":0,\"admitted\":0,\"rejected\":0,\"abandoned\":2'"
 "$F" company run "$cod" "$w/opd.json" now=2026-11-02 > "$w/out" 2>&1; echo $? > "$w/rc"
 check "clock: run with now= puts the day in the journal once (exit 0, one company.clock.set record)" sh -c "[ \$(cat '$w/rc') = 0 ] && [ \$(grep -c 'company.clock.set' '$cod/company.journal') = 1 ] && '$F' company status '$cod' format=json | grep -q '\"clock\":\"2026-11-02\"'"
 "$F" company run "$cod" "$w/opd.json" now=2026-11-02 > "$w/out" 2>&1
