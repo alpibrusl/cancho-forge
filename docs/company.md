@@ -1303,3 +1303,24 @@ otherwise, with a `reason:`). Refused, nothing written, the step not admitted, e
 `steps/<id>/ev/pr.txt` (`pr <url>`, `commit <the published commit>`) is the artifact Forge hashes; a pull request the worker refused is
 `check-unavailable` with the reason `pr-refused`, exit 14, the step held until `decide retry:<id>`. A run after acceptance starts nothing; a
 journal that already holds the change step's `company.pr.opened` (a person ran the verb) is adopted without a request.
+
+## 32. Abandoning a change: the gate `abandon:<change id>`
+
+**Status: built and tested, no model** (the `abandon:` cases of `tests/conformance/company_change.sh`). An admitted change cannot be taken back
+by a new request, and a change whose step fails before any model call (a request too big to show, `bundle-too-large`) fails the same way on every
+run: in the pilot company, `chg-0006` made every run end with exit 15 for good. A person now gives such a change up with
+`forge company decide <dir> abandon:<change id> approved <reason...>`, in the family of `admit:` and `retry:` (design section 4.1: human
+decisions reuse `company.gate.decided`).
+
+- **What it decides.** A change that is *proposed* or *admitted* becomes **abandoned**, the design's terminal state. Replay derives it, as it
+  derives the others: the decision counts only when it was recorded while the change was in one of those two states. A change abandoned derives
+  no step, so its steps are neither shown nor run; their past records stay in the journal and are kept by replay as any record of a step the
+  manifest does not hold. It no longer counts as open for the intake limit (section 24), and `admit:` on it is `gate-unknown`: it is terminal.
+- **Refusals.** `abandon:` on a change the journal does not hold, or one rejected or abandoned already, is `gate-unknown` (exit 1, nothing
+  written). `rejected` is recorded and changes nothing (nothing is abandoned).
+- **Status.** `changes` gains `"abandoned": N` when there is one (absent otherwise, so the status of a journal without one is as before).
+- **Journal.** No new kind: the decision is a `company.gate.decided` record. A journal with none replays as before. An older Forge replaying a
+  journal with one keeps the change admitted (it does not know the gate) and runs its steps again.
+
+**Where the design and the code differ.** The design names `company.change.abandoned` as a record kind, for Forge's own abandonment after
+`per_change.max_attempts`; that is not built, and a person's abandonment is a decision, not that record. `superseded` and `reverted` are not built.

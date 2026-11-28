@@ -399,6 +399,9 @@ pub fn status_json[&h, &m, &s](heap: &!h Heap, m: &m company_manifest.Manifest, 
         w = put_count(heap, w, "proposed", company_state.change_count(s, 1));
         w = put_count(heap, w, "admitted", company_state.change_count(s, 2));
         w = put_count(heap, w, "rejected", company_state.change_count(s, 3));
+        if company_state.change_count(s, 4) > 0 {
+            w = put_count(heap, w, "abandoned", company_state.change_count(s, 4));
+        }
         w = json.end_object(heap, w);
     }
     if company_state.last_day(s) > 0 {
@@ -801,11 +804,17 @@ fn is_admit[&g](gate: &g [byte]) -> [] bool {
     return len(gate) > len(p) && bytes.equal(gate[0..len(p)], p);
 }
 
+// Is `gate` an `abandon:<change id>` gate (docs/company.md section 32)? It exists while the change it names is proposed or admitted.
+fn is_abandon[&g](gate: &g [byte]) -> [] bool {
+    let p = company_state.abandon_prefix();
+    return len(gate) > len(p) && bytes.equal(gate[0..len(p)], p);
+}
+
 // Replay the journal against `held`, refuse an unknown gate or a refused journal, else append the decision. Ends `held`.
 fn decide_with[&h, &f, &i, &j, &g, &n, &r](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, held: company_manifest.Manifest, jpath: &j [byte], gate: &g [byte], verdict: int, now: &n [byte], reason: &r [byte]) -> [heap, fs_read(""), fs_write(""), file_read, file_write, io_write] int {
     var code = 1;
     borrow held as &hm in {
-        if company_manifest.has_gate(hm, gate) == false && company_state.retry_step(hm, gate) < 0 && is_admit(gate) == false {
+        if company_manifest.has_gate(hm, gate) == false && company_state.retry_step(hm, gate) < 0 && is_admit(gate) == false && is_abandon(gate) == false {
             refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
         } else {
             let existed = journal_io.exists(fs, jpath);
@@ -826,6 +835,8 @@ fn decide_with[&h, &f, &i, &j, &g, &n, &r](heap: &!h Heap, fs: &f Fs(""), io: &!
                             }
                             buffer.drop(heap, n);
                         } else if is_admit(gate) && company_state.change_state(sr, gate[len(company_state.admit_prefix())..len(gate)]) != 1 {
+                            refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
+                        } else if is_abandon(gate) && company_state.change_state(sr, gate[len(company_state.abandon_prefix())..len(gate)]) != 1 && company_state.change_state(sr, gate[len(company_state.abandon_prefix())..len(gate)]) != 2 {
                             refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
                         } else if len(now) > 0 && company_time.day_of(now) < company_state.last_day(sr) {
                             refuse(io, company_time.rule_went_back());
