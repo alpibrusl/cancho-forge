@@ -9,6 +9,7 @@ import forge.company_files;
 import forge.gate_env;
 import forge.gate_task;
 import forge.journal_io;
+import forge.patch_check;
 import forge.repo_row;
 import forge.repo_task;
 import forge.repo_vcs;
@@ -32,6 +33,10 @@ import forge.verbs;
 //   5. takes `<ev>/work/change.patch` (and `usage.jsonl`) out as regular files of its own (`<ev>/change.patch`), asks the checkout for its
 //      state again and compares: any difference is `repo-checkout-changed`; and applies the patch to `<ev>/fresh` with `patch --dry-run`:
 //      a patch that does not apply is `patch-not-applicable`;
+//   5b. when the row declares `derive` (docs/company.md section 33) and the patch touches a path of its `when`: refuses a patch that touches a
+//      path of its `writes` (`derive-path-written`), runs the operator's command on a copy of `<ev>/fresh` with the patch applied, and appends
+//      what the command changed to the patch, refusing a command that failed (`derive-failed`), a change it made that is not a text diff
+//      (`derive-patch-invalid`) or one outside `writes` (`derive-wrote-outside`);
 //   6. writes `report.json` and `build.log` and answers with `change.patch`, `report.json` and `build.log` as evidence.
 //
 // The patch is a CLAIM: Forge reads it again and bounds it (`patch_check`), and its check judges it. This worker never writes the checkout:
@@ -591,6 +596,12 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             }
             buffer.drop(heap, aps);
         }
+        let derive = json.get(src, tp, input, "derive");
+        if len(code) == 0 && derive >= 0 {
+            let (dc, dm) = derived(heap, fs, clock, exec, ev, src, tp, derive, buffer.bytes(eb), total - (clock_ms(clock) - start));
+            code = dc;
+            message = dm;
+        }
         if len(code) == 0 {
             with_patch = true;
         }
@@ -604,6 +615,85 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     buffer.drop(heap, log);
     buffer.drop(heap, env);
     return 0;
+}
+
+// Step 5b (docs/company.md section 33): the row's `derive` (node `derive` of the request), for the patch in `<ev>/change.patch`. Answers the code
+// and the message, "" when nothing was refused (nothing to regenerate, or the regenerated files appended to the patch).
+fn derived[&h, &f, &c, &x, &e, &s, &t, &v](heap: &!h Heap, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), ev: &e [byte], src: &s [byte], tp: &t [int], derive: int, env: &v [byte], remaining: int) -> [heap, fs_read(""), dir_read, file_read, exec("/bin/sh"), exec_detached, clock, poll] (&static [byte], &static [byte]) {
+    let when = json.get(src, tp, derive, "when");
+    let writes = json.get(src, tp, derive, "writes");
+    let command = member_text(src, tp, derive, "command");
+    if !repo_row.script_command_ok(command) || when < 0 || writes < 0 {
+        return ("derive-failed", "the row's derive is not of its shape");
+    }
+    var deadline = remaining;
+    if deadline < 1 {
+        deadline = 1;
+    }
+    let (patch, why) = company_files.read_artifact(heap, fs, ev, "change.patch");
+    var plan = 0 - 1;
+    borrow patch as &pb in {
+        if why == 0 {
+            plan = patch_check.derive_plan(heap, buffer.bytes(pb), src, tp, when, writes);
+        }
+    }
+    buffer.drop(heap, patch);
+    if plan < 0 {
+        return ("evidence-unwritable", "the patch could not be read again for the regeneration");
+    }
+    if plan == 2 {
+        return ("derive-path-written", "the patch writes a file the row's derive regenerates; only its command writes those");
+    }
+    if plan == 0 {
+        return ("", "");
+    }
+    let ds = repo_task.derive_script(heap, ev, command);
+    var status = 0;
+    borrow ds as &dsb in {
+        let (s, out) = sh(heap, exec, clock, buffer.bytes(dsb), env, 65536, deadline);
+        status = s;
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, ds);
+    if status != 0 {
+        return ("derive-failed", "the regeneration command of the row's derive failed (derive.log), or its copy could not be made");
+    }
+    let (dpatch, dwhy) = company_files.read_artifact(heap, fs, ev, "derive.patch");
+    var verdict = 0 - 1;
+    var empty = false;
+    borrow dpatch as &db in {
+        if dwhy == 0 {
+            empty = len(buffer.bytes(db)) == 0;
+            if !empty {
+                verdict = patch_check.check(buffer.bytes(db), src, tp, writes, 0 - 1, 100000, 100000000).code;
+            }
+        }
+    }
+    buffer.drop(heap, dpatch);
+    if dwhy != 0 {
+        return ("evidence-unwritable", "derive.patch could not be read");
+    }
+    if empty {
+        return ("", "");
+    }
+    if verdict == patch_check.kind_invalid() {
+        return ("derive-patch-invalid", "the regeneration changed a file in a way that is not a text diff (a binary file, a mode, a link)");
+    }
+    if verdict != 0 {
+        return ("derive-wrote-outside", "the regeneration changed a file the row's derive does not name in writes");
+    }
+    let ap = repo_task.derive_append_script(heap, ev);
+    var appended = 0;
+    borrow ap as &apb in {
+        let (s, out) = sh(heap, exec, clock, buffer.bytes(apb), env, 4096, 10000);
+        appended = s;
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, ap);
+    if appended != 0 {
+        return ("evidence-unwritable", "the regenerated files could not be added to the patch");
+    }
+    return ("", "");
 }
 
 fn serve[&h, &i, &f, &c, &x](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh")) -> [heap, io_read, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write, exec("/bin/sh"), exec_detached, clock, poll] int {

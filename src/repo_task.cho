@@ -237,12 +237,29 @@ pub fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
     if bytes.equal(code, "evidence-unwritable") {
         return "evidence-unwritable";
     }
+    if bytes.equal(code, "derive-path-written") {
+        return "derive-path-written";
+    }
+    if bytes.equal(code, "derive-failed") {
+        return "derive-failed";
+    }
+    if bytes.equal(code, "derive-patch-invalid") {
+        return "derive-patch-invalid";
+    }
+    if bytes.equal(code, "derive-wrote-outside") {
+        return "derive-wrote-outside";
+    }
     return "";
 }
 
 // Does a worker code refuse the repository or the patch (it holds the step), as opposed to a run that ended without a claim?
 pub fn holds_step[&c](code: &c [byte]) -> [] bool {
-    return bytes.equal(code, "repo-unusable") || bytes.equal(code, "repo-checkout-dirty") || bytes.equal(code, "repo-checkout-changed") || bytes.equal(code, "repo-pin-mismatch") || bytes.equal(code, "patch-not-applicable") || bytes.equal(code, "patch-missing");
+    return bytes.equal(code, "repo-unusable") || bytes.equal(code, "repo-checkout-dirty") || bytes.equal(code, "repo-checkout-changed") || bytes.equal(code, "repo-pin-mismatch") || bytes.equal(code, "patch-not-applicable") || bytes.equal(code, "patch-missing") || derive_code(code);
+}
+
+// The four refusals of a row's `derive` (docs/company.md section 33): each holds the step, as a refusal of the patch does.
+fn derive_code[&c](code: &c [byte]) -> [] bool {
+    return bytes.equal(code, "derive-path-written") || bytes.equal(code, "derive-failed") || bytes.equal(code, "derive-patch-invalid") || bytes.equal(code, "derive-wrote-outside");
 }
 
 // The id of the `n`th change task of a workspace: `change-n`.
@@ -295,6 +312,20 @@ pub fn scripts_file_script[&h, &e, &d, &c, &s](heap: &!h Heap, ev: &e [byte], di
     b = cat3(heap, b, "' '", show, "' > ");
     b = buffer.append(heap, b, ev);
     return buffer.append(heap, b, "/script.tests");
+}
+
+// The regeneration of a row's `derive` (docs/company.md section 33): `<ev>/fresh` with the patch applied is copied to `<ev>/derive/base` and
+// `<ev>/derive/tree`, the operator's `command` (checked by `repo_row.script_command_ok`: no quote, no backslash) runs in `tree`, and
+// `diff -ruN base tree` is `<ev>/derive.patch`, the command's output `<ev>/derive.log`. The copies are removed. Exit 3 the copy or the patch
+// failed, 4 the command failed, 5 diff failed, 0 done. A second script appends `derive.patch` to `change.patch`.
+pub fn derive_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte]) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.append(heap, buffer.empty(heap, 512), "exec 2>&1; E='"), ev, "'; D=\"$E/derive\"; rm -rf \"$D\" \"$E/derive.patch\" \"$E/derive.log\"; mkdir \"$D\" && cp -R \"$E/fresh\" \"$D/base\" && (cd \"$D/base\" && patch -p1 -s -i \"$E/change.patch\") && cp -R \"$D/base\" \"$D/tree\" || { rm -rf \"$D\"; exit 3; }; (cd \"$D/tree\" && ", command);
+    b = buffer.append(heap, b, ") > \"$E/derive.log\" 2>&1 || { rm -rf \"$D\"; exit 4; }; (cd \"$D\" && diff -ruN base tree > \"$E/derive.patch\"); s=$?; rm -rf \"$D\"; [ $s -le 1 ] || exit 5; exit 0");
+    return b;
+}
+
+pub fn derive_append_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 128), "exec 2>&1; E='"), ev), "'; cat \"$E/derive.patch\" >> \"$E/change.patch\"");
 }
 
 // `build_script` with the script tests the worker wrote to `<ev>/script.tests`.
@@ -426,9 +457,27 @@ fn put_pins[&h, &s, &t](heap: &!h Heap, w: json.Writer, src: &s [byte], tp: &t [
     return json.end_array(heap, x);
 }
 
+// An array of plain strings of `src` (node `node`) written again, or an empty array.
+fn put_patterns[&h, &s, &t](heap: &!h Heap, w: json.Writer, src: &s [byte], tp: &t [int], node: int) -> [heap] json.Writer {
+    var x = json.begin_array(heap, w);
+    if node >= 0 && json.is_array(tp, node) {
+        let n = json.count(tp, node);
+        var k = node + 1;
+        var j = 0;
+        while j < n {
+            if json.is_string(tp, k) && json.string_plain(tp, k) {
+                x = json.put_string(heap, x, json.string_view(src, tp, k));
+            }
+            k = json.skip(tp, k);
+            j = j + 1;
+        }
+    }
+    return json.end_array(heap, x);
+}
+
 // The `execute` request of a `repo.change` task. The pins are a node of `src` (the operator file) or -1. The checkout, the tools directory,
 // the checker and the agent are in `grants`, never in `task.input`.
-pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap: &!h Heap, request_id: &r [byte], attempt: int, task_id_text: &k [byte], repo: &i [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], rev: &v [byte], src: &s [byte], tp: &u [int], pins: int, scripts: int, attempts: int, agent_seconds: int, timeout_ms: int, max_output_bytes: int, execution_dir: &e [byte], checkout: &o [byte], tools_dir: &t [byte], checker: &x [byte], agent: &a [byte], vcs: int) -> [heap] buffer.Buffer {
+pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap: &!h Heap, request_id: &r [byte], attempt: int, task_id_text: &k [byte], repo: &i [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], rev: &v [byte], src: &s [byte], tp: &u [int], pins: int, scripts: int, derive: int, attempts: int, agent_seconds: int, timeout_ms: int, max_output_bytes: int, execution_dir: &e [byte], checkout: &o [byte], tools_dir: &t [byte], checker: &x [byte], agent: &a [byte], vcs: int) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 512);
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "contract");
@@ -462,6 +511,17 @@ pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap:
     if scripts >= 0 {
         w = json.put_key(heap, w, "script_tests");
         w = put_scripts(heap, w, src, tp, scripts);
+    }
+    if derive >= 0 {
+        w = json.put_key(heap, w, "derive");
+        w = json.begin_object(heap, w);
+        w = json.put_key(heap, w, "when");
+        w = put_patterns(heap, w, src, tp, json.get(src, tp, derive, "when"));
+        w = json.put_key(heap, w, "command");
+        w = json.put_string(heap, w, repo_row.field_text(src, tp, derive, "command"));
+        w = json.put_key(heap, w, "writes");
+        w = put_patterns(heap, w, src, tp, json.get(src, tp, derive, "writes"));
+        w = json.end_object(heap, w);
     }
     w = json.put_key(heap, w, "attempts");
     w = json.put_int(heap, w, attempts);

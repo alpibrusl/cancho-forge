@@ -12,14 +12,14 @@ import forge.repo_vcs;
 // change may touch. This module is pure: it reads a parsed operator file (`src` and its tape `tp`) and opens nothing.
 //
 //   "repos": { "<id>": { "kind", "checkout", "compiler_rev", "publish_allow", "max_patch_files", "max_patch_lines",
-//                        "slug"?, "branch"?, "pins"?, "publish_deny"?, "authority"?, "compiler"?, "vcs"?, "script_tests"? } ... }
+//                        "slug"?, "branch"?, "pins"?, "publish_deny"?, "authority"?, "compiler"?, "vcs"?, "script_tests"?, "derive"? } ... }
 //
 // The slice reads the rows it needs and rejects every other key of the autonomy registry (`gate`, `policy`: docs/autonomy.md section 3)
 // as `operator-invalid`, with the `reason:` that `rows_reason` gives. The values are checked again where they are used (the patch
 // bounds by `patch_check`, the paths by `repo_task`, the pin by the change worker), so a row grants nothing a user of it does not allow.
 
 fn row_keys() -> [] &static [byte] {
-    return " slug branch checkout kind compiler_rev pins publish_allow publish_deny max_patch_files max_patch_lines authority compiler vcs script_tests ";
+    return " slug branch checkout kind compiler_rev pins publish_allow publish_deny max_patch_files max_patch_lines authority compiler vcs script_tests derive ";
 }
 
 // The most rows, patterns in a list, and bytes of a pattern.
@@ -369,6 +369,30 @@ fn patterns_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, lo: int, hi: int
     return ok;
 }
 
+// `derive` (docs/company.md section 33): `{"when": 1 to 16 patterns, "command": a script_tests command, "writes": 1 to 16 patterns}`.
+fn derive_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if !json.is_object(tp, node) || !keys_ok(src, tp, node, " when command writes ") || json.count(tp, node) != 3 {
+        return false;
+    }
+    let command = json.get(src, tp, node, "command");
+    if command < 0 || !plain(tp, command) || !script_command_ok(json.string_view(src, tp, command)) {
+        return false;
+    }
+    return patterns_ok(src, tp, json.get(src, tp, node, "when"), 1, 16) && patterns_ok(src, tp, json.get(src, tp, node, "writes"), 1, 16);
+}
+
+// The node of the `writes` patterns of row `row`'s `derive`, or -1 when the row has none.
+pub fn derive_writes[&s, &t](src: &s [byte], tp: &t [int], row: int) -> [] int {
+    if row < 0 {
+        return 0 - 1;
+    }
+    let d = json.get(src, tp, row, "derive");
+    if d < 0 {
+        return 0 - 1;
+    }
+    return json.get(src, tp, d, "writes");
+}
+
 // The pin files a row may name.
 pub fn pin_name_ok[&n](name: &n [byte]) -> [] bool {
     if bytes.equal(name, ".cancho-rev") || bytes.equal(name, "cancho.toml") {
@@ -685,6 +709,10 @@ fn row_reason[&s, &t](src: &s [byte], tp: &t [int], row: int) -> [] &static [byt
     let scripts = json.get(src, tp, row, "script_tests");
     if scripts >= 0 && !script_tests_ok(src, tp, scripts) {
         return "repos: script_tests is not {dir: a path under tests/, command: 1 to 512 printable bytes with no quote and no backslash, show?: up to 8 paths under dir}";
+    }
+    let derive = json.get(src, tp, row, "derive");
+    if derive >= 0 && !derive_ok(src, tp, derive) {
+        return "repos: derive is not {when: 1 to 16 relative patterns, command: 1 to 512 printable bytes with no quote and no backslash, writes: 1 to 16 relative patterns}";
     }
     let authority = json.get(src, tp, row, "authority");
     let compiler = json.get(src, tp, row, "compiler");

@@ -45,7 +45,7 @@ mkrepo() { # name: a library with a gate that a BROKEN word in src/a.cho fails
 }
 # the operator file: <name> <checkout> [rev] [kind] [max lines]
 operator() {
-  rev=${3:-$REV}; kind=${4:-library}; lines=${5:-20}; pins=; [ -z "${PINS:-}" ] || pins=",\"pins\":$PINS"; [ -z "${SCRIPTS:-}" ] || pins="$pins,\"script_tests\":$SCRIPTS"
+  rev=${3:-$REV}; kind=${4:-library}; lines=${5:-20}; pins=; [ -z "${PINS:-}" ] || pins=",\"pins\":$PINS"; [ -z "${SCRIPTS:-}" ] || pins="$pins,\"script_tests\":$SCRIPTS"; [ -z "${DERIVE:-}" ] || pins="$pins,\"derive\":$DERIVE"
   cat > "$w/$1.json" <<EOT
 {"workers":"$w/workers","tools":"$w/tools","checker":"/opt/cancho/bin/cancho","agent":"stand-in-agent","check_timeout_ms":30000,"build_timeout_ms":10000,
  "repos":{"diff":{"kind":"$kind","checkout":"$2","compiler_rev":"$rev","publish_allow":["src/**","tests/**"],"publish_deny":["src/secret/**"],"max_patch_files":3,"max_patch_lines":$lines$pins}}}
@@ -288,6 +288,48 @@ check "badrow: the reason names the row" sh -c "grep -q '^reason: repos: ' '$w/o
 printf '{"workers":"%s","tools":"%s","repos":{"diff":{"kind":"library","checkout":"%s","compiler_rev":"%s","publish_allow":["src/**"],"max_patch_files":3,"max_patch_lines":9}}}' "$w/workers" "$w/tools" "$w/ck-un" "$REV" > "$w/op-noagent.json"
 refused noagent operator-invalid good op-noagent "" 1
 
+# ---- derived files (docs/company.md section 33): the row's derive command regenerates generated/ from src/, and what it wrote joins the patch
+mkderive() { # name: a repository whose scripts/derive.sh writes generated/out.txt from src/a.cho (and, given a word, also writes $1)
+  mkrepo "$1"
+  printf 'mkdir -p generated && wc -l < src/a.cho | tr -d " " > generated/out.txt\n[ -z "$1" ] || printf "x\\n" > "$1"\n' > "$w/$1/scripts/derive.sh"
+  mkdir -p "$w/$1/generated" && printf '3\n' > "$w/$1/generated/out.txt"
+  git_in "$w/$1" add -A && git_in "$w/$1" commit -q -m derive || exit 1
+}
+mkderive ckdv
+DERIVE='{"when":["src/**"],"command":"sh scripts/derive.sh","writes":["generated/**"]}' operator opdv "$w/ckdv"
+mkco codv good
+run "$w/codv" "$w/opdv.json"
+check "derive: a patch that touches when is accepted with the regenerated file in it (generated/ is not in publish_allow and not counted)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -q '^+++ tree/generated/out.txt' '$w/codv/steps/chg/ev/change.patch' && grep -qx '+4' '$w/codv/steps/chg/ev/change.patch' && grep -q '^+++ tree/src/a.cho' '$w/codv/steps/chg/ev/change.patch'"
+check "derive: the command's output and its diff are evidence; its copies are gone" sh -c "[ -f '$w/codv/steps/chg/ev/derive.log' ] && grep -q 'generated/out.txt' '$w/codv/steps/chg/ev/derive.patch' && [ ! -e '$w/codv/steps/chg/ev/derive' ]"
+git -C "$w/ckdv" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckdv" config user.email forge@example.invalid; git -C "$w/ckdv" config user.name forge
+sed 's/"kind":"library","checkout"/"kind":"library","slug":"alpibrusl\/cancho-diff","checkout"/' "$w/opdv.json" > "$w/opdv-pub.json"
+"$F" company publish "$w/codv" "$w/opdv-pub.json" chg forge/dv > "$w/out" 2>&1; echo $? > "$w/rc"
+check "derive: the publish takes the regenerated file with the patch: on the branch beside the model's file" sh -c "grep -q . '$w/out' && [ \$(cat '$w/rc') = 0 ] && git -C '$w/ckdv' show --stat --format= forge/dv | grep -q 'generated/out.txt' && git -C '$w/ckdv' show --stat --format= forge/dv | grep -q 'src/a.cho' && [ \"\$(git -C '$w/ckdv' show forge/dv:generated/out.txt)\" = 4 ]"
+DERIVE='{"when":["tests/**"],"command":"sh scripts/derive.sh","writes":["generated/**"]}' operator opdv2 "$w/ckdv"
+mkco codv2 good
+run "$w/codv2" "$w/opdv2.json"
+check "derive: a patch that touches no when path runs no command" sh -c "[ \$(cat '$w/rc') = 0 ] && ! grep -q 'generated/out.txt' '$w/codv2/steps/chg/ev/change.patch' && [ ! -e '$w/codv2/steps/chg/ev/derive.log' ]"
+mkco codv3 gen
+run "$w/codv3" "$w/opdv.json"
+check "derive: a patch that writes a writes path itself is derive-path-written, held (exit 14)" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -q 'derive-path-written' '$w/codv3/company.journal' && [ ! -e '$w/codv3/steps/chg/ev/derive.log' ]"
+DERIVE='{"when":["src/**"],"command":"false","writes":["generated/**"]}' operator opdv4 "$w/ckdv"
+mkco codv4 good
+run "$w/codv4" "$w/opdv4.json"
+check "derive: a command that fails is derive-failed, held (exit 14)" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -q 'derive-failed' '$w/codv4/company.journal'"
+DERIVE='{"when":["src/**"],"command":"sh scripts/derive.sh docs/x.md","writes":["generated/**"]}' operator opdv5 "$w/ckdv"
+mkco codv5 good
+run "$w/codv5" "$w/opdv5.json"
+check "derive: a command that writes outside writes is derive-wrote-outside, held (exit 14)" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -q 'derive-wrote-outside' '$w/codv5/company.journal'"
+DERIVE='{"when":["src/**"],"command":"head -c 64 /bin/sh > generated/bin","writes":["generated/**"]}' operator opdv6 "$w/ckdv"
+mkco codv6 good
+run "$w/codv6" "$w/opdv6.json"
+check "derive: a command that writes a binary file is derive-patch-invalid, held (exit 14)" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -q 'derive-patch-invalid' '$w/codv6/company.journal'"
+DERIVE='{"when":["src/**"],"command":"sh scripts/derive.sh","writes":["generated/**"],"extra":1}' operator opdv7 "$w/ckdv"
+mkco codv7 good
+run "$w/codv7" "$w/opdv7.json"
+check "derive: a derive object with a key more is operator-invalid, with the reason" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: operator-invalid' '$w/out' && grep -q 'repos: derive is not' '$w/out'"
+unset DERIVE
 # ---- a lying worker: the patch applies, the repository's gate fails
 refused lie check-failed lie op-lie "$w/ck-lie" 13
 check "lie: score 1/2 and no company.step.accepted; retry:chg frees it and the step is admitted again" sh -c "grep -qx 'score: 1/2' '$w/out' && '$F' company decide '$w/co-lie' retry:chg approved again > /dev/null && '$F' company run '$w/co-lie' '$w/op-lie.json' > /dev/null 2>&1; [ \$(grep -c 'company.step.admitted' '$w/co-lie/company.journal') = 2 ]"

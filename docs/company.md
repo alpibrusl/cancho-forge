@@ -1324,3 +1324,39 @@ decisions reuse `company.gate.decided`).
 
 **Where the design and the code differ.** The design names `company.change.abandoned` as a record kind, for Forge's own abandonment after
 `per_change.max_attempts`; that is not built, and a person's abandonment is a decision, not that record. `superseded` and `reverted` are not built.
+
+## 33. Derived files: a repository row's `derive`
+
+**Status: built and tested with a stand-in command (the `derive:` cases of `tests/conformance/company_change.sh`); not run on a real
+repository.** Some repositories keep files generated from others in the tree: in cancho-tools a change under `contract/` makes
+`.cancho-vcs/**`, `generated/*/built.cho` and `manifests/*.authority.json` stale until `scripts/package.py` and `scripts/manifest.py` run, and
+CI checks that they are not stale. The company could not write them (they are rightly outside `publish_allow`, so a model cannot forge them),
+so a person regenerated them by hand (cancho-tools PR 74). The operator now declares the regeneration once, per repository:
+
+```json
+"derive": {"when": ["contract/**"], "command": "sh /abs/regen.sh", "writes": [".cancho-vcs/**", "generated/**", "manifests/**"]}
+```
+
+- `when` and `writes` are 1 to 16 patterns of the `publish_allow` form; `command` is held to the rules of `script_tests`' command (1 to 512
+  printable bytes, no quote, no backslash). Any other shape is `operator-invalid` with the `reason:` `repos: derive is not ...`.
+- **Where it runs.** In the change worker (`workers/repo_change.cho`, step 5b), after the model's patch is taken and found to apply to `ev/fresh`,
+  and before Forge bounds the patch and the check judges it. Nothing in cancho-code changes: `cancho-build --repo` still sees only the model's
+  work.
+- **What it does.** When the patch touches a path of `when`: a patch that itself touches a path of `writes` is refused (`derive-path-written`:
+  only the command writes those). Otherwise `ev/fresh` with the patch applied is copied twice (`ev/derive/base`, `ev/derive/tree`), the command
+  runs in `tree` with the worker's bare environment and the time left of the step's deadline, `diff -ruN base tree` is `ev/derive.patch` (the
+  command's output `ev/derive.log`), the copies are removed, and `derive.patch` is appended to `change.patch`. A patch that touches no `when`
+  path runs nothing.
+- **Refusals, each holding the step as a refusal of the patch does** (`company.step.check_unavailable`, exit 14, `retry:` frees it):
+  `derive-path-written`; `derive-failed` (the copy, the patch or the command failed: `derive.log` says why); `derive-patch-invalid` (a change
+  that is not a text diff: a binary file, a mode, a link); `derive-wrote-outside` (a changed file no pattern of `writes` matches; a command that
+  leaves caches, such as Python's `__pycache__`, must not, e.g. with `PYTHONDONTWRITEBYTECODE=1`).
+- **The bounds.** `patch_check.check_with` takes the row's `writes`: a file whose path matches is allowed whatever `publish_allow` and
+  `publish_deny` say, and is not counted in `max_patch_files` or `max_patch_lines`. It is used where the run bounds the patch and where the
+  publish does, so the regenerated files reach the branch with the model's. **Trust:** that a file under `writes` came from the command and not
+  the model rests on the worker's step 5b (Forge's own worker, trusted to be wrong, not malicious: `threat-model.md` section 5). The check still
+  judges the whole patch.
+- **Authority.** Unchanged for Forge and for the change worker (the command runs through the `/bin/sh` it already holds).
+
+**Not built:** a command per `when` (one command for the row); a measurement on cancho-tools itself (its two scripts need a Python with
+`jsonschema`, so the operator's command will be a wrapper, as its `script_tests` command is).
