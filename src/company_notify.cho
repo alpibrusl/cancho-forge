@@ -1,0 +1,371 @@
+edition 9;
+module forge.company_notify;
+
+import std.buffer;
+import std.bytes;
+import std.dirs;
+import std.io;
+import std.json;
+import std.process;
+import forge.company_cmd;
+import forge.company_step;
+import forge.company_waiting_cmd;
+import forge.journal_io;
+import forge.lock;
+import forge.notify_plan;
+import forge.task;
+import forge.worker;
+
+// `forge company notify <company-dir> <operator-file>` (docs/notify.md section 3): post each item a person is waited on (`forge company waiting`)
+// that is not yet sent, as one event to cancho-hooks through the operator's `fetch`, and record it in the operator's sent list (`notify.state`, an
+// append-only file outside the company directory: `sent <id>` / `cleared <id>`). An id sent before and no longer waited on gets a `cleared` line,
+// so it is sent again if it comes back. Forge opens no connection: the worker `notify_send` runs the operator's `fetch`.
+//
+// Prints `sent <id>`, `unsent <id>: <tag>` (with ` status=N` or ` rule=<fetch rule>`), `cleared <id>`, then `notify: N sent, M unsent, K cleared`.
+// Exit 0 when nothing is unsent; 1 with `refusal: <the first tag>` when any is (the item stays unsent for the next run). Refusals before any post,
+// exit 1: `notify-not-configured`, `operator-invalid` (with a `reason:`), `notify-state-invalid`, and the ones `waiting` refuses with;
+// `path-invalid` exit 2; `workspace-locked`. Authority: the rows the forge binary holds already (`worker.run`, the lock, file reads, an append).
+
+fn worker_name() -> [] &static [byte] {
+    return "notify_send";
+}
+
+fn deadline_ms() -> [] int {
+    return 60000;
+}
+
+pub fn notify_cmd[&h, &f, &x, &c, &i, &g](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, args: &g Args) -> [args, heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    if arg_count(args) != 5 {
+        return company_step.exit_usage();
+    }
+    let dir = arg(args, 3);
+    let opath = arg(args, 4);
+    let lpath = company_cmd.under(heap, dir, "lock");
+    var code = company_step.exit_refused();
+    borrow lpath as &lp in {
+        if journal_io.path_ok(fs, buffer.bytes(lp)) == false || journal_io.path_ok(fs, opath) == false {
+            company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+            code = company_step.exit_usage();
+        } else if company_step.inside(dir, opath) {
+            company_cmd.refuse(io, "operator-invalid");
+            company_cmd.line(io, "reason: ", "the operator file is inside the company directory");
+        } else {
+            match lock.acquire(fs, buffer.bytes(lp)) {
+                lock.Lock::Refused(rule) => {
+                    company_cmd.refuse(io, task.rule_code_name(rule));
+                }
+                lock.Lock::Failed(errno) => {
+                    company_cmd.line(io, "error: ", "cannot take the lock of the company directory");
+                    code = company_step.exit_io();
+                }
+                lock.Lock::Held(held) => {
+                    code = with_operator(heap, fs, exec, clock, io, dir, opath);
+                    lock.let_go(held);
+                }
+            }
+        }
+    }
+    buffer.drop(heap, lpath);
+    return code;
+}
+
+// The operator file: its `notify`, its `workers`.
+fn with_operator[&h, &f, &x, &c, &i, &d, &o](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, dir: &d [byte], opath: &o [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    var code = company_step.exit_refused();
+    let (text, errno) = company_cmd.read_limited(heap, fs, opath, 1048576);
+    borrow text as &tb in {
+        let src = buffer.bytes(tb);
+        let tape = box_slice(heap, json.tape_len(src), 0);
+        var parsed = false;
+        borrow mut tape as &!tw in {
+            parsed = errno == 0 && json.parse(src, contents(tw)) > 0;
+        }
+        borrow tape as &tr in {
+            let tp = contents(tr);
+            if parsed == false || json.is_object(tp, 0) == false {
+                company_cmd.refuse(io, "operator-invalid");
+                company_cmd.line(io, "reason: ", "the operator file cannot be read as a JSON object");
+            } else if json.get(src, tp, 0, "notify") < 0 {
+                company_cmd.refuse(io, notify_plan.rule_not_configured());
+            } else if len(notify_plan.reason(src, tp)) > 0 {
+                company_cmd.refuse(io, "operator-invalid");
+                company_cmd.line(io, "reason: ", notify_plan.reason(src, tp));
+            } else {
+                let workers_node = json.get(src, tp, 0, "workers");
+                var workers = src[0..0];
+                if workers_node >= 0 && json.string_plain(tp, workers_node) {
+                    workers = json.string_view(src, tp, workers_node);
+                }
+                let state = notify_plan.field(src, tp, "state");
+                if company_step.inside(dir, state) {
+                    company_cmd.refuse(io, "operator-invalid");
+                    company_cmd.line(io, "reason: ", "notify.state is inside the company directory");
+                } else if len(workers) < 2 || journal_io.path_ok(fs, workers) == false || journal_io.path_ok(fs, state) == false {
+                    company_cmd.refuse(io, "operator-invalid");
+                    company_cmd.line(io, "reason: ", "workers or notify.state is not an absolute path");
+                } else {
+                    code = with_state(heap, fs, exec, clock, io, dir, workers, notify_plan.field(src, tp, "fetch"), notify_plan.field(src, tp, "host"), notify_plan.field(src, tp, "path"), state);
+                }
+            }
+        }
+        unbox_slice(heap, tape);
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// The sent list, then the items.
+fn with_state[&h, &f, &x, &c, &i, &d, &w, &e, &o, &p, &s](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, dir: &d [byte], workers: &w [byte], fetch: &e [byte], host: &o [byte], path: &p [byte], state: &s [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    var code = company_step.exit_refused();
+    let existed = journal_io.exists(fs, state);
+    var log = buffer.empty(heap, 1);
+    var good = true;
+    if existed {
+        let (got, errno) = company_cmd.read_limited(heap, fs, state, notify_plan.max_state() + 1);
+        buffer.drop(heap, log);
+        log = got;
+        borrow log as &lb in {
+            good = errno == 0 && notify_plan.state_ok(buffer.bytes(lb));
+        }
+    }
+    if good == false {
+        company_cmd.refuse(io, notify_plan.rule_state_invalid());
+    } else {
+        let (doc, rc) = company_waiting_cmd.derive(heap, fs, io, dir);
+        if rc != 0 {
+            code = rc;
+        } else {
+            borrow doc as &db in {
+                borrow log as &lb in {
+                    code = post_all(heap, fs, exec, clock, io, buffer.bytes(db), buffer.bytes(lb), existed, workers, fetch, host, path, state);
+                }
+            }
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, log);
+    return code;
+}
+
+fn put_nat[&h](heap: &!h Heap, out: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+    return buffer.push_nat(heap, out, n);
+}
+
+// Post every item not sent, then clear what is no longer waited on.
+fn post_all[&h, &f, &x, &c, &i, &d, &l, &w, &e, &o, &p, &s](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, doc: &d [byte], log: &l [byte], existed: bool, workers: &w [byte], fetch: &e [byte], host: &o [byte], path: &p [byte], state: &s [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    var made = existed;
+    var sent = 0;
+    var unsent = 0;
+    var cleared = 0;
+    var first = "";
+    var current = buffer.empty(heap, 256);
+    let tape = box_slice(heap, json.tape_len(doc), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(doc, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        let items = json.get(doc, tp, 0, "items");
+        if parsed && items >= 0 && json.is_array(tp, items) {
+            let company = company_waiting_cmd.item_field(doc, tp, 0, "company");
+            let n = json.count(tp, items);
+            var k = 0;
+            while k < n {
+                let it = json.at(tp, items, k);
+                let id = company_waiting_cmd.item_field(doc, tp, it, "id");
+                current = buffer.append(heap, buffer.append(heap, current, id), "\n");
+                if notify_plan.is_sent(log, id) == false {
+                    let event = notify_plan.event_of(heap, doc, tp, it, company);
+                    var tag = "";
+                    borrow event as &eb in {
+                        let req = notify_plan.request(heap, fetch, host, path, buffer.bytes(eb));
+                        borrow req as &qb in {
+                            tag = post_one(heap, fs, exec, clock, io, workers, id, buffer.bytes(qb));
+                        }
+                        buffer.drop(heap, req);
+                    }
+                    buffer.drop(heap, event);
+                    if len(tag) == 0 {
+                        let line = notify_plan.record(heap, true, id);
+                        var st = 0;
+                        borrow line as &rb in {
+                            st = journal_io.append(fs, state, buffer.bytes(rb), made == false);
+                        }
+                        buffer.drop(heap, line);
+                        if st != 0 {
+                            company_cmd.line(io, "error: cannot append to notify.state: sent and not recorded: ", id);
+                            unsent = unsent + 1;
+                            if len(first) == 0 {
+                                first = notify_plan.rule_state_invalid();
+                            }
+                        } else {
+                            made = true;
+                            company_cmd.line(io, "sent ", id);
+                            sent = sent + 1;
+                        }
+                    } else {
+                        unsent = unsent + 1;
+                        if len(first) == 0 {
+                            first = tag;
+                        }
+                    }
+                }
+                k = k + 1;
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    // what was sent and is no longer waited on
+    let was = notify_plan.sent_ids(heap, log);
+    borrow was as &wb in {
+        borrow current as &cb in {
+            let ids = buffer.bytes(wb);
+            var pos = 0;
+            while pos < len(ids) {
+                var e = pos;
+                while e < len(ids) && int_of(ids[e]) != 10 {
+                    e = e + 1;
+                }
+                let id = ids[pos..e];
+                if notify_plan.has_line(buffer.bytes(cb), id) == false {
+                    let line = notify_plan.record(heap, false, id);
+                    var st = 0;
+                    borrow line as &rb in {
+                        st = journal_io.append(fs, state, buffer.bytes(rb), made == false);
+                    }
+                    buffer.drop(heap, line);
+                    if st == 0 {
+                        made = true;
+                        company_cmd.line(io, "cleared ", id);
+                        cleared = cleared + 1;
+                    } else {
+                        company_cmd.line(io, "error: cannot append to notify.state: not cleared: ", id);
+                    }
+                }
+                pos = e + 1;
+            }
+        }
+    }
+    buffer.drop(heap, was);
+    buffer.drop(heap, current);
+    var sum = put_nat(heap, buffer.append(heap, buffer.empty(heap, 64), "notify: "), sent);
+    sum = put_nat(heap, buffer.append(heap, sum, " sent, "), unsent);
+    sum = put_nat(heap, buffer.append(heap, sum, " unsent, "), cleared);
+    sum = buffer.append(heap, sum, " cleared");
+    borrow sum as &sb in {
+        company_cmd.line(io, buffer.bytes(sb), "");
+    }
+    buffer.drop(heap, sum);
+    if unsent > 0 {
+        company_cmd.refuse(io, first);
+        return company_step.exit_refused();
+    }
+    return 0;
+}
+
+// Post one item's request through the worker: "" when the server answered 2xx, else the tag (printed with the item).
+fn post_one[&h, &f, &x, &c, &i, &w, &d, &q](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, workers: &w [byte], id: &d [byte], request: &q [byte]) -> [heap, exec_under, clock, poll, fs_read(""), dir_read, io_write] &static [byte] {
+    var tag = notify_plan.rule_worker_failed();
+    match open_dir(fs, workers) {
+        DirOpened::Failed(errno) => {
+            unsent_line(io, id, tag, "the workers directory cannot be opened");
+        }
+        DirOpened::Ok(opened) => {
+            var wdir = opened;
+            borrow wdir as &wd in {
+                let (out, ran) = worker.run(heap, exec, wd, clock, worker_name(), request, 65536, deadline_ms());
+                borrow out as &ob in {
+                    tag = settle(heap, io, id, ran, buffer.bytes(ob));
+                }
+                buffer.drop(heap, out);
+            }
+            dir_close(wdir);
+        }
+    }
+    return tag;
+}
+
+fn unsent_line[&i, &d, &e](io: &!i Io, id: &d [byte], tag: &static [byte], extra: &e [byte]) -> [io_write] int {
+    io.write_all(io, "unsent ");
+    io.write_all(io, id);
+    io.write_all(io, ": ");
+    io.write_all(io, tag);
+    if len(extra) > 0 {
+        io.write_all(io, " ");
+        io.write_all(io, extra);
+    }
+    io.newline(io);
+    return 0;
+}
+
+fn ended(ran: process.Ran) -> [] bool {
+    match ran {
+        process.Ran::Code(n) => {
+            return n == 0;
+        }
+        process.Ran::Signaled(s) => {
+            return false;
+        }
+        process.Ran::TimedOut => {
+            return false;
+        }
+        process.Ran::TooMuch => {
+            return false;
+        }
+        process.Ran::Failed(e) => {
+            return false;
+        }
+    }
+}
+
+// The worker's reply read: "" for a 2xx, else the tag, after printing the `unsent` line.
+fn settle[&h, &i, &d, &o](heap: &!h Heap, io: &!i Io, id: &d [byte], ran: process.Ran, out: &o [byte]) -> [heap, io_write] &static [byte] {
+    var tag = notify_plan.rule_worker_failed();
+    var line_end = 0;
+    while line_end < len(out) && int_of(out[line_end]) != 10 {
+        line_end = line_end + 1;
+    }
+    let first = out[0..line_end];
+    if ended(ran) == false || len(first) == 0 {
+        unsent_line(io, id, tag, "");
+        return tag;
+    }
+    let tape = box_slice(heap, json.tape_len(first), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(first, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed == false {
+            unsent_line(io, id, tag, "");
+        } else {
+            let (code, status, rule) = notify_plan.reply_of(first, tp);
+            if code == 0 {
+                tag = "";
+            } else if code == 1 {
+                tag = notify_plan.rule_http_status();
+                let n = put_nat(heap, buffer.append(heap, buffer.empty(heap, 16), "status="), status);
+                borrow n as &nb in {
+                    unsent_line(io, id, tag, buffer.bytes(nb));
+                }
+                buffer.drop(heap, n);
+            } else if code == 2 {
+                tag = notify_plan.rule_fetch_failed();
+                let r = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 72), "rule="), rule);
+                borrow r as &rb in {
+                    unsent_line(io, id, tag, buffer.bytes(rb));
+                }
+                buffer.drop(heap, r);
+            } else if code == 3 {
+                tag = notify_plan.rule_answer_malformed();
+                unsent_line(io, id, tag, "");
+            } else {
+                unsent_line(io, id, tag, "");
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return tag;
+}

@@ -1,0 +1,329 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.company_manifest;
+import forge.company_state;
+import forge.company_waiting;
+import forge.notify_plan;
+
+// Unit tests for what a person is waited on (src/company_waiting.cho) and the pure parts of the notifier (src/notify_plan.cho), docs/notify.md.
+// Run with `cancho test`.
+
+// A manifest: `a` a qa step behind the gate `g`; `b` a qa step with no gate; `s` a repo.change step on `diff`.
+fn manifest[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.empty(heap, 512), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},\"budget\":{\"input\":10,\"output\":10,\"cache_write\":10,\"cache_read\":10,\"max_cost\":1,\"price_table\":\"p.json\"},\"human_gates\":[\"g\"],\"roles\":[\"builder\",\"qa\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"}],\"steps\":[{\"id\":\"a\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[],\"input\":\"x\",\"gate\":\"g\"},{\"id\":\"b\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[],\"input\":\"x\"},{\"id\":\"s\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[],\"input\":\"x\",\"check\":\"c.sh\",\"repo\":\"diff\",\"change_kind\":\"bug\"}]}");
+}
+
+fn sha() -> [] &static [byte] {
+    return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+}
+
+fn add[&h](heap: &!h Heap, journal: buffer.Buffer, record: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = journal;
+    borrow record as &rb in {
+        out = buffer.append(heap, out, buffer.bytes(rb));
+    }
+    buffer.drop(heap, record);
+    return out;
+}
+
+// The waiting document of `journal` against the manifest above; the replay must be clean.
+fn doc_of[&h, &j](heap: &!h Heap, journal: &j [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 1);
+    let d = manifest(heap);
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    let s = company_state.replay(heap, journal, mr);
+                    borrow s as &sr in {
+                        test.assert_eq(company_state.report_of(sr).rule, 0);
+                        buffer.drop(heap, out);
+                        out = company_waiting.items_json(heap, mr, sr, journal, company_waiting.budget_spent(mr, sr, 0));
+                    }
+                    company_state.drop(heap, s);
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    return out;
+}
+
+fn has[&d](doc: &d [byte], text: &static [byte]) -> [] bool {
+    return bytes.find(doc, text) >= 0;
+}
+
+fn test_an_empty_journal_waits_on_the_open_gate_only[&h](heap: &!h Heap) -> [heap] int {
+    let doc = doc_of(heap, "");
+    borrow doc as &db in {
+        let d = buffer.bytes(db);
+        test.assert(has(d, "{\"company\":\"co\",\"items\":[{\"id\":\"gate:g\",\"kind\":\"gate\",\"gate\":\"g\",\"detail\":\"\",\"change\":\"\",\"title\":\"\"}]}"));
+    }
+    buffer.drop(heap, doc);
+    return 0;
+}
+
+fn test_a_decided_gate_is_not_waited_on[&h](heap: &!h Heap) -> [heap] int {
+    let j = add(heap, buffer.empty(heap, 256), company_state.gate_decided(heap, 1, "g", "approved", "ana", "ok"));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "\"items\":[]"));
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_proposed_change_waits_for_admit_with_its_title_and_an_admitted_one_does_not[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 512), company_state.gate_decided(heap, 1, "g", "approved", "ana", "ok"));
+    j = add(heap, j, company_state.change_proposed(heap, 2, "chg-0001", "diff", "feature", "operator", "ana", "a \"quoted\" title", sha(), 1, "operator"));
+    j = add(heap, j, company_state.change_proposed(heap, 3, "chg-0002", "diff", "feature", "operator", "ana", "second", sha(), 1, "operator"));
+    j = add(heap, j, company_state.change_admitted(heap, 4, "chg-0002"));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            let d = buffer.bytes(db);
+            test.assert(has(d, "{\"id\":\"admit:chg-0001\",\"kind\":\"admit\",\"gate\":\"admit:chg-0001\",\"detail\":\"\",\"change\":\"chg-0001\",\"title\":\"a \\\"quoted\\\" title\"}"));
+            test.assert(has(d, "chg-0002") == false);
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_held_step_waits_for_retry_with_its_tag_until_retried[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 512), company_state.gate_decided(heap, 1, "g", "approved", "ana", "ok"));
+    j = add(heap, j, company_state.check_failed(heap, 2, "b", 1, 2));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "{\"id\":\"retry:b\",\"kind\":\"held\",\"gate\":\"retry:b\",\"detail\":\"check-failed\",\"change\":\"\",\"title\":\"\"}"));
+        }
+        buffer.drop(heap, doc);
+    }
+    j = add(heap, j, company_state.gate_decided(heap, 3, "retry:b", "approved", "ana", "again"));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "retry:b") == false);
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_published_change_waits_for_a_pull_request_then_for_its_merge[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 512), company_state.gate_decided(heap, 1, "g", "approved", "ana", "ok"));
+    j = add(heap, j, company_state.change_files(heap, 2, "s", "diff", "0123456789012345678901234567890123456789", "0123456789012345678901234567890123456789", sha(), 1, 1));
+    j = add(heap, j, company_state.accepted(heap, 3, "s", "change.patch", sha()));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            // accepted, not published: nothing to tell
+            test.assert(has(buffer.bytes(db), "\"s\"") == false);
+            test.assert(has(buffer.bytes(db), "\"items\":[]"));
+        }
+        buffer.drop(heap, doc);
+    }
+    j = add(heap, j, company_state.published(heap, 4, "s", "forge/co-s", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "{\"id\":\"publish:s\",\"kind\":\"unpushed\",\"gate\":\"\",\"detail\":\"\",\"change\":\"\",\"title\":\"\"}"));
+        }
+        buffer.drop(heap, doc);
+    }
+    j = add(heap, j, company_state.pr_opened_record(heap, 5, "s", 7, "https://github.com/a/diff/pull/7", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            let d = buffer.bytes(db);
+            test.assert(has(d, "publish:s") == false);
+            test.assert(has(d, "{\"id\":\"pr:s\",\"kind\":\"pr\",\"gate\":\"\",\"detail\":\"https://github.com/a/diff/pull/7\",\"change\":\"\",\"title\":\"\"}"));
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_spent_budget_is_waited_on[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 512), company_state.gate_decided(heap, 1, "g", "approved", "ana", "ok"));
+    j = add(heap, j, company_state.spend_recorded(heap, 2, "b", 11, 0, 0, 0));
+    borrow j as &jb in {
+        let doc = doc_of(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "{\"id\":\"budget:lifetime\",\"kind\":\"budget\",\"gate\":\"\",\"detail\":\"lifetime\",\"change\":\"\",\"title\":\"\"}"));
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_every_kind_has_a_sentence_and_no_other_word_does() -> [] int {
+    test.assert(len(company_waiting.sentence_of("admit")) > 0);
+    test.assert(len(company_waiting.sentence_of("gate")) > 0);
+    test.assert(len(company_waiting.sentence_of("held")) > 0);
+    test.assert(len(company_waiting.sentence_of("unpushed")) > 0);
+    test.assert(len(company_waiting.sentence_of("pr")) > 0);
+    test.assert(len(company_waiting.sentence_of("budget")) > 0);
+    test.assert(len(company_waiting.sentence_of("other")) == 0);
+    return 0;
+}
+
+// ---- the sent list ----------------------------------------------------------------------------------------------------------------------
+
+fn test_the_last_line_of_an_id_decides_whether_it_is_sent() -> [] int {
+    let log = "sent a:1\nsent b:2\ncleared a:1\nsent c:3\n";
+    test.assert(notify_plan.state_ok(log));
+    test.assert(notify_plan.is_sent(log, "a:1") == false);
+    test.assert(notify_plan.is_sent(log, "b:2"));
+    test.assert(notify_plan.is_sent(log, "c:3"));
+    test.assert(notify_plan.is_sent(log, "d:4") == false);
+    test.assert(notify_plan.is_sent("sent a:1\ncleared a:1\nsent a:1\n", "a:1"));
+    return 0;
+}
+
+fn test_a_torn_last_line_is_passed_over() -> [] int {
+    let log = "sent a:1\nsent b:";
+    test.assert(notify_plan.state_ok(log));
+    test.assert(notify_plan.is_sent(log, "a:1"));
+    test.assert(notify_plan.is_sent(log, "b:") == false);
+    return 0;
+}
+
+fn test_a_line_of_another_shape_is_invalid() -> [] int {
+    test.assert(notify_plan.state_ok("sent a\nnope b\n") == false);
+    test.assert(notify_plan.state_ok("sent \n") == false);
+    test.assert(notify_plan.state_ok("sent a b\n") == false);
+    test.assert(notify_plan.state_ok(""));
+    return 0;
+}
+
+fn test_the_sent_ids_are_listed_once_and_cleared_ones_not[&h](heap: &!h Heap) -> [heap] int {
+    let ids = notify_plan.sent_ids(heap, "sent a\nsent b\nsent a\ncleared b\nsent c\n");
+    borrow ids as &ib in {
+        test.assert(bytes.equal(buffer.bytes(ib), "a\nc\n"));
+    }
+    buffer.drop(heap, ids);
+    let rec = notify_plan.record(heap, false, "x:1");
+    borrow rec as &rb in {
+        test.assert(bytes.equal(buffer.bytes(rb), "cleared x:1\n"));
+    }
+    buffer.drop(heap, rec);
+    return 0;
+}
+
+// ---- the worker's reply, the operator file, the event --------------------------------------------------------------------------------------
+
+fn reply_code[&h](heap: &!h Heap, text: &static [byte]) -> [heap] (int, int) {
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var out = (0 - 1, 0);
+    borrow mut tape as &!tw in {
+        if json.parse(text, contents(tw)) > 0 {
+            let (code, status, rule) = notify_plan.reply_of(text, contents(tw));
+            out = (code, status);
+        }
+    }
+    unbox_slice(heap, tape);
+    return out;
+}
+
+fn test_a_reply_is_read_as_one_of_its_shapes[&h](heap: &!h Heap) -> [heap] int {
+    let (a, s) = reply_code(heap, "{\"status\":202}");
+    test.assert_eq(a, 0);
+    test.assert_eq(s, 202);
+    let (b, t) = reply_code(heap, "{\"status\":503}");
+    test.assert_eq(b, 1);
+    test.assert_eq(t, 503);
+    let (c, u) = reply_code(heap, "{\"rule\":\"fetch.connect-failed\"}");
+    test.assert_eq(c, 2);
+    let (d, v) = reply_code(heap, "{\"malformed\":true}");
+    test.assert_eq(d, 3);
+    let (e, w) = reply_code(heap, "{\"status\":202,\"rule\":\"x\"}");
+    test.assert_eq(e, 4);
+    let (f, x) = reply_code(heap, "{\"status\":99}");
+    test.assert_eq(f, 4);
+    let (g, y) = reply_code(heap, "[]");
+    test.assert_eq(g, 4);
+    return 0;
+}
+
+fn reason_of[&h](heap: &!h Heap, text: &static [byte]) -> [heap] &static [byte] {
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var out = "unparsed";
+    borrow mut tape as &!tw in {
+        if json.parse(text, contents(tw)) > 0 {
+            out = notify_plan.reason(text, contents(tw));
+        }
+    }
+    unbox_slice(heap, tape);
+    return out;
+}
+
+fn test_the_notify_object_is_closed_and_checked[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(len(reason_of(heap, "{\"workers\":\"/w\"}")) == 0);
+    test.assert(len(reason_of(heap, "{\"notify\":{\"fetch\":\"/f\",\"host\":\"127.0.0.1:8080\",\"path\":\"/events\",\"state\":\"/s/n.log\"}}")) == 0);
+    test.assert(bytes.equal(reason_of(heap, "{\"notify\":{\"fetch\":\"/f\",\"host\":\"h\",\"path\":\"/e\"}}"), "notify: not an object of exactly fetch, host, path and state"));
+    test.assert(bytes.equal(reason_of(heap, "{\"notify\":{\"fetch\":\"/f\",\"host\":\"h\",\"path\":\"/e\",\"state\":\"/s\",\"token\":\"x\"}}"), "notify: not an object of exactly fetch, host, path and state"));
+    test.assert(bytes.equal(reason_of(heap, "{\"notify\":{\"fetch\":\"f\",\"host\":\"h\",\"path\":\"/e\",\"state\":\"/s\"}}"), "notify.fetch: not an absolute path"));
+    test.assert(bytes.equal(reason_of(heap, "{\"notify\":{\"fetch\":\"/f\",\"host\":\"a b\",\"path\":\"/e\",\"state\":\"/s\"}}"), "notify.host: not a host or host:port"));
+    test.assert(bytes.equal(reason_of(heap, "{\"notify\":{\"fetch\":\"/f\",\"host\":\"h\",\"path\":\"e\",\"state\":\"/s\"}}"), "notify.path: not a request target beginning with /"));
+    test.assert(bytes.equal(reason_of(heap, "{\"notify\":{\"fetch\":\"/f\",\"host\":\"h\",\"path\":\"/e\",\"state\":\"s\"}}"), "notify.state: not an absolute path"));
+    return 0;
+}
+
+fn test_the_event_is_closed_and_carries_the_fixed_sentence[&h](heap: &!h Heap) -> [heap] int {
+    let doc = "{\"company\":\"co\",\"items\":[{\"id\":\"admit:chg-0001\",\"kind\":\"admit\",\"gate\":\"admit:chg-0001\",\"detail\":\"\",\"change\":\"chg-0001\",\"title\":\"t\"}]}";
+    let tape = box_slice(heap, json.tape_len(doc), 0);
+    borrow mut tape as &!tw in {
+        test.assert(json.parse(doc, contents(tw)) > 0);
+        let tp = contents(tw);
+        let ev = notify_plan.event_of(heap, doc, tp, json.at(tp, json.get(doc, tp, 0, "items"), 0), "co");
+        borrow ev as &eb in {
+            test.assert(bytes.equal(buffer.bytes(eb), "{\"type\":\"forge.waiting\",\"company\":\"co\",\"id\":\"admit:chg-0001\",\"kind\":\"admit\",\"gate\":\"admit:chg-0001\",\"detail\":\"\",\"change\":\"chg-0001\",\"title\":\"t\",\"text\":\"A change request waits to be admitted or rejected.\"}"));
+        }
+        buffer.drop(heap, ev);
+    }
+    unbox_slice(heap, tape);
+    return 0;
+}
+
+fn test_an_escaped_title_goes_out_decoded_and_escaped_again[&h](heap: &!h Heap) -> [heap] int {
+    let doc = "{\"company\":\"co\",\"items\":[{\"id\":\"admit:chg-0001\",\"kind\":\"admit\",\"gate\":\"admit:chg-0001\",\"detail\":\"\",\"change\":\"chg-0001\",\"title\":\"a \\\"q\\\" \\u00e9\"}]}";
+    let tape = box_slice(heap, json.tape_len(doc), 0);
+    borrow mut tape as &!tw in {
+        test.assert(json.parse(doc, contents(tw)) > 0);
+        let tp = contents(tw);
+        let ev = notify_plan.event_of(heap, doc, tp, json.at(tp, json.get(doc, tp, 0, "items"), 0), "co");
+        borrow ev as &eb in {
+            test.assert(bytes.find(buffer.bytes(eb), "\"title\":\"a \\\"q\\\" é\"") >= 0);
+        }
+        buffer.drop(heap, ev);
+    }
+    unbox_slice(heap, tape);
+    return 0;
+}
+
+fn test_the_tags_are_the_documented_ones() -> [] int {
+    test.assert(bytes.equal(notify_plan.rule_not_configured(), "notify-not-configured"));
+    test.assert(bytes.equal(notify_plan.rule_state_invalid(), "notify-state-invalid"));
+    test.assert(bytes.equal(notify_plan.rule_worker_failed(), "notify-worker-failed"));
+    test.assert(bytes.equal(notify_plan.rule_fetch_failed(), "notify-fetch-failed"));
+    test.assert(bytes.equal(notify_plan.rule_http_status(), "notify-http-status"));
+    test.assert(bytes.equal(notify_plan.rule_answer_malformed(), "notify-answer-malformed"));
+    return 0;
+}

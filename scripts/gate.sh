@@ -22,6 +22,7 @@
 #   company publish lib `forge company publish` of a library step (tests/conformance/repo_publish_library.sh)
 #   publish cancho      a repository kept by `cancho vcs`: change, publish, authority and adoption, the workers real (tests/conformance/repo_publish_cancho.sh)
 #   company pr          `forge company pr` end to end against a stand-in for fetch that keeps a real git repository as the remote (tests/conformance/company_pr.sh)
+#   company notify      `forge company waiting` and `forge company notify` against a stand-in for fetch (tests/conformance/company_notify.sh)
 #   company publish     `forge company publish` end to end against throw-away git repositories, the publish worker real: the good path, one case per refusal tag, the hostile cases (tests/conformance/repo_publish.sh)
 #   stub llm             the stub worker against the contract and a journalled flow per ending (scripts/check_stub_llm.sh)
 #   verbs                capabilities, cancel, status and result against the mock worker (every verdict) and the stub LLM and gate runner (capabilities), real child processes
@@ -208,6 +209,21 @@ mkdir "$scratch/repo-publish" || exit 1
 CANCHO="$C" sh tests/conformance/repo_publish.sh "$scratch/repo-publish" > "$scratch/repo-publish.out" || fail=1
 cat "$scratch/repo-publish.out"
 if grep -q '^FAIL ' "$scratch/repo-publish.out"; then fail=1; fi
+
+echo "== forge company waiting and notify (workers/notify_send.cho: the items a person is waited on, posted through a stand-in for the operator's fetch; every refusal, the sent list, failures left for the next run; tests/conformance/company_notify.sh)"
+$C check workers/notify_send.cho $libs --std || fail=1
+# The notification worker's authority report is its review artefact (docs/authority-notify-send.txt): `/bin/sh` for the operator's fetch, a
+# clock, no file system and no network of its own. A change that widens it changes that file in the same commit and says so in the message.
+$C authority workers/notify_send.cho $libs --std | sed -n '/^performs/,/^provably/p' | sed '$d' > "$scratch/authority-notify-send.txt"
+if cmp -s "$scratch/authority-notify-send.txt" docs/authority-notify-send.txt; then
+  echo "ok   notify authority: the report is the checked-in one"
+else
+  echo "FAIL notify authority: differs from docs/authority-notify-send.txt"; diff docs/authority-notify-send.txt "$scratch/authority-notify-send.txt"; fail=1
+fi
+mkdir "$scratch/company-notify" || exit 1
+CANCHO="$C" sh tests/conformance/company_notify.sh "$scratch/company-notify" > "$scratch/company-notify.out" || fail=1
+cat "$scratch/company-notify.out"
+if grep -q '^FAIL ' "$scratch/company-notify.out"; then fail=1; fi
 
 echo "== forge company pr (workers/repo_pr.cho: a published commit rebuilt on GitHub through the operator's fetch, a stand-in for fetch keeping a real git repository as the remote; every refusal, the resume; tests/conformance/company_pr.sh)"
 $C check workers/repo_pr.cho $libs --std || fail=1
@@ -431,7 +447,7 @@ fi
 
 echo "== docs: every rule tag the company code can print is in docs/company.md and docs/architecture.md"
 # An oracle from outside the program: the tags are the kebab-case string literals of the company files and the tool task (listed; workers/*.cho are left out: their literals include non-tag names).
-company_tags=$( { grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/company_budget.cho src/company_change.cho src/company_change_cmd.cho src/company_intake_cmd.cho src/company_issue.cho src/company_check.cho src/company_cmd.cho src/company_derive.cho src/company_files.cho src/company_graph.cho src/company_manifest.cho src/company_needs.cho src/company_provision.cho src/company_run.cho src/company_runner.cho src/company_run_io.cho src/company_repo_steps.cho src/company_review_step.cho src/review_step.cho src/company_state.cho src/company_step.cho src/company_time.cho src/company_publish.cho src/publish_plan.cho src/step_run.cho src/tool_call.cho src/tool_task.cho src/repo_row.cho src/patch_check.cho src/repo_task.cho src/repo_call.cho src/company_authority.cho src/company_review.cho src/company_autopub.cho src/company_pr.cho src/company_pr_step.cho src/pr_plan.cho | tr -d '"'; echo "journal-corrupt event-malformed workspace-locked path-invalid" | tr ' ' '\n'; } | sort -u)
+company_tags=$( { grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/company_budget.cho src/company_change.cho src/company_change_cmd.cho src/company_intake_cmd.cho src/company_issue.cho src/company_waiting.cho src/company_waiting_cmd.cho src/company_notify.cho src/notify_plan.cho src/company_check.cho src/company_cmd.cho src/company_derive.cho src/company_files.cho src/company_graph.cho src/company_manifest.cho src/company_needs.cho src/company_provision.cho src/company_run.cho src/company_runner.cho src/company_run_io.cho src/company_repo_steps.cho src/company_review_step.cho src/review_step.cho src/company_state.cho src/company_step.cho src/company_time.cho src/company_publish.cho src/publish_plan.cho src/step_run.cho src/tool_call.cho src/tool_task.cho src/repo_row.cho src/patch_check.cho src/repo_task.cho src/repo_call.cho src/company_authority.cho src/company_review.cho src/company_autopub.cho src/company_pr.cho src/company_pr_step.cho src/pr_plan.cho | tr -d '"'; echo "journal-corrupt event-malformed workspace-locked path-invalid" | tr ' ' '\n'; } | sort -u)
 for t in $company_tags; do
   for d in docs/company.md docs/architecture.md; do
     if grep -qF "\`$t\`" "$d"; then :; else echo "FAIL docs: tag $t is not in $d"; fail=1; fi

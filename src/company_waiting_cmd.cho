@@ -1,0 +1,211 @@
+edition 9;
+module forge.company_waiting_cmd;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import std.json;
+import std.option;
+import forge.company_budget;
+import forge.company_cmd;
+import forge.company_derive;
+import forge.company_manifest;
+import forge.company_state;
+import forge.company_waiting;
+import forge.journal_io;
+import forge.task;
+
+// `forge company waiting <company-dir> [format=json]` (docs/notify.md section 2): what a person is waited on, derived from the journal. A pure
+// read with the rows of `status` (fs_read, file_read, io_write), no lock. Text: one line per item, `<id> <kind>`, then ` gate=<gate>` and
+// ` detail=<detail>` when they apply, or `nothing waiting`. JSON: the document of src/company_waiting.cho. Refusals, exit 1: the manifest's, the
+// derivation's, the replay's (with its `line:`), `price-table-missing`; `path-invalid` exit 2.
+
+// The items of the company at `dir`: the document and 0, or an empty buffer and an exit status after printing the refusal. Shared with
+// `forge company notify`, which reads the same items.
+pub fn derive[&h, &f, &i, &d](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte]) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+    let mpath = company_cmd.under(heap, dir, "company.json");
+    let jpath = company_cmd.under(heap, dir, "company.journal");
+    var out = buffer.empty(heap, 1);
+    var code = 1;
+    borrow mpath as &mp in {
+        borrow jpath as &jp in {
+            if journal_io.path_ok(fs, buffer.bytes(mp)) == false || journal_io.path_ok(fs, buffer.bytes(jp)) == false {
+                company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+                code = 2;
+            } else {
+                let (text, errno) = company_cmd.read_limited(heap, fs, buffer.bytes(mp), company_manifest.max_bytes() + 1);
+                if errno != 0 {
+                    company_cmd.refuse(io, company_manifest.rule_name(company_manifest.Refusal::ManifestMalformed));
+                } else {
+                    borrow text as &tb in {
+                        match company_manifest.parse(heap, buffer.bytes(tb)) {
+                            company_manifest.ManifestResult::Refused(why) => {
+                                company_cmd.refuse(io, company_manifest.rule_name(why));
+                            }
+                            company_manifest.ManifestResult::Held(held) => {
+                                let (ext, why) = company_derive.load(heap, fs, dir, buffer.bytes(jp), held);
+                                if why != 0 {
+                                    company_cmd.refuse(io, company_derive.rule_of_code(why));
+                                    company_manifest.drop(heap, ext);
+                                } else {
+                                    let (doc, rc) = with_manifest(heap, fs, io, dir, ext, buffer.bytes(jp));
+                                    buffer.drop(heap, out);
+                                    out = doc;
+                                    code = rc;
+                                }
+                            }
+                        }
+                    }
+                }
+                buffer.drop(heap, text);
+            }
+        }
+    }
+    buffer.drop(heap, mpath);
+    buffer.drop(heap, jpath);
+    return (out, code);
+}
+
+// The price table, then the journal. Ends `held`.
+fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], held: company_manifest.Manifest, jpath: &j [byte]) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 1);
+    var code = 1;
+    borrow held as &hm in {
+        let ppath = company_cmd.under(heap, dir, company_manifest.price_table_of(hm));
+        borrow ppath as &pp in {
+            let (ptext, perr) = company_cmd.read_limited(heap, fs, buffer.bytes(pp), 1048576);
+            if perr != 0 {
+                company_cmd.refuse(io, company_manifest.rule_name(company_manifest.Refusal::PriceTableMissing));
+            } else {
+                borrow ptext as &tb in {
+                    match company_budget.parse_prices_for(heap, buffer.bytes(tb), company_manifest.provider_of(hm), company_manifest.model_of(hm)) {
+                        option.Option::None => {
+                            company_cmd.refuse(io, company_manifest.rule_name(company_manifest.Refusal::PriceTableMissing));
+                        }
+                        option.Option::Some(prices) => {
+                            let (doc, rc) = with_prices(heap, fs, io, hm, jpath, prices);
+                            buffer.drop(heap, out);
+                            out = doc;
+                            code = rc;
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, ptext);
+        }
+        buffer.drop(heap, ppath);
+    }
+    company_manifest.drop(heap, held);
+    return (out, code);
+}
+
+fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], prices: company_budget.Prices) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 1);
+    var code = 1;
+    let (data, errno) = journal_io.read_all(heap, fs, jpath);
+    if errno != 0 {
+        company_cmd.line(io, "error: cannot read company.journal", "");
+        code = 3;
+    } else {
+        borrow data as &db in {
+            let state = company_state.replay(heap, buffer.bytes(db), hm);
+            borrow state as &sr in {
+                let rep = company_state.report_of(sr);
+                if rep.rule != 0 {
+                    company_cmd.refuse(io, task.rule_code_name(rep.rule));
+                    var n = buffer.push_nat(heap, buffer.empty(heap, 4), rep.line);
+                    borrow n as &nb in {
+                        company_cmd.line(io, "line: ", buffer.bytes(nb));
+                    }
+                    buffer.drop(heap, n);
+                } else {
+                    let broke = company_waiting.budget_spent(hm, sr, company_state.spent_cost_micro(sr, prices));
+                    buffer.drop(heap, out);
+                    out = company_waiting.items_json(heap, hm, sr, buffer.bytes(db), broke);
+                    code = 0;
+                }
+            }
+            company_state.drop(heap, state);
+        }
+    }
+    buffer.drop(heap, data);
+    return (out, code);
+}
+
+// The plain string at `key` of item `node`, or an empty slice.
+pub fn item_field[&s, &t](src: &s [byte], tp: &t [int], node: int, key: &static [byte]) -> [] &s [byte] {
+    let v = json.get(src, tp, node, key);
+    if v < 0 || json.string_plain(tp, v) == false {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, v);
+}
+
+// The document as text, one line per item.
+pub fn as_text[&h, &d](heap: &!h Heap, doc: &d [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    let tape = box_slice(heap, json.tape_len(doc), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(doc, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        let items = json.get(doc, tp, 0, "items");
+        if parsed && items >= 0 && json.is_array(tp, items) {
+            let n = json.count(tp, items);
+            var k = 0;
+            while k < n {
+                let it = json.at(tp, items, k);
+                out = buffer.append(heap, out, item_field(doc, tp, it, "id"));
+                out = buffer.append(heap, out, " ");
+                out = buffer.append(heap, out, item_field(doc, tp, it, "kind"));
+                let gate = item_field(doc, tp, it, "gate");
+                if len(gate) > 0 {
+                    out = buffer.append(heap, buffer.append(heap, out, " gate="), gate);
+                }
+                let detail = item_field(doc, tp, it, "detail");
+                if len(detail) > 0 {
+                    out = buffer.append(heap, buffer.append(heap, out, " detail="), detail);
+                }
+                out = buffer.append(heap, out, "\n");
+                k = k + 1;
+            }
+            if n == 0 {
+                out = buffer.append(heap, out, "nothing waiting\n");
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return out;
+}
+
+pub fn waiting_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), file_read, io_write] int {
+    if arg_count(args) != 4 && arg_count(args) != 5 {
+        return 2;
+    }
+    var as_json = false;
+    if arg_count(args) == 5 {
+        if bytes.equal(arg(args, 4), "format=json") {
+            as_json = true;
+        } else if bytes.equal(arg(args, 4), "format=text") == false {
+            return 2;
+        }
+    }
+    let (doc, code) = derive(heap, fs, io, arg(args, 3));
+    if code == 0 {
+        borrow doc as &db in {
+            if as_json {
+                buffer.write(io, db);
+            } else {
+                let text = as_text(heap, buffer.bytes(db));
+                borrow text as &xb in {
+                    buffer.write(io, xb);
+                }
+                buffer.drop(heap, text);
+            }
+        }
+    }
+    buffer.drop(heap, doc);
+    return code;
+}
