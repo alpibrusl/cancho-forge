@@ -1289,8 +1289,41 @@ step that has one starts nothing and prints it, exit 0. Refusals, exit 1 and no 
 `pr-file-too-large`, `pr-base-moved`, `pr-branch-exists`, `pr-tree-mismatch`, `pr-fetch-failed`, `pr-http-status`, `pr-answer-malformed`
 (each printed with a `reason:` and, from the worker, a `detail:`); `operator-invalid` for a `github` object that is not of the shape.
 
-**Where the design and the code differ.** None known. Not built: the flow step `repo.pr` (design section 7); a remote for `cancho vcs` (design
-section 9). Not measured: a run against GitHub itself, and the time a commit of many files takes (one `fetch` process per blob).
+**Where the design and the code differ.** None known. Not built: a remote for `cancho vcs` (design section 9). Not measured: a run against GitHub itself, and the time a commit of many files takes (one `fetch` process per blob).
+
+
+### 31a. The pull request as a step: `repo.pr` (slice P2 of [`pr-publish.md`](pr-publish.md))
+
+**Status: built and tested against the stand-in for `fetch` (the `prstep:` cases of `tests/conformance/company_change.sh`); never run against
+GitHub.** A `system` step of task type `repo.pr` that needs exactly one `repo.publish` step, itself needing one `repo.change` step, runs what
+`forge company pr` runs for that change step (`company_pr.for_step`, under the run's lock and with the operator file the run read), when the
+operator file's **`auto_pr`** names the change's repository: `"auto_pr": {"<repos id>": {}}`, valid only beside `github` (`operator-invalid`
+otherwise, with a `reason:`). Refused, nothing written, the step not admitted, exit 1: **`pr-step-invalid`** (the needs are not of that shape),
+**`pr-auto-not-granted`** (no entry for the repository). Admitted: the pull request is recorded (`company.pr.opened`, for the change step) and
+`steps/<id>/ev/pr.txt` (`pr <url>`, `commit <the published commit>`) is the artifact Forge hashes; a pull request the worker refused is
+`check-unavailable` with the reason `pr-refused`, exit 14, the step held until `decide retry:<id>`. A run after acceptance starts nothing; a
+journal that already holds the change step's `company.pr.opened` (a person ran the verb) is adopted without a request.
+
+## 32. Abandoning a change: the gate `abandon:<change id>`
+
+**Status: built and tested, no model** (the `abandon:` cases of `tests/conformance/company_change.sh`). An admitted change cannot be taken back
+by a new request, and a change whose step fails before any model call (a request too big to show, `bundle-too-large`) fails the same way on every
+run: in the pilot company, `chg-0006` made every run end with exit 15 for good. A person now gives such a change up with
+`forge company decide <dir> abandon:<change id> approved <reason...>`, in the family of `admit:` and `retry:` (design section 4.1: human
+decisions reuse `company.gate.decided`).
+
+- **What it decides.** A change that is *proposed* or *admitted* becomes **abandoned**, the design's terminal state. Replay derives it, as it
+  derives the others: the decision counts only when it was recorded while the change was in one of those two states. A change abandoned derives
+  no step, so its steps are neither shown nor run; their past records stay in the journal and are kept by replay as any record of a step the
+  manifest does not hold. It no longer counts as open for the intake limit (section 24), and `admit:` on it is `gate-unknown`: it is terminal.
+- **Refusals.** `abandon:` on a change the journal does not hold, or one rejected or abandoned already, is `gate-unknown` (exit 1, nothing
+  written). `rejected` is recorded and changes nothing (nothing is abandoned).
+- **Status.** `changes` gains `"abandoned": N` when there is one (absent otherwise, so the status of a journal without one is as before).
+- **Journal.** No new kind: the decision is a `company.gate.decided` record. A journal with none replays as before. An older Forge replaying a
+  journal with one keeps the change admitted (it does not know the gate) and runs its steps again.
+
+**Where the design and the code differ.** The design names `company.change.abandoned` as a record kind, for Forge's own abandonment after
+`per_change.max_attempts`; that is not built, and a person's abandonment is a decision, not that record. `superseded` and `reverted` are not built.
 
 ## 33. Derived files: a repository row's `derive`
 
@@ -1327,4 +1360,3 @@ so a person regenerated them by hand (cancho-tools PR 74). The operator now decl
 
 **Not built:** a command per `when` (one command for the row); a measurement on cancho-tools itself (its two scripts need a Python with
 `jsonschema`, so the operator's command will be a wrapper, as its `script_tests` command is).
-

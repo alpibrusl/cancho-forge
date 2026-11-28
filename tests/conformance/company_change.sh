@@ -22,7 +22,7 @@ libs=$(ls src/*.cho | grep -v '/main\.cho$')
 w="$scratch/cc"
 mkdir "$w" "$w/workers" "$w/tools" || exit 1
 cp scripts/standin_cancho_change.sh "$w/tools/cancho-build" && chmod +x "$w/tools/cancho-build" || exit 1
-if ! { $C build src/*.cho --std -o "$w/forge" && $C build workers/repo_change.cho $libs --std -o "$w/workers/repo_change" && $C build workers/check_guard.cho $libs --std -o "$w/workers/check_guard" && $C build workers/repo_publish.cho $libs --std -o "$w/workers/repo_publish" && $C build workers/authority_review.cho $libs --std -o "$w/workers/authority_review"; }; then
+if ! { $C build src/*.cho --std -o "$w/forge" && $C build workers/repo_change.cho $libs --std -o "$w/workers/repo_change" && $C build workers/check_guard.cho $libs --std -o "$w/workers/check_guard" && $C build workers/repo_publish.cho $libs --std -o "$w/workers/repo_publish" && $C build workers/authority_review.cho $libs --std -o "$w/workers/authority_review" && $C build workers/repo_pr.cho $libs --std -o "$w/workers/repo_pr"; }; then
   echo "FAIL company change: a program did not build"
   exit 1
 fi
@@ -123,6 +123,38 @@ check "derived: a file where its directory should be is not replaced: step-dir-m
 rm -f "$cod/steps/chg-0002.fix"
 run "$cod" "$w/opd.json"
 check "derived: with the file gone Forge makes the directory and the second change is done" sh -c "[ \$(cat '$w/rc') = 0 ] && [ -d '$cod/steps/chg-0002.fix/ev' ] && grep -qx 'done: steps accepted 3' '$w/out'"
+# ---- abandoning a change (docs/company.md section 32): an admitted change whose step fails on every run is given up with `abandon:<id>`, and the
+# runs end as if it were not there (the pilot's chg-0006: a request too big to show failed in seconds on every run and every run ended 15)
+mkrepo ckab; operator opab "$w/ckab"
+mkdir -p "$w/tools-stuck" && printf '#!/bin/sh\nprintf "[CHANGE_VERDICT]\\tstuck\\n"\nexit 1\n' > "$w/tools-stuck/cancho-build" && chmod +x "$w/tools-stuck/cancho-build"
+sed "s|\"tools\":\"$w/tools\"|\"tools\":\"$w/tools-stuck\"|" "$w/opab.json" > "$w/opab-stuck.json"
+coab="$w/coab"
+mkdir -p "$coab/steps/chg/ev" "$coab/changes" || exit 1
+cp "$w/co1/prices.json" "$w/co1/audit_change.sh" "$coab/" || exit 1
+sed -e 's/"steps":\[/"intake":{"max_open_per_repo":1},"steps":[/' -e 's/"flows":{"bug":/"flows":{"feature":[{"id":"fix","role":"builder","task_type":"repo.change","needs":[],"input":"x","check":"audit_change.sh"}],"bug":/' "$cod/company.json" > "$coab/company.json"
+run "$coab" "$w/opab.json"
+"$F" company change add "$coab" repo=diff kind=bug justification=defect "title=too big" "file=$w/derived-request.txt" > "$w/out" 2>&1
+run "$coab" "$w/opab-stuck.json"
+check "abandon: an admitted change whose step fails ends the run 15" sh -c "[ \$(cat '$w/rc') = 15 ] && grep -qx 'refusal: step-failed' '$w/out'"
+run "$coab" "$w/opab-stuck.json"
+check "abandon: and so does every run after it" sh -c "[ \$(cat '$w/rc') = 15 ] && [ \$(grep -c 'admitted\",\"task\":\"chg-0001.fix\"' '$coab/company.journal' | tr -d ' ') = 2 ]"
+"$F" company change add "$coab" repo=diff kind=bug justification=defect "title=another" "file=$w/derived-request.txt" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: while it is open the repository's intake limit holds (change-rate-limited)" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: change-rate-limited' '$w/out'"
+"$F" company decide "$coab" abandon:chg-0009 approved "no such change" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: of a change the journal does not hold is gate-unknown, exit 1" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+"$F" company decide "$coab" abandon:chg-0001 approved "the request is too big to show; filed again narrower" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: of the admitted change is recorded as a decision" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"gate\":\"abandon:chg-0001\",\"verdict\":\"approved\"' '$coab/company.journal'"
+check "abandon: status counts it abandoned and no longer derives its step" sh -c "'$F' company status '$coab' format=json | grep -q '\"abandoned\":1' && ! '$F' company status '$coab' format=json | grep -q 'chg-0001.fix'"
+run "$coab" "$w/opab-stuck.json"
+check "abandon: the next run is done (exit 0), its step not admitted again" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'done: steps accepted 1' '$w/out' && [ \$(grep -c 'admitted\",\"task\":\"chg-0001.fix\"' '$coab/company.journal' | tr -d ' ') = 2 ]"
+"$F" company decide "$coab" abandon:chg-0001 approved "again" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: a second abandon of it is gate-unknown (nothing left to decide)" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+"$F" company decide "$coab" admit:chg-0001 approved "back" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: and it cannot be admitted again (terminal)" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+"$F" company change add "$coab" repo=diff kind=feature justification=operator "title=another" "file=$w/derived-request.txt" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: it no longer counts as open: a new change is filed (proposed)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q 'change chg-0002: proposed' '$w/out'"
+"$F" company decide "$coab" abandon:chg-0002 approved "not wanted" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandon: a proposed change can be abandoned too" sh -c "[ \$(cat '$w/rc') = 0 ] && '$F' company status '$coab' format=json | grep -q '\"proposed\":0,\"admitted\":0,\"rejected\":0,\"abandoned\":2'"
 "$F" company run "$cod" "$w/opd.json" now=2026-11-02 > "$w/out" 2>&1; echo $? > "$w/rc"
 check "clock: run with now= puts the day in the journal once (exit 0, one company.clock.set record)" sh -c "[ \$(cat '$w/rc') = 0 ] && [ \$(grep -c 'company.clock.set' '$cod/company.journal') = 1 ] && '$F' company status '$cod' format=json | grep -q '\"clock\":\"2026-11-02\"'"
 "$F" company run "$cod" "$w/opd.json" now=2026-11-02 > "$w/out" 2>&1
@@ -409,6 +441,47 @@ check "autopub: publish.txt names the branch and the commit, and Forge hashed it
 check "autopub: the checkout is on its branch, clean, nothing was pushed (no remote refs)" sh -c "[ -z \"\$(git -C '$w/ckap' status --porcelain --untracked-files=all)\" ] && [ -z \"\$(git -C '$w/ckap' for-each-ref refs/remotes)\" ]"
 run "$w/coap" "$w/op-ap.json"
 check "autopub: a second run does nothing: pub admitted once and published once" sh -c "[ \$(grep -c '\"task\":\"pub\"' '$w/coap/company.journal' | tr -d ' ') = 2 ] && [ \$(grep -c 'company.step.published' '$w/coap/company.journal' | tr -d ' ') = 1 ]"
+# ---- repo.pr as a step of the company (docs/pr-publish.md section 7): the published commit put on GitHub where the operator granted auto_pr. GitHub is
+# tests/conformance/stub_fetch.py, a stand-in for the operator's fetch that keeps a real bare git repository as the remote (no network).
+mkrepo ckpr
+git -C "$w/ckpr" branch -q -M main
+git -C "$w/ckpr" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckpr" config user.email forge@example.invalid; git -C "$w/ckpr" config user.name forge
+prst="$w/prstate"
+mkdir "$prst" && git clone -q --bare "$w/ckpr" "$prst/remote.git" && printf '{}' > "$prst/knobs.json" && : > "$prst/log" || exit 1
+printf '#!/bin/sh\nPATH=%s:/usr/bin:/bin\nexport PATH\nexec %s %s %s "$@"\n' "$(dirname "$(command -v git)")" "$(command -v python3)" "$(pwd)/tests/conformance/stub_fetch.py" "$prst" > "$w/prfetch"
+chmod +x "$w/prfetch"
+PRGH=",\"github\":{\"fetch\":\"$w/prfetch\",\"author_name\":\"An Operator\",\"author_email\":\"operator@example.org\",\"base\":\"main\"}"
+PRAP=",\"auto_publish\":{\"diff\":{\"branch_prefix\":\"forge/\"}}"
+aprow op-pr-no "$PRAP$PRGH" "$w/ckpr"
+aprow op-pr "$PRAP$PRGH,\"auto_pr\":{\"diff\":{}}" "$w/ckpr"
+aprow op-pr-nogh "$PRAP,\"auto_pr\":{\"diff\":{}}" "$w/ckpr"
+aprow op-pr-bad "$PRAP$PRGH,\"auto_pr\":{\"diff\":{\"x\":1}}" "$w/ckpr"
+prsteps=',{"id":"pub","role":"system","task_type":"repo.publish","needs":["chg"],"input":"publish"},{"id":"opr","role":"system","task_type":"repo.pr","needs":["pub"],"input":"pull request"}'
+mkco copr good "$prsteps"
+mkdir -p "$w/copr/steps/pub/ev" "$w/copr/steps/opr/ev"
+run "$w/copr" "$w/op-pr-nogh.json"
+check "prstep: auto_pr without a github object is operator-invalid, exit 1, nothing admitted" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: operator-invalid' '$w/out' && grep -q 'auto_pr: needs the github object' '$w/out' && [ ! -s '$w/copr/company.journal' ]"
+run "$w/copr" "$w/op-pr-bad.json"
+check "prstep: an auto_pr entry that is not an empty object is operator-invalid" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: operator-invalid' '$w/out' && grep -q 'auto_pr: each entry' '$w/out'"
+run "$w/copr" "$w/op-pr-no.json"
+check "prstep: no auto_pr entry for the repository: chg and pub accepted, pr-auto-not-granted, exit 1, the step not admitted, nothing sent" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'accepted: chg' '$w/out' && grep -qx 'accepted: pub' '$w/out' && grep -qx 'refusal: pr-auto-not-granted' '$w/out' && ! grep -q '\"task\":\"opr\"' '$w/copr/company.journal' && [ ! -s '$prst/log' ]"
+printf '{"status":{"post /repos/alpibrusl/cancho-diff/pulls":[500,1]}}' > "$prst/knobs.json"
+run "$w/copr" "$w/op-pr.json"
+check "prstep: a refused pull request holds the step: check-unavailable, exit 14, the reason pr-refused" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: pr-http-status' '$w/out' && grep -q '\"kind\":\"company.step.check_unavailable\",\"task\":\"opr\",\"reason\":\"pr-refused\"' '$w/copr/company.journal' && ! grep -q company.pr.opened '$w/copr/company.journal'"
+"$F" company decide "$w/copr" retry:opr approved "the remote answered 500 once" > /dev/null 2>&1
+run "$w/copr" "$w/op-pr.json"
+check "prstep: retried, the flow runs to its end with no person command between: opr accepted, done" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: opr' '$w/out' && grep -qx 'done: steps accepted 3' '$w/out'"
+check "prstep: the journal records the pull request of the change step, once" sh -c "[ \$(grep -c company.pr.opened '$w/copr/company.journal' | tr -d ' ') = 1 ] && grep company.pr.opened '$w/copr/company.journal' | grep -q '\"task\":\"chg\"'"
+check "prstep: pr.txt names the pull request and the published commit, and Forge hashed it" sh -c "grep -q '^pr https://github.com/alpibrusl/cancho-diff/pull/' '$w/copr/steps/opr/ev/pr.txt' && grep -qx \"commit \$(git -C '$w/ckpr' rev-parse refs/heads/forge/co-chg)\" '$w/copr/steps/opr/ev/pr.txt' && grep 'company.step.accepted' '$w/copr/company.journal' | grep -q '\"task\":\"opr\",\"artifact\":\"steps/opr/ev/pr.txt\"'"
+check "prstep: the remote branch holds the local commit's tree" sh -c "[ \"\$(git -C '$prst/remote.git' rev-parse 'refs/heads/forge/co-chg^{tree}')\" = \"\$(git -C '$w/ckpr' rev-parse 'refs/heads/forge/co-chg^{tree}')\" ]"
+lines=$(wc -l < "$prst/log" | tr -d ' ')
+run "$w/copr" "$w/op-pr.json"
+check "prstep: a run after success starts nothing: opr admitted twice (once held), nothing sent" sh -c "[ \$(cat '$w/rc') = 0 ] && [ \$(grep -c 'admitted\",\"task\":\"opr\"' '$w/copr/company.journal' | tr -d ' ') = 2 ] && [ \"\$(wc -l < '$prst/log' | tr -d ' ')\" = '$lines' ]"
+mkco copr2 good ',{"id":"opr","role":"system","task_type":"repo.pr","needs":["chg"],"input":"pull request"}'
+mkdir -p "$w/copr2/steps/opr/ev"
+run "$w/copr2" "$w/op-pr.json"
+check "prstep: a repo.pr step that needs the change step and no publish is pr-step-invalid, exit 1, not admitted" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: pr-step-invalid' '$w/out' && ! grep -q '\"task\":\"opr\"' '$w/copr2/company.journal'"
 # ---- a crash between the commit and the journal record (docs/auto-publish.md section 4): the branch is adopted when it is what the publish would make
 apsteps=',{"id":"pub","role":"system","task_type":"repo.publish","needs":["chg"],"input":"publish"},{"id":"rev","role":"reviewer","task_type":"repo.authority","needs":["chg","pub"],"input":"review"}'
 mkcr() { # n: checkout ckar<n> and company coar<n>, the change accepted, the publish refused for want of a grant
