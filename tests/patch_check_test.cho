@@ -146,3 +146,44 @@ fn test_a_patch_with_no_files_has_no_paths[&h](heap: &!h Heap) -> [heap] int {
     buffer.drop(heap, paths);
     return 0;
 }
+
+fn derived_operator() -> [] &static [byte] {
+    return "{\"allow\":[\"src/**\"],\"deny\":[\"generated/**\"],\"when\":[\"src/**\"],\"writes\":[\"generated/**\"]}";
+}
+
+// (check_with verdict, derive_plan) of `patch` under derived_operator(), with the bounds 1 file and 1 line.
+fn derived_of[&h, &p](heap: &!h Heap, patch: &p [byte]) -> [heap] (patch_check.Verdict, int) {
+    let text = derived_operator();
+    var v = patch_check.Verdict { code: 99, files: 0, added: 0 };
+    var plan = 0 - 1;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 {
+            v = patch_check.check_with(patch, text, tp, json.get(text, tp, 0, "allow"), json.get(text, tp, 0, "deny"), 1, 1, json.get(text, tp, 0, "writes"));
+            plan = patch_check.derive_plan(heap, patch, text, tp, json.get(text, tp, 0, "when"), json.get(text, tp, 0, "writes"));
+        }
+    }
+    unbox_slice(heap, tape);
+    return (v, plan);
+}
+
+fn test_a_derived_file_is_allowed_past_deny_and_not_counted[&h](heap: &!h Heap) -> [heap] int {
+    let both = "--- base/src/a.cho\n+++ tree/src/a.cho\n@@ -1 +1,2 @@\n x\n+y\n--- base/generated/o.txt\n+++ tree/generated/o.txt\n@@ -1 +1,3 @@\n-3\n+4\n+5\n+6\n";
+    let (v, plan) = derived_of(heap, both);
+    test.assert_eq(v.code, 0);
+    test.assert_eq(v.files, 1);
+    test.assert_eq(v.added, 1);
+    test.assert_eq(plan, 2);
+    let model = "--- base/src/a.cho\n+++ tree/src/a.cho\n@@ -1 +1,2 @@\n x\n+y\n";
+    let (m, mplan) = derived_of(heap, model);
+    test.assert_eq(m.code, 0);
+    test.assert_eq(mplan, 1);
+    let other = "--- base/tests/a.cho\n+++ tree/tests/a.cho\n@@ -1 +1 @@\n-x\n+y\n";
+    let (o, oplan) = derived_of(heap, other);
+    test.assert_eq(o.code, patch_check.path_denied());
+    test.assert_eq(oplan, 0);
+    // without writes the same generated file is denied, as before
+    test.assert_eq(verdict(heap, "--- base/generated/o.txt\n+++ tree/generated/o.txt\n@@ -1 +1 @@\n-3\n+4\n", 5, 100).code, patch_check.path_denied());
+    return 0;
+}
