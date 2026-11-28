@@ -224,28 +224,7 @@ fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b](heap: &!h Heap,
                         }
                     }
                 } else {
-                    let repo_id = company_manifest.step_repo(hm, company_manifest.step_at(hm, at));
-                    let row = repo_row.row_of(src, tp, repo_id);
-                    let slug = repo_row.field_text(src, tp, row, "slug");
-                    let checkout = repo_row.field_text(src, tp, row, "checkout");
-                    if json.get(src, tp, 0, "github") < 0 {
-                        company_cmd.refuse(io, pr_plan.rule_not_configured());
-                        company_cmd.line(io, "reason: ", "the operator file has no github object (fetch, author_name, author_email, base)");
-                    } else if row < 0 || len(slug) == 0 || len(checkout) == 0 {
-                        company_cmd.refuse(io, pr_plan.rule_not_configured());
-                        company_cmd.line(io, "reason: ", "the operator file has no repos row with a slug and a checkout for the step's repository");
-                    } else if repo_row.vcs_kind(src, tp, row) != repo_vcs.git() {
-                        company_cmd.refuse(io, pr_plan.rule_not_configured());
-                        company_cmd.line(io, "reason: ", "the repository is kept by cancho vcs, which has no remote yet (docs/pr-publish.md section 9)");
-                    } else if publish_plan.repo_ok(slug) == false {
-                        company_cmd.refuse(io, pr_plan.rule_not_configured());
-                        company_cmd.line(io, "reason: ", "the repository is not on the publish allow-list");
-                    } else if journal_io.path_ok(fs, checkout) == false {
-                        company_cmd.refuse(io, pr_plan.rule_not_configured());
-                        company_cmd.line(io, "reason: ", "the checkout is not an absolute path Forge takes");
-                    } else {
-                        code = with_text(heap, fs, exec, clock, io, records, dir, jpath, src, tp, step, commit, branch, slug, checkout);
-                    }
+                    code = with_row(heap, fs, exec, clock, io, hm, records, at, dir, jpath, src, tp, step, commit, branch);
                 }
             }
             unbox_slice(heap, tape);
@@ -253,6 +232,82 @@ fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b](heap: &!h Heap,
     }
     buffer.drop(heap, text);
     return code;
+}
+
+// The operator file's `github` and the repository's row, from a file `company_step.operator_ok` took (`src`, its tape `tp`).
+fn with_row[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s, &k, &b](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, records: int, at: int, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte], commit: &k [byte], branch: &b [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    var code = company_step.exit_refused();
+    let repo_id = company_manifest.step_repo(hm, company_manifest.step_at(hm, at));
+    let row = repo_row.row_of(src, tp, repo_id);
+    let slug = repo_row.field_text(src, tp, row, "slug");
+    let checkout = repo_row.field_text(src, tp, row, "checkout");
+    if json.get(src, tp, 0, "github") < 0 {
+        company_cmd.refuse(io, pr_plan.rule_not_configured());
+        company_cmd.line(io, "reason: ", "the operator file has no github object (fetch, author_name, author_email, base)");
+    } else if row < 0 || len(slug) == 0 || len(checkout) == 0 {
+        company_cmd.refuse(io, pr_plan.rule_not_configured());
+        company_cmd.line(io, "reason: ", "the operator file has no repos row with a slug and a checkout for the step's repository");
+    } else if repo_row.vcs_kind(src, tp, row) != repo_vcs.git() {
+        company_cmd.refuse(io, pr_plan.rule_not_configured());
+        company_cmd.line(io, "reason: ", "the repository is kept by cancho vcs, which has no remote yet (docs/pr-publish.md section 9)");
+    } else if publish_plan.repo_ok(slug) == false {
+        company_cmd.refuse(io, pr_plan.rule_not_configured());
+        company_cmd.line(io, "reason: ", "the repository is not on the publish allow-list");
+    } else if journal_io.path_ok(fs, checkout) == false {
+        company_cmd.refuse(io, pr_plan.rule_not_configured());
+        company_cmd.line(io, "reason: ", "the checkout is not an absolute path Forge takes");
+    } else {
+        code = with_text(heap, fs, exec, clock, io, records, dir, jpath, src, tp, step, commit, branch, slug, checkout);
+    }
+    return code;
+}
+
+// A `repo.pr` step (docs/pr-publish.md section 7, src/company_pr_step.cho): what `forge company pr` does for the change step `step`, under the lock
+// the run holds and with the operator file the run read (`src`, its tape `tp`). Returns the exit status (0 when the journal holds the pull request
+// at the end) and the number of records appended (1 when this call recorded it, 0 when the journal held it already).
+pub fn for_step[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] (int, int) {
+    let (journal, errno) = company_cmd.read_limited(heap, fs, jpath, journal_cap());
+    var code = company_step.exit_io();
+    var appended = 0;
+    if errno == 0 {
+        borrow journal as &jb in {
+            let state = company_state.replay(heap, buffer.bytes(jb), hm);
+            borrow state as &st in {
+                let report = company_state.report_of(st);
+                let opened = company_state.pr_opened(heap, buffer.bytes(jb), step);
+                let commit = company_state.published_commit(heap, buffer.bytes(jb), step);
+                let branch = published_branch(heap, buffer.bytes(jb), step);
+                let at = company_graph.index_of(hm, step);
+                borrow opened as &ob in {
+                    borrow commit as &cb in {
+                        borrow branch as &bb in {
+                            if report.rule != 0 {
+                                company_cmd.refuse(io, task.rule_code_name(report.rule));
+                                code = company_step.exit_refused();
+                            } else if len(buffer.bytes(ob)) > 0 {
+                                company_cmd.line(io, "pr: ", buffer.bytes(ob));
+                                code = company_step.exit_done();
+                            } else if at < 0 || repo_vcs.revision_sized(buffer.bytes(cb)) == false || publish_plan.branch_ok(buffer.bytes(bb)) == false {
+                                company_cmd.refuse(io, pr_plan.rule_not_published());
+                                code = company_step.exit_refused();
+                            } else {
+                                code = with_row(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, src, tp, step, buffer.bytes(cb), buffer.bytes(bb));
+                                if code == 0 {
+                                    appended = 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                buffer.drop(heap, opened);
+                buffer.drop(heap, commit);
+                buffer.drop(heap, branch);
+            }
+            company_state.drop(heap, state);
+        }
+    }
+    buffer.drop(heap, journal);
+    return (code, appended);
 }
 
 // `steps/<id>/pr.md`: the title and the body of the pull request.

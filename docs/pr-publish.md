@@ -1,8 +1,8 @@
 # Opening the pull request: `forge company pr`, through the operator's `fetch`
 
 **Status: slice P1 built (the verb, `docs/company.md` section 31), tested against a stand-in for `fetch` that keeps a real git
-repository as the remote; never run against GitHub (no token existed when it was written). Slice P2 (a flow step) and the cancho-vcs
-adapter (section 9) are design.** Written before the code; where the code differs, this text is corrected in place.
+repository as the remote; never run against GitHub (no token existed when it was written). Slice P2 (the flow step `repo.pr`, section 7)
+built the same way (`docs/company.md` section 31a). The cancho-vcs adapter (section 9) is design.** Written before the code; where the code differs, this text is corrected in place.
 
 ## 1. The gap
 
@@ -116,13 +116,18 @@ reachable from any branch.
   log is empty); a run that failed on `POST /pulls` (a 500) then succeeds on the rerun, reusing the branch; a pull request that exists is
   found; and one case per tag.
 
-## 7. Slice P2: `repo.pr` as a step *(designed)*
+## 7. Slice P2: `repo.pr` as a step *(built; see the note at the end of the section)*
 
 As `repo.publish` (`auto-publish.md`): a task type `repo.pr`, role `system`, `needs` exactly the `repo.publish` step; ready when that is
 accepted; allowed only when the operator file has an **`auto_pr`** row for the repository (`{"<repos id>": {}}`), else
 `pr-auto-not-granted`. It runs the same code as the verb and its evidence is the record. A refusal is `check-unavailable` with the reason
 `pr-refused`, as a publish refused after admission is. Not built in P1 because the verb has not yet opened one real pull request; the
 step waits for that measurement.
+
+*Built 2026-11-28, before that measurement* (the operator asked for it while the token did not exist). As designed, with these details: the
+step must need exactly one `repo.publish` step that needs one `repo.change` step (`pr-step-invalid` otherwise, exit 1, not admitted); the record
+`company.pr.opened` is the change step's, as the verb's is, so a pull request a person opened with the verb is adopted; `auto_pr` is valid only
+beside `github`, and each entry is an empty object. The measurement against GitHub is still owed before any company relies on it.
 
 ## 8. What this does not grant
 

@@ -1289,5 +1289,17 @@ step that has one starts nothing and prints it, exit 0. Refusals, exit 1 and no 
 `pr-file-too-large`, `pr-base-moved`, `pr-branch-exists`, `pr-tree-mismatch`, `pr-fetch-failed`, `pr-http-status`, `pr-answer-malformed`
 (each printed with a `reason:` and, from the worker, a `detail:`); `operator-invalid` for a `github` object that is not of the shape.
 
-**Where the design and the code differ.** None known. Not built: the flow step `repo.pr` (design section 7); a remote for `cancho vcs` (design
-section 9). Not measured: a run against GitHub itself, and the time a commit of many files takes (one `fetch` process per blob).
+**Where the design and the code differ.** None known. Not built: a remote for `cancho vcs` (design section 9). Not measured: a run against GitHub itself, and the time a commit of many files takes (one `fetch` process per blob).
+
+
+### 31a. The pull request as a step: `repo.pr` (slice P2 of [`pr-publish.md`](pr-publish.md))
+
+**Status: built and tested against the stand-in for `fetch` (the `prstep:` cases of `tests/conformance/company_change.sh`); never run against
+GitHub.** A `system` step of task type `repo.pr` that needs exactly one `repo.publish` step, itself needing one `repo.change` step, runs what
+`forge company pr` runs for that change step (`company_pr.for_step`, under the run's lock and with the operator file the run read), when the
+operator file's **`auto_pr`** names the change's repository: `"auto_pr": {"<repos id>": {}}`, valid only beside `github` (`operator-invalid`
+otherwise, with a `reason:`). Refused, nothing written, the step not admitted, exit 1: **`pr-step-invalid`** (the needs are not of that shape),
+**`pr-auto-not-granted`** (no entry for the repository). Admitted: the pull request is recorded (`company.pr.opened`, for the change step) and
+`steps/<id>/ev/pr.txt` (`pr <url>`, `commit <the published commit>`) is the artifact Forge hashes; a pull request the worker refused is
+`check-unavailable` with the reason `pr-refused`, exit 14, the step held until `decide retry:<id>`. A run after acceptance starts nothing; a
+journal that already holds the change step's `company.pr.opened` (a person ran the verb) is adopted without a request.
