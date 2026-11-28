@@ -1,0 +1,380 @@
+edition 9;
+module forge.notify_plan;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.company_waiting;
+import forge.gate_task;
+
+// The pure parts of `forge company notify` (docs/notify.md): the operator file's `notify` object, the sent list, the event, the worker's
+// request and reply. No row beyond `heap`.
+
+pub fn rule_not_configured() -> [] &static [byte] {
+    return "notify-not-configured";
+}
+
+pub fn rule_state_invalid() -> [] &static [byte] {
+    return "notify-state-invalid";
+}
+
+pub fn rule_worker_failed() -> [] &static [byte] {
+    return "notify-worker-failed";
+}
+
+pub fn rule_fetch_failed() -> [] &static [byte] {
+    return "notify-fetch-failed";
+}
+
+pub fn rule_http_status() -> [] &static [byte] {
+    return "notify-http-status";
+}
+
+pub fn rule_answer_malformed() -> [] &static [byte] {
+    return "notify-answer-malformed";
+}
+
+// The largest sent list read, and the largest event body sent.
+pub fn max_state() -> [] int {
+    return 4194304;
+}
+
+pub fn max_event() -> [] int {
+    return 16384;
+}
+
+// ---- the operator file's `notify` --------------------------------------------------------------------------------------------------------
+
+fn plain_text[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] &s [byte] {
+    if node < 0 || json.is_string(tp, node) == false || json.string_plain(tp, node) == false {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, node);
+}
+
+fn keys_exact[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    let n = json.count(tp, node);
+    if n != 4 {
+        return false;
+    }
+    var k = node + 1;
+    var j = 0;
+    while j < n {
+        if json.string_plain(tp, k) == false {
+            return false;
+        }
+        let key = json.string_view(src, tp, k);
+        if (bytes.equal(key, "fetch") || bytes.equal(key, "host") || bytes.equal(key, "path") || bytes.equal(key, "state")) == false {
+            return false;
+        }
+        k = json.skip(tp, k + 1);
+        j = j + 1;
+    }
+    return true;
+}
+
+fn absolute[&p](p: &p [byte]) -> [] bool {
+    return len(p) >= 2 && int_of(p[0]) == 47 && gate_task.path_ok(p);
+}
+
+// A host or `host:port` for fetch's `--host`: 1 to 255 bytes of letters, digits and `.-:[]`.
+pub fn host_ok[&h](host: &h [byte]) -> [] bool {
+    if len(host) < 1 || len(host) > 255 {
+        return false;
+    }
+    var k = 0;
+    while k < len(host) {
+        let c = int_of(host[k]);
+        let good = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 46 || c == 45 || c == 58 || c == 91 || c == 93;
+        if good == false {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// A request target: `/` then at most 254 bytes of visible ASCII.
+pub fn path_ok[&p](path: &p [byte]) -> [] bool {
+    if len(path) < 1 || len(path) > 255 || int_of(path[0]) != 47 {
+        return false;
+    }
+    var k = 0;
+    while k < len(path) {
+        let c = int_of(path[k]);
+        if c < 33 || c > 126 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Why the operator file's `notify` is refused (`operator-invalid`), or "" when it is absent or of the shape.
+pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let node = json.get(src, tp, 0, "notify");
+    if node < 0 {
+        return "";
+    }
+    if json.is_object(tp, node) == false || keys_exact(src, tp, node) == false {
+        return "notify: not an object of exactly fetch, host, path and state";
+    }
+    if absolute(plain_text(src, tp, json.get(src, tp, node, "fetch"))) == false {
+        return "notify.fetch: not an absolute path";
+    }
+    if host_ok(plain_text(src, tp, json.get(src, tp, node, "host"))) == false {
+        return "notify.host: not a host or host:port";
+    }
+    if path_ok(plain_text(src, tp, json.get(src, tp, node, "path"))) == false {
+        return "notify.path: not a request target beginning with /";
+    }
+    if absolute(plain_text(src, tp, json.get(src, tp, node, "state"))) == false {
+        return "notify.state: not an absolute path";
+    }
+    return "";
+}
+
+// A key of `notify` (an operator file whose `reason` is ""), or an empty slice when there is no `notify`.
+pub fn field[&s, &t](src: &s [byte], tp: &t [int], name: &static [byte]) -> [] &s [byte] {
+    return plain_text(src, tp, json.get(src, tp, json.get(src, tp, 0, "notify"), name));
+}
+
+// ---- the sent list ----------------------------------------------------------------------------------------------------------------------
+//
+// Lines `sent <id>` and `cleared <id>`, each ended by a newline; `<id>` 1 to 300 bytes of visible ASCII. An id is sent when its last line is
+// `sent`. A last line with no newline is a write the process did not finish: it is passed over, as the journal's torn tail is.
+
+fn id_ok[&i](id: &i [byte]) -> [] bool {
+    if len(id) < 1 || len(id) > 300 {
+        return false;
+    }
+    var k = 0;
+    while k < len(id) {
+        let c = int_of(id[k]);
+        if c < 33 || c > 126 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// 1 a `sent` line, 2 a `cleared` line, 0 a line of neither shape; the id begins at `pos + 5` or `pos + 8`.
+fn line_kind[&l](line: &l [byte]) -> [] int {
+    if len(line) > 5 && bytes.equal(line[0..5], "sent ") && id_ok(line[5..len(line)]) {
+        return 1;
+    }
+    if len(line) > 8 && bytes.equal(line[0..8], "cleared ") && id_ok(line[8..len(line)]) {
+        return 2;
+    }
+    return 0;
+}
+
+fn id_of_line[&l](line: &l [byte]) -> [] &l [byte] {
+    if line_kind(line) == 1 {
+        return line[5..len(line)];
+    }
+    if line_kind(line) == 2 {
+        return line[8..len(line)];
+    }
+    return line[0..0];
+}
+
+// The length of the part of `log` that is whole lines (up to and including the last newline).
+fn whole[&l](log: &l [byte]) -> [] int {
+    var n = len(log);
+    while n > 0 && int_of(log[n - 1]) != 10 {
+        n = n - 1;
+    }
+    return n;
+}
+
+// Is every whole line of `log` one of the two shapes?
+pub fn state_ok[&l](log: &l [byte]) -> [] bool {
+    let end = whole(log);
+    var pos = 0;
+    while pos < end {
+        var e = pos;
+        while int_of(log[e]) != 10 {
+            e = e + 1;
+        }
+        if line_kind(log[pos..e]) == 0 {
+            return false;
+        }
+        pos = e + 1;
+    }
+    return true;
+}
+
+// Is `id` sent: is its last whole line in `log` a `sent` line?
+pub fn is_sent[&l, &i](log: &l [byte], id: &i [byte]) -> [] bool {
+    let end = whole(log);
+    var sent = false;
+    var pos = 0;
+    while pos < end {
+        var e = pos;
+        while int_of(log[e]) != 10 {
+            e = e + 1;
+        }
+        let line = log[pos..e];
+        if bytes.equal(id_of_line(line), id) {
+            sent = line_kind(line) == 1;
+        }
+        pos = e + 1;
+    }
+    return sent;
+}
+
+// The ids that are sent in `log` (each once, in the order of their first line), one per line: what the notifier clears when they are no
+// longer waited on.
+pub fn sent_ids[&h, &l](heap: &!h Heap, log: &l [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    let end = whole(log);
+    var pos = 0;
+    while pos < end {
+        var e = pos;
+        while int_of(log[e]) != 10 {
+            e = e + 1;
+        }
+        let line = log[pos..e];
+        let id = id_of_line(line);
+        if line_kind(line) == 1 && is_sent(log, id) {
+            var listed = false;
+            borrow out as &ob in {
+                listed = has_line(buffer.bytes(ob), id);
+            }
+            if listed == false {
+                out = buffer.append(heap, buffer.append(heap, out, id), "\n");
+            }
+        }
+        pos = e + 1;
+    }
+    return out;
+}
+
+// Does `lines` (lines each ended by a newline) hold the line `id`?
+pub fn has_line[&l, &i](lines: &l [byte], id: &i [byte]) -> [] bool {
+    var pos = 0;
+    while pos < len(lines) {
+        var e = pos;
+        while e < len(lines) && int_of(lines[e]) != 10 {
+            e = e + 1;
+        }
+        if bytes.equal(lines[pos..e], id) {
+            return true;
+        }
+        pos = e + 1;
+    }
+    return false;
+}
+
+// The line that records `id` as sent (`sent`) or cleared.
+pub fn record[&h, &i](heap: &!h Heap, sent: bool, id: &i [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(id) + 10);
+    if sent {
+        out = buffer.append(heap, out, "sent ");
+    } else {
+        out = buffer.append(heap, out, "cleared ");
+    }
+    return buffer.append(heap, buffer.append(heap, out, id), "\n");
+}
+
+// ---- the event and the worker -----------------------------------------------------------------------------------------------------------
+
+fn put_text[&h, &v](heap: &!h Heap, w: json.Writer, key: &static [byte], value: &v [byte]) -> [heap] json.Writer {
+    return json.put_string(heap, json.put_key(heap, w, key), value);
+}
+
+// The string at `node`, decoded (escapes undone), or an empty buffer when it is not a string.
+fn decoded[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int) -> [heap] buffer.Buffer {
+    if node < 0 || json.is_string(tp, node) == false {
+        return buffer.empty(heap, 1);
+    }
+    let n = json.string_length(src, tp, node);
+    if n <= 0 {
+        return buffer.empty(heap, 1);
+    }
+    let room = box_slice(heap, n, byte_of(0));
+    borrow mut room as &!rw in {
+        json.string_into(src, tp, node, contents(rw));
+    }
+    var out = buffer.empty(heap, n + 1);
+    borrow room as &rr in {
+        out = buffer.append(heap, out, contents(rr));
+    }
+    unbox_slice(heap, room);
+    return out;
+}
+
+// Field `key` of item `it`, decoded, written as `key`.
+fn put_field[&h, &d, &t](heap: &!h Heap, w: json.Writer, doc: &d [byte], tp: &t [int], it: int, key: &static [byte]) -> [heap] json.Writer {
+    let v = decoded(heap, doc, tp, json.get(doc, tp, it, key));
+    var out = w;
+    borrow v as &vb in {
+        out = put_text(heap, out, key, buffer.bytes(vb));
+    }
+    buffer.drop(heap, v);
+    return out;
+}
+
+// The event of item `it` of a waiting document `doc` (src/company_waiting.cho) of company `company` (docs/notify.md section 4).
+pub fn event_of[&h, &d, &t, &c](heap: &!h Heap, doc: &d [byte], tp: &t [int], it: int, company: &c [byte]) -> [heap] buffer.Buffer {
+    let kind = plain_text(doc, tp, json.get(doc, tp, it, "kind"));
+    var w = json.writer(heap, 512);
+    w = json.begin_object(heap, w);
+    w = put_text(heap, w, "type", "forge.waiting");
+    w = put_text(heap, w, "company", company);
+    w = put_field(heap, w, doc, tp, it, "id");
+    w = put_text(heap, w, "kind", kind);
+    w = put_field(heap, w, doc, tp, it, "gate");
+    w = put_field(heap, w, doc, tp, it, "detail");
+    w = put_field(heap, w, doc, tp, it, "change");
+    w = put_field(heap, w, doc, tp, it, "title");
+    w = put_text(heap, w, "text", company_waiting.sentence_of(kind));
+    w = json.end_object(heap, w);
+    return json.finish(w);
+}
+
+// The worker's request: one object `{"fetch", "host", "path", "body"}`.
+pub fn request[&h, &f, &o, &p, &b](heap: &!h Heap, fetch: &f [byte], host: &o [byte], path: &p [byte], body: &b [byte]) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, len(body) + 256);
+    w = json.begin_object(heap, w);
+    w = put_text(heap, w, "fetch", fetch);
+    w = put_text(heap, w, "host", host);
+    w = put_text(heap, w, "path", path);
+    w = put_text(heap, w, "body", body);
+    w = json.end_object(heap, w);
+    return buffer.push(heap, json.finish(w), byte_of(10));
+}
+
+// The worker's reply, read: (code, status, rule). code 0 a 2xx answer; 1 another HTTP status (`status`); 2 fetch refused (`rule`, a plain name
+// of at most 64 bytes); 3 fetch's answer was not an envelope; 4 the reply is not one of the shapes.
+pub fn reply_of[&s, &t](src: &s [byte], tp: &t [int]) -> [] (int, int, &s [byte]) {
+    let none = src[0..0];
+    if json.is_object(tp, 0) == false || json.count(tp, 0) != 1 {
+        return (4, 0, none);
+    }
+    let st = json.get(src, tp, 0, "status");
+    if st >= 0 {
+        if json.is_int(tp, st) == false || json.fits_int(src, tp, st) == false {
+            return (4, 0, none);
+        }
+        let v = json.to_int(src, tp, st);
+        if v < 100 || v > 599 {
+            return (4, 0, none);
+        }
+        if v >= 200 && v <= 299 {
+            return (0, v, none);
+        }
+        return (1, v, none);
+    }
+    let rule = plain_text(src, tp, json.get(src, tp, 0, "rule"));
+    if len(rule) >= 1 && len(rule) <= 64 && id_ok(rule) {
+        return (2, 0, rule);
+    }
+    let bad = json.get(src, tp, 0, "malformed");
+    if bad >= 0 && json.is_bool(tp, bad) && json.to_bool(tp, bad) {
+        return (3, 0, none);
+    }
+    return (4, 0, none);
+}

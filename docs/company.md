@@ -1360,3 +1360,26 @@ so a person regenerated them by hand (cancho-tools PR 74). The operator now decl
 
 **Not built:** a command per `when` (one command for the row); a measurement on cancho-tools itself (its two scripts need a Python with
 `jsonschema`, so the operator's command will be a wrapper, as its `script_tests` command is).
+
+## 34. Telling a person: `forge company waiting` and `forge company notify` ([`notify.md`](notify.md))
+
+**Status: built and tested with a stand-in for `fetch` (`tests/conformance/company_notify.sh`, `tests/company_waiting_test.cho`).** A company that runs
+on a timer stops where a person must decide; these two verbs say so.
+
+- **`forge company waiting <company-dir> [format=json]`**: what a person is waited on, derived from the journal by replay, each item with a stable id:
+  `admit:<change>` (a proposed change), `gate:<name>` (an open human gate), `retry:<step>` (a step held by its check, the tag as `detail`),
+  `publish:<step>` (a published change with no pull request and no `repo.pr` step coming), `pr:<step>` (a pull request recorded, the URL as
+  `detail`; never cleared, Forge cannot see a merge), `budget:lifetime`. A pure read with the rows of `status`; refuses as `status` does, and
+  with `price-table-missing`.
+- **`forge company notify <company-dir> <operator-file>`**: posts each item not yet sent as one event (`{"type":"forge.waiting", ...}`, docs/notify.md
+  section 4) through the worker `notify_send`, which runs the operator's `fetch`; records it in the operator's sent list, an append-only file of
+  `sent <id>` / `cleared <id>` lines outside the company directory; clears ids no longer waited on, so they are sent again if they return. Takes
+  the company's lock. At least once: a crash between the post and the line posts the item again.
+- **The operator file** gains `"notify": {"fetch", "host", "path", "state"}`, a closed object, every key required (`operator-invalid` otherwise,
+  with a `reason:`, from every verb that reads the operator file).
+- **Refusals:** `notify-not-configured`, `notify-state-invalid` (before any post); per item, the item left unsent and the verb ending with exit 1:
+  `notify-worker-failed`, `notify-fetch-failed`, `notify-http-status`, `notify-answer-malformed`.
+- **Authority:** unchanged for Forge; the worker's is `exec("/bin/sh")`, a clock and pipes (`docs/authority-notify-send.txt`).
+
+**Where the design and the code differ.** None known. Not built: the rolling and per-change caps as items; an `Idempotency-Key` (cancho-fetch sends
+no header the caller names); the last hop from cancho-hooks to a person (docs/notify.md section 7).

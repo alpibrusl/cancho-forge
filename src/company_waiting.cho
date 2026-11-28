@@ -1,0 +1,209 @@
+edition 9;
+module forge.company_waiting;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.company_budget;
+import forge.company_change;
+import forge.company_graph;
+import forge.company_manifest;
+import forge.company_state;
+
+// What a person is waited on (docs/notify.md section 2), derived from a replayed journal and the manifest. Pure: no row beyond `heap`. Each item
+// has a stable id (`admit:<change>`, `gate:<name>`, `retry:<step>`, `publish:<step>`, `pr:<step>`, `budget:lifetime`), so a notifier can tell a
+// new item from one it has seen. `forge company waiting` prints them (src/company_waiting_cmd.cho) and `forge company notify` sends them.
+//
+// The document, one object and a newline:
+//   {"company": <manifest id>, "items": [{"id", "kind", "gate", "detail", "change", "title"}, ...]}
+// every value a string (empty when it does not apply). `title` is a change's title as the journal holds it: untrusted text.
+
+// The fixed sentence a notification carries for a kind (docs/notify.md section 4), empty for a kind that is none.
+pub fn sentence_of[&k](kind: &k [byte]) -> [] &static [byte] {
+    if bytes.equal(kind, "admit") {
+        return "A change request waits to be admitted or rejected.";
+    }
+    if bytes.equal(kind, "gate") {
+        return "A human gate waits for a decision.";
+    }
+    if bytes.equal(kind, "held") {
+        return "A step is held by its check and waits for a look and a retry.";
+    }
+    if bytes.equal(kind, "unpushed") {
+        return "A change is published on a local branch and has no pull request.";
+    }
+    if bytes.equal(kind, "pr") {
+        return "A pull request is open; Forge cannot see whether it was merged.";
+    }
+    if bytes.equal(kind, "budget") {
+        return "The budget is spent; no model step will start.";
+    }
+    return "";
+}
+
+fn put_text[&h, &v](heap: &!h Heap, w: json.Writer, key: &static [byte], value: &v [byte]) -> [heap] json.Writer {
+    return json.put_string(heap, json.put_key(heap, w, key), value);
+}
+
+// One item; its id is `prefix` and `subject` joined.
+fn put_item[&h, &s, &g, &d, &c, &t](heap: &!h Heap, w: json.Writer, prefix: &static [byte], subject: &s [byte], kind: &static [byte], gate: &g [byte], detail: &d [byte], change: &c [byte], title: &t [byte]) -> [heap] json.Writer {
+    let id = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), prefix), subject);
+    var out = json.begin_object(heap, w);
+    borrow id as &ib in {
+        out = put_text(heap, out, "id", buffer.bytes(ib));
+    }
+    buffer.drop(heap, id);
+    out = put_text(heap, out, "kind", kind);
+    out = put_text(heap, out, "gate", gate);
+    out = put_text(heap, out, "detail", detail);
+    out = put_text(heap, out, "change", change);
+    out = put_text(heap, out, "title", title);
+    return json.end_object(heap, out);
+}
+
+// The change a step of the manifest belongs to: the id up to its first dot for a derived step (`chg-0002.build`), empty for one of the manifest's own.
+fn change_of[&m](m: &m company_manifest.Manifest, i: int) -> [] &m [byte] {
+    let id = company_manifest.step_id(m, company_manifest.step_at(m, i));
+    if i < company_manifest.own_step_count(m) {
+        return id[0..0];
+    }
+    var k = 0;
+    while k < len(id) && int_of(id[k]) != 46 {
+        k = k + 1;
+    }
+    return id[0..k];
+}
+
+// Does step `i` wait on a human gate with no decision? (Not accepted, a gate, the gate open.)
+fn awaits_gate[&m, &s](m: &m company_manifest.Manifest, s: &s company_state.CompanyState, i: int) -> [] bool {
+    if company_state.accepted_at(s, i) {
+        return false;
+    }
+    let gate = company_manifest.step_gate(m, company_manifest.step_at(m, i));
+    return len(gate) > 0 && company_state.gate_state(s, gate) == 0;
+}
+
+// Is the gate of step `i` the gate of an earlier step that also awaits it? (Each gate is listed once.)
+fn gate_seen[&m, &s](m: &m company_manifest.Manifest, s: &s company_state.CompanyState, i: int) -> [] bool {
+    let gate = company_manifest.step_gate(m, company_manifest.step_at(m, i));
+    var j = 0;
+    while j < i {
+        if awaits_gate(m, s, j) && bytes.equal(company_manifest.step_gate(m, company_manifest.step_at(m, j)), gate) {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+// Does a `repo.pr` step of the manifest open the pull request of `repo.change` step `c` (it needs one `repo.publish` step that needs `c`)?
+fn pr_step_for[&m](m: &m company_manifest.Manifest, c: int) -> [] bool {
+    let n = company_manifest.step_count(m);
+    var k = 0;
+    while k < n {
+        let step = company_manifest.step_at(m, k);
+        if company_manifest.is_repo_pr(step) && company_manifest.step_needs_count(m, step) == 1 {
+            let p = company_graph.index_of(m, company_manifest.step_need(m, step, 0));
+            if p >= 0 {
+                let pub_step = company_manifest.step_at(m, p);
+                if company_manifest.is_repo_publish(pub_step) && company_manifest.step_needs_count(m, pub_step) == 1 && company_graph.index_of(m, company_manifest.step_need(m, pub_step, 0)) == c {
+                    return true;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// Is the lifetime budget spent? The test of `company_run.next_action`: a class of tokens over its ceiling, or `spent_cost_micro` (priced as the run
+// prices it) over `max_cost`.
+pub fn budget_spent[&m, &s](m: &m company_manifest.Manifest, s: &s company_state.CompanyState, spent_cost_micro: int) -> [] bool {
+    let limits = company_budget.Limits { input: company_manifest.budget_input(m), output: company_manifest.budget_output(m), cache_write: company_manifest.budget_cache_write(m), cache_read: company_manifest.budget_cache_read(m) };
+    let spent = company_budget.usage_of(company_state.spend_input(s), company_state.spend_output(s), company_state.spend_cache_write(s), company_state.spend_cache_read(s));
+    return company_budget.exhausted(spent, limits, spent_cost_micro, company_budget.dollars_to_micro(company_manifest.budget_max_cost(m)));
+}
+
+// The items, as the document above. `journal` is the text `s` was replayed from (the pull request and publish records are read from it);
+// `broke` whether the budget is spent (`budget_spent`).
+pub fn items_json[&h, &m, &s, &j](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, journal: &j [byte], broke: bool) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, 1024);
+    w = json.begin_object(heap, w);
+    w = put_text(heap, w, "company", company_manifest.id_of(m));
+    w = json.put_key(heap, w, "items");
+    w = json.begin_array(heap, w);
+    // proposed changes, in number order
+    let changes = company_state.change_count(s, 0);
+    var c = 1;
+    while c <= changes {
+        let id = company_change.id_of(heap, c);
+        borrow id as &ib in {
+            let cid = buffer.bytes(ib);
+            if company_state.change_state(s, cid) == 1 {
+                let gate = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 24), company_state.admit_prefix()), cid);
+                borrow gate as &gb in {
+                    w = put_item(heap, w, "admit:", cid, "admit", buffer.bytes(gb), "", cid, company_state.change_field(s, cid, 2));
+                }
+                buffer.drop(heap, gate);
+            }
+        }
+        buffer.drop(heap, id);
+        c = c + 1;
+    }
+    let n = company_manifest.step_count(m);
+    // open gates, each once, in step order
+    var i = 0;
+    while i < n {
+        if awaits_gate(m, s, i) && gate_seen(m, s, i) == false {
+            let gate = company_manifest.step_gate(m, company_manifest.step_at(m, i));
+            w = put_item(heap, w, "gate:", gate, "gate", gate, "", "", "");
+        }
+        i = i + 1;
+    }
+    // steps held by their check
+    i = 0;
+    while i < n {
+        let held = company_state.held_by_check(s, i);
+        if held != 0 && company_state.accepted_at(s, i) == false {
+            let step = company_manifest.step_id(m, company_manifest.step_at(m, i));
+            let gate = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 48), company_state.retry_prefix()), step);
+            let cid = change_of(m, i);
+            borrow gate as &gb in {
+                w = put_item(heap, w, "retry:", step, "held", buffer.bytes(gb), company_state.held_name(held), cid, company_state.change_field(s, cid, 2));
+            }
+            buffer.drop(heap, gate);
+        }
+        i = i + 1;
+    }
+    // published changes: a pull request recorded, or none and none coming
+    i = 0;
+    while i < n {
+        let st = company_manifest.step_at(m, i);
+        if company_manifest.is_repo_change(st) && company_state.accepted_at(s, i) {
+            let step = company_manifest.step_id(m, st);
+            let cid = change_of(m, i);
+            let url = company_state.pr_opened(heap, journal, step);
+            borrow url as &ub in {
+                if len(buffer.bytes(ub)) > 0 {
+                    w = put_item(heap, w, "pr:", step, "pr", "", buffer.bytes(ub), cid, company_state.change_field(s, cid, 2));
+                } else {
+                    let commit = company_state.published_commit(heap, journal, step);
+                    borrow commit as &cb in {
+                        if len(buffer.bytes(cb)) > 0 && pr_step_for(m, i) == false {
+                            w = put_item(heap, w, "publish:", step, "unpushed", "", "", cid, company_state.change_field(s, cid, 2));
+                        }
+                    }
+                    buffer.drop(heap, commit);
+                }
+            }
+            buffer.drop(heap, url);
+        }
+        i = i + 1;
+    }
+    if broke {
+        w = put_item(heap, w, "budget:", "lifetime", "budget", "", "lifetime", "", "");
+    }
+    w = json.end_array(heap, w);
+    w = json.end_object(heap, w);
+    return buffer.push(heap, json.finish(w), byte_of(10));
+}
