@@ -208,6 +208,11 @@ check "editbase: accepted, and neither the checkout nor the fresh copy has the t
 mkrepo ck3; operator op3 "$w/ck3"; mkco co3 "spend"
 run "$w/co3" "$w/op3.json"
 check "spend: the build's two usage records are priced and recorded" sh -c "[ \$(cat '$w/rc') = 0 ] && grep 'company.spend.recorded' '$w/co3/company.journal' | grep -q '\"input\":1100'"
+mkrepo ck3b; operator op3b "$w/ck3b"; mkco co3b "stuckspend"
+run "$w/co3b" "$w/op3b.json"
+check "spend: a build that spent tokens and got stuck has its spend recorded (step-failed, exit 15)" sh -c "[ \$(cat '$w/rc') = 15 ] && [ \$(grep 'company.spend.recorded' '$w/co3b/company.journal' | grep -c '\"input\":700') = 1 ]"
+run "$w/co3b" "$w/op3b.json"
+check "spend: the stuck step admitted again records the second run's spend once, the first run's not again" sh -c "[ \$(cat '$w/rc') = 15 ] && [ \$(grep 'company.spend.recorded' '$w/co3b/company.journal' | grep -c '\"input\":700') = 2 ] && [ \$(grep -c 'company.spend.recorded' '$w/co3b/company.journal') = 2 ] && [ \$(grep -c '' '$w/co3b/steps/chg/ev/usage.jsonl') = 2 ]"
 
 # ---- one case per refusal. refused NAME TAG MODE [operator file] [checkout]
 refused() { # name, tag, input, operator name, checkout, exit

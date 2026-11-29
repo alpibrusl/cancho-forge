@@ -366,11 +366,22 @@ fn put_scripts[&h, &s, &t](heap: &!h Heap, w: json.Writer, src: &s [byte], tp: &
     return json.end_object(heap, x);
 }
 
-// Take the tool's patch (and its usage log, when it left one) out of its work directory as plain regular files of ours: a link of the
-// tool's making is not followed (exit 1 for a patch that is not a regular file there, 2 for a copy that failed).
+// Take the tool's patch out of its work directory as a plain regular file of ours: a link of the tool's making is not followed (exit 1 for a
+// patch that is not a regular file there, 2 for a copy that failed). The usage log is not this script's: `usage_script` takes it after every
+// build that started, whatever its ending.
 pub fn collect_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
     var b = cat3(heap, buffer.append(heap, buffer.empty(heap, 256), "exec 2>&1; W="), ev, "/work; E=", ev);
-    b = buffer.append(heap, b, "; [ -f \"$W/change.patch\" ] && [ ! -L \"$W/change.patch\" ] || exit 1; rm -f \"$E/change.patch\" \"$E/usage.jsonl\"; cp \"$W/change.patch\" \"$E/change.patch\" || exit 2; if [ -f \"$W/usage.jsonl\" ] && [ ! -L \"$W/usage.jsonl\" ]; then cp \"$W/usage.jsonl\" \"$E/usage.jsonl\" || exit 2; fi");
+    b = buffer.append(heap, b, "; [ -f \"$W/change.patch\" ] && [ ! -L \"$W/change.patch\" ] || exit 1; rm -f \"$E/change.patch\"; cp \"$W/change.patch\" \"$E/change.patch\" || exit 2");
+    return b;
+}
+
+// Append the tool's usage log of this run, when it left one that is a regular file, to `<ev>/usage.jsonl`, after every build that started,
+// whatever its ending: tokens a stuck or refused build spent are spent (docs/company.md section 9). Appended, never replaced, so the file holds
+// every run of the step and the runner's "the file less what the journal already recorded" is this run's spend. A link is not followed,
+// neither the tool's nor one at `<ev>/usage.jsonl` (exit 2 for a copy that failed or a link in the way).
+pub fn usage_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.append(heap, buffer.empty(heap, 256), "exec 2>&1; W="), ev, "/work; E=", ev);
+    b = buffer.append(heap, b, "; [ -f \"$W/usage.jsonl\" ] && [ ! -L \"$W/usage.jsonl\" ] || exit 0; [ ! -L \"$E/usage.jsonl\" ] || exit 2; cat \"$W/usage.jsonl\" >> \"$E/usage.jsonl\" || exit 2");
     return b;
 }
 
