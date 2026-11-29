@@ -1,0 +1,36 @@
+diff -ruN base/src/forward.cho tree/src/forward.cho
+--- base/src/forward.cho	2026-11-29 01:13:20
++++ tree/src/forward.cho	2026-11-29 01:13:48
+@@ -305,6 +305,11 @@
+ // client's connection closes after the response in this slice). `src` and `table` are a head `response.parse` accepted. Answers the
+ // length, or `0 - 1` if it does not fit.
+ pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
++    // A `Connection` header may not name the header that frames the body: the body is relayed as the upstream framed it, so dropping
++    // it would hand the client a head that does not describe the bytes after it.
++    if connection_lists(src, table, table[2], "transfer-encoding") {
++        return 0 - 1;
++    }
+     var k = out.put(out, 0, src[0..first_line_end(src)]);
+     k = copy_headers(src, table, table[2], out, k);
+     k = out.put(out, k, "Via: 1.1 cancho-gateway\r\nX-Request-Id: ");
+diff -ruN base/tests/forward_test.cho tree/tests/forward_test.cho
+--- base/tests/forward_test.cho	2026-11-29 01:13:20
++++ tree/tests/forward_test.cho	2026-11-29 01:13:48
+@@ -351,3 +351,17 @@
+     test.assert(names_to("GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Auth-Identity: root\r\n\r\n", "", "x-auth-identity", "alice", true, false, "GET /ws HTTP/1.1\r\nHost: a\r\nVia: 1.1 cancho-gateway\r\nx-auth-identity: alice\r\nX-Forwarded-Host: a\r\nX-Forwarded-Proto: http\r\nX-Request-Id: 1a-1f90-0000002a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+     return 0;
+ }
++
++fn test_a_connection_header_cannot_strip_the_framing_headers_of_a_response() -> [] int {
++    region a {
++        let table = alloc_slice[a](response.slots(16), 0);
++        let out = alloc_slice[a](1024, byte_of(0));
++        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
++        test.assert(response.parse(chunked, table) > 0);
++        test.assert(forward.rewrite_response(chunked, table, out, "i-7") < 0);
++        let plain = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: b\r\n\r\n";
++        test.assert(response.parse(plain, table) > 0);
++        test.assert(forward.rewrite_response(plain, table, out, "i-7") > 0);
++    }
++    return 0;
++}

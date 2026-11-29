@@ -99,3 +99,7 @@ whose request asked for the fault is set aside), Haiku 0/42; false concerns: Son
 keeps `review` advisory *because of R-1*. It does not yet license a decision either: one author, two files, 21 faulty seeds, and a 95% upper bound near 15% on Sonnet. The next step
 before `repo.review` may be built as anything but advisory is a seed set from another author, drawn from the changes the builders actually propose, and more of them. Until then the
 policy is still section 3: recorded and shown, **counting for nothing**.
+
+**R-4 (2026-11-29, review-step.md section 9c)** is that set: the builders' own patches (8 correct, merged by a person; 1 real faulty) and 16 faulty variants by
+another author, each proven by a failing test. Haiku answered `concerns` on 74 of 75 calls, so the verdict separates nothing; its items named the proven fault in 48 of 51
+faulty replies and made a false defect claim in 13 of 24 correct ones. Still advisory: a finder, not a judge.
