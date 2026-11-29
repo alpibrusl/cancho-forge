@@ -1,0 +1,101 @@
+diff -ruN base/tests/conformance/test_peek_count_lines.py tree/tests/conformance/test_peek_count_lines.py
+--- base/tests/conformance/test_peek_count_lines.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_count_lines.py	2026-11-29 13:03:01
+@@ -0,0 +1,57 @@
++"""`peek --count-lines` changes only `total_lines` (cancho-tools 68).
++
++With `--count-lines` the reader used to go on to the end of the file to count, and answered `eof: true` and
++`next: null` even when the range asked for stopped before the end. The flag must add `total_lines` and nothing else:
++`eof` and `next` are the same with and without it.
++
++Checked on a five-line file, by running the built binary:
++
++* `--lines 2:3` answers `eof: false` and `next: {"line": 4}` with and without `--count-lines`, and `total_lines` is 5;
++* `--lines 1:5 --max-bytes 3` is truncated, so `eof` is false, with `next: {"line": 4}`, with `--count-lines` too.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++FIVE = b"a\nb\nc\nd\ne\n"
++
++
++class PeekCountLines(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="peek-count-")
++        self.root = os.path.join(self.dir, "root")
++        os.makedirs(self.root)
++        with open(os.path.join(self.root, "five.txt"), "wb") as f:
++            f.write(FIVE)
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def peek(self, *args):
++        r = run("peek", "--root", self.root, *args, "five.txt")
++        self.assertEqual(r.status, 0, r)
++        return r.doc()["data"]
++
++    def test_count_lines_does_not_change_eof_or_next(self):
++        plain = self.peek("--lines", "2:3")
++        counted = self.peek("--lines", "2:3", "--count-lines")
++        self.assertEqual(counted["eof"], plain["eof"])
++        self.assertEqual(counted["next"], plain["next"])
++        self.assertFalse(counted["eof"])
++        self.assertEqual(counted["next"], {"line": 4})
++        self.assertEqual(counted["total_lines"], 5)
++
++    def test_truncated_range_is_not_eof_with_count_lines(self):
++        c = self.peek("--lines", "1:5", "--max-bytes", "3", "--count-lines")
++        self.assertTrue(c["truncated"])
++        self.assertFalse(c["eof"])
++        self.assertEqual(c["next"], {"line": 4})
++        self.assertEqual(c["total_lines"], 5)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-11-29 13:03:01
++++ tree/tools/peek/peek.cho	2026-11-29 13:03:01
+@@ -143,7 +143,7 @@
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            s = Seen { size: s.size, first: s.first, last: s.last, eof: !s.truncated && s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             going = false;
+         } else {
+             var n = 0;
+@@ -194,9 +194,10 @@
+                 }
+                 items = json.end_object(heap, items);
+             }
+-            if to >= 0 && n >= to && !count_all {
+-                going = false;
+-                // Whether this was the last line is known only by looking.
++            if to >= 0 && n == to {
++                // The range ends here. Whether anything follows is known only
++                // by looking, once. `--count-lines` keeps reading to count the
++                // rest, but the answer about the cursor is settled here.
+                 let (after, status2) = lines.next(heap, r);
+                 r = after;
+                 var more = status2;
+@@ -207,9 +208,12 @@
+                     more = status3;
+                 }
+                 if more == lines.done() {
+-                    s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++                    s = Seen { size: s.size, first: s.first, last: s.last, eof: !s.truncated, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                 } else if !s.truncated {
+                     s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++                }
++                if !count_all {
++                    going = false;
+                 }
+             } else if past && !count_all {
+                 going = false;

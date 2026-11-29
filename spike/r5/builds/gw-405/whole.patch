@@ -1,0 +1,103 @@
+diff -ruN base/src/problem.cho tree/src/problem.cho
+--- base/src/problem.cho	2026-11-29 12:37:13
++++ tree/src/problem.cho	2026-11-29 12:37:13
+@@ -85,6 +85,9 @@
+ 
+ // Head and body, from offset 0; answers the length, or `0 - 1` if `out` is too small. The head carries the id too.
+ pub fn response[&o, &t, &d](out: &!o [byte], status: int, rule: &t [byte], id: &d [byte]) -> [] int {
++    if status == 405 && bytes.equal(rule, "admin.method") {
++        return response_allow(out, status, rule, id, "GET");
++    }
+     return response_after(out, status, rule, id, 0);
+ }
+ 
+@@ -122,8 +125,66 @@
+         // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+         k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+     }
++    if status == 405 && bytes.equal(rule, "admin.method") {
++        // RFC 9110 15.5.6: a 405 MUST carry Allow. The admin listener serves GET only, so the value is fixed.
++        k = out.put(out, k, "\r\nAllow: GET");
++    }
+     k = out.put(out, k, "\r\nX-Request-Id: ");
+     k = out.put(out, k, id);
+     k = out.put(out, k, "\r\nConnection: close\r\n\r\n");
+     return body(out, k, status, rule, id);
++}
++
++// `response` for a 405 that names the methods it allows (RFC 9110 15.5.6): the same head and body as `response`, with an `Allow` header after
++// `Content-Length`. The body is written first to learn its length, then the head over it, then the body again after the head.
++fn response_allow[&o, &t, &d, &a](buf: &!o [byte], status: int, rule: &t [byte], id: &d [byte], allow: &a [byte]) -> [] int {
++    let blen = body(buf, 0, status, rule, id);
++    if blen < 0 {
++        return 0 - 1;
++    }
++    var at = out.put(buf, 0, "HTTP/1.1 ");
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put_int(buf, at, status);
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, " ");
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, reason(status));
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, "\r\nContent-Type: application/problem+json\r\nContent-Length: ");
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put_int(buf, at, blen);
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, "\r\nAllow: ");
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, allow);
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, "\r\nX-Request-Id: ");
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, id);
++    if at < 0 {
++        return 0 - 1;
++    }
++    at = out.put(buf, at, "\r\nConnection: close\r\n\r\n");
++    if at < 0 {
++        return 0 - 1;
++    }
++    return body(buf, at, status, rule, id);
+ }
+diff -ruN base/tests/problem_test.cho tree/tests/problem_test.cho
+--- base/tests/problem_test.cho	2026-11-29 12:37:13
++++ tree/tests/problem_test.cho	2026-11-29 12:37:13
+@@ -128,3 +128,19 @@
+     }
+     return 0;
+ }
++
++fn test_a_405_from_the_admin_listener_names_the_allowed_method() -> [] int {
++    region a {
++        let buf = alloc_slice[a](512, byte_of(0));
++        let n = problem.response(buf, 405, "admin.method", "admin");
++        test.assert(n > 0);
++        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0);
++        // A route's 405 is what `response_after` has always written: `response` must not change it.
++        let r = problem.response(buf, 405, "route.method", "admin");
++        let buf2 = alloc_slice[a](512, byte_of(0));
++        let s = problem.response_after(buf2, 405, "route.method", "admin", 0);
++        test.assert_eq(r, s);
++        test.assert(bytes.equal(buf[0..r], buf2[0..s]));
++    }
++    return 0;
++}

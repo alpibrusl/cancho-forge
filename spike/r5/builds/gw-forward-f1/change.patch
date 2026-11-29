@@ -1,0 +1,42 @@
+diff -ruN base/src/forward.cho tree/src/forward.cho
+--- base/src/forward.cho	2026-11-29 13:00:57
++++ tree/src/forward.cho	2026-11-29 13:02:26
+@@ -300,14 +300,14 @@
+     return k;
+ }
+ 
+-// Write the response head for the client into `out` from offset 0: the upstream's status line and headers, minus the hop-by-hop
++// The response head for the client into `out` from offset 0: the upstream's status line and headers, minus the hop-by-hop
+ // ones and any `X-Request-Id` of its own, then `Via`, the request's id (`id`: the one in the access log) and `Connection: close` (the
+ // client's connection closes after the response in this slice). `src` and `table` are a head `response.parse` accepted. Answers the
+-// length, or `0 - 1` if it does not fit.
++// length, or `0 - 1` if it does not fit or if a `Connection` header names a framing header.
+ pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+     // A `Connection` header may not name the header that frames the body: the body is relayed as the upstream framed it, so dropping
+     // it would hand the client a head that does not describe the bytes after it.
+-    if connection_lists(src, table, table[2], "transfer-encoding") {
++    if connection_lists(src, table, table[2], "transfer-encoding") || connection_lists(src, table, table[2], "content-length") {
+         return 0 - 1;
+     }
+     var k = out.put(out, 0, src[0..first_line_end(src)]);
+diff -ruN base/tests/forward_test.cho tree/tests/forward_test.cho
+--- base/tests/forward_test.cho	2026-11-29 13:00:57
++++ tree/tests/forward_test.cho	2026-11-29 13:02:26
+@@ -365,3 +365,17 @@
+     }
+     return 0;
+ }
++
++fn test_a_connection_header_cannot_strip_content_length_of_a_response() -> [] int {
++    region a {
++        let table = alloc_slice[a](response.slots(16), 0);
++        let out = alloc_slice[a](1024, byte_of(0));
++        let named = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\n";
++        test.assert(response.parse(named, table) > 0);
++        test.assert_eq(forward.rewrite_response(named, table, out, "i-7"), 0 - 1);
++        let plain = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-A: b\r\n\r\n";
++        test.assert(response.parse(plain, table) > 0);
++        test.assert(forward.rewrite_response(plain, table, out, "i-7") > 0);
++    }
++    return 0;
++}

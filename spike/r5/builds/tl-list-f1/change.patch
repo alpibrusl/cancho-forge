@@ -1,0 +1,65 @@
+diff -ruN base/tests/conformance/test_list_pages.py tree/tests/conformance/test_list_pages.py
+--- base/tests/conformance/test_list_pages.py	2026-11-29 13:00:07
++++ tree/tests/conformance/test_list_pages.py	2026-11-29 13:00:31
+@@ -2,8 +2,8 @@
+ 
+ `list` used to ask the directory for its first `skip + max-entries + 1` names as the kernel gives them, and sort only those, so
+ `--max-entries` did not answer the first entries of the sorted listing, and paging with `next.skip` lost some entries and repeated
+-others. The listing is sorted and the same every time, and `--skip N` resumes it; these tests check that by running the built
+-binary on a directory of 16 files, created in an order that is not sorted.
++others. The listing is sorted and the same every time, and `--skip N` resumes it. These tests check that by running the built
++binary on a directory of 40 empty files, created in an order that is not sorted and larger than the window the old code read.
+ 
+ What is checked:
+ 
+@@ -20,7 +20,7 @@
+ 
+ from harness import run
+ 
+-NAMES = ["f%02d" % i for i in range(16)]
++NAMES = ["f%02d" % i for i in range(40)]
+ 
+ 
+ def entries(r):
+diff -ruN base/tools/list/list.cho tree/tools/list/list.cho
+--- base/tools/list/list.cho	2026-11-29 13:00:07
++++ tree/tools/list/list.cho	2026-11-29 13:00:31
+@@ -168,15 +168,22 @@
+ fn walk[&h, &i, &d, &p](heap: &!h Heap, io: &!i Io, plan: Plan, dir: &d Dir, prefix: &p [byte], depth: int, errs: fail.Errors, state: Walk) -> [heap, dir_read, io_write] (fail.Errors, Walk) {
+     var e = errs;
+     var w = state;
+-    // A window of names wider than the page, then the sort and the cut: a page of the sorted listing is the first names in sorted
+-    // order, so the run reads the page's worth of names four times over and sorts them before it cuts.
+-    let names = dirs.list(heap, dir, 4 * (plan.skip + plan.most + 1));
++    // Every name of the directory is read before it is sorted and cut: a page of the sorted listing is the first names in sorted
++    // order, so the names cannot be cut down before they are sorted. The most one directory is read to is the tool's ceiling on
++    // entries; a directory past it is refused below, not listed in part, because a part of a sorted listing pages wrongly.
++    let names = dirs.list(heap, dir, most_entries());
+     borrow names as &n in {
+         if dirs.failed(n) != 0 {
+             e = fail.io_error(heap, e, dirs.failed(n), false, prefix);
+         }
++        if dirs.truncated(n) {
++            e = fail.simple(heap, e, "limit.input-too-large", "the directory holds more names than list reads at once (1000000), so none of its entries are listed", "list a subdirectory of it, or split the directory", "path", prefix);
++        }
++        borrow e as &er in {
++            w = sync(heap, io, er, w, plan.text_mode);
++        }
+         var k = 0;
+-        while k < dirs.count(n) && !w.truncated && !w.broken {
++        while k < dirs.count(n) && !w.truncated && !w.broken && !dirs.truncated(n) {
+             let name = dirs.name(n, k);
+             var kind = dirs.kind(n, k);
+             var size = 0;
+@@ -227,11 +234,6 @@
+             }
+             buffer.drop(heap, shown);
+             k = k + 1;
+-        }
+-        if dirs.truncated(n) && !w.truncated {
+-            // More names than the run could report: the cursor resumes at the
+-            // first one not seen.
+-            w = Walk { seen: w.seen, reported: w.reported, truncated: true, broken: w.broken, emitted: w.emitted };
+         }
+     }
+     dirs.drop(heap, names);
