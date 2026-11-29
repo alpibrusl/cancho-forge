@@ -50,7 +50,7 @@ EOT
 mkco() {
   co="$w/$1"
   mkdir -p "$co/steps/chg/ev" "$co/steps/rv/ev" || exit 1
-  printf '{"id":"co","mission":"m","model":{"provider":"stand","name":"m1"},"budget":{"input":100000,"output":100000,"cache_write":100000,"cache_read":100000,"max_cost":10,"price_table":"prices.json"},"human_gates":["go"],"roles":["builder","reviewer"],"repos":[{"id":"diff","kind":"library"}],"steps":[{"id":"chg","role":"builder","task_type":"repo.change","needs":[],"input":"good","check":"audit_change.sh","repo":"diff","change_kind":"bug"},{"id":"rv","role":"reviewer","task_type":"repo.review","needs":["chg"],"input":"%s"}]}' "$2" > "$co/company.json"
+  printf '{"id":"co","mission":"m","model":{"provider":"stand","name":"m1"},"budget":{"input":100000,"output":100000,"cache_write":100000,"cache_read":100000,"max_cost":10,"price_table":"prices.json"},"human_gates":["go"],"roles":["builder","reviewer"],"repos":[{"id":"diff","kind":"library"}],"steps":[{"id":"chg","role":"builder","task_type":"repo.change","needs":[],"input":"good %s","check":"audit_change.sh","repo":"diff","change_kind":"bug"},{"id":"rv","role":"reviewer","task_type":"repo.review","needs":["chg"],"input":"reviewer instruction"}]}' "$2" > "$co/company.json"
   printf '{"_note":"test","stand":{"m1":{"in":1.0,"cache_write":1.0,"cache_read":1.0,"out":1.0}}}' > "$co/prices.json"
   cat > "$co/audit_change.sh" <<'EOT'
 #!/bin/sh
@@ -76,7 +76,8 @@ run "$w/co1" "$w/op1.json"
 check "approve: exit 0, both steps accepted, the run is done" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -qx 'accepted: rv' '$w/out' && grep -qx 'done: steps accepted 2' '$w/out'"
 check "approve: the verdict is printed" grep -qx 'review: approve' "$w/out"
 check "approve: review.json holds the verdict, the model and the reply, and the accepted record carries its digest" sh -c "grep -q '\"verdict\":\"approve\"' '$w/co1/steps/rv/ev/review.json' && grep -q '\"model\":\"m1\"' '$w/co1/steps/rv/ev/review.json' && sha=\$(sha256sum '$w/co1/steps/rv/ev/review.json' | cut -c1-64) && grep 'company.step.accepted' '$w/co1/company.journal' | grep '\"task\":\"rv\"' | grep -q \"\$sha\""
-check "approve: the worker was given the brief and the patch, and nothing else of the company" sh -c "[ \"\$(cat '$w/co1/steps/rv/ev/brief.txt')\" = approve ] && cmp -s '$w/co1/steps/chg/ev/change.patch' '$w/co1/steps/rv/ev/change.patch'"
+check "approve: the worker was given the reviewed step's request (not its own input) and the patch, and nothing else of the company" sh -c "[ \"\$(cat '$w/co1/steps/rv/ev/brief.txt')\" = 'good approve' ] && cmp -s '$w/co1/steps/chg/ev/change.txt' '$w/co1/steps/rv/ev/brief.txt' && ! grep -q 'reviewer instruction' '$w/co1/steps/rv/ev/brief.txt'"
+check "approve: the patch reached the worker unchanged" sh -c "[ -f '$w/co1/steps/rv/ev/brief.txt' ] && cmp -s '$w/co1/steps/chg/ev/change.patch' '$w/co1/steps/rv/ev/change.patch'"
 check "approve: the grant reached the worker: the model, the host and the key file's path, and the key is not in the request" sh -c "grep -q '\"model\":\"m1\"' '$w/co1/steps/rv/requests.log' && grep -q '\"host\":\"example.invalid\"' '$w/co1/steps/rv/requests.log' && grep -q '\"key_file\":\"$w/key\"' '$w/co1/steps/rv/requests.log'"
 check "approve: the spend is recorded once, for the review step" sh -c "[ \$(grep 'company.spend.recorded' '$w/co1/company.journal' | grep -c '\"task\":\"rv\"') = 1 ] && grep 'company.spend.recorded' '$w/co1/company.journal' | grep '\"task\":\"rv\"' | grep -q '\"input\":1000,\"output\":200'"
 run "$w/co1" "$w/op1.json"

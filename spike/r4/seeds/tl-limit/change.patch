@@ -1,0 +1,91 @@
+diff -ruN base/contract/cli.cho tree/contract/cli.cho
+--- base/contract/cli.cho	2026-11-26 23:42:19
++++ tree/contract/cli.cho	2026-11-28 08:09:22
+@@ -633,3 +633,15 @@
+     }
+     return 0;
+ }
++
++pub fn value_offset[&p, &n](p: &p Parsed, table: &static [byte], name: &n [byte]) -> [] int {
++    let i = index_of(table, name);
++    if i < 0 {
++        return 0 - 1;
++    }
++    let s = contents(p.slots);
++    if s[3 * i] == 0 {
++        return 0 - 1;
++    }
++    return s[3 * i + 2];
++}
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-11-26 23:42:19
++++ tree/contract/limit.cho	2026-11-28 08:09:22
+@@ -47,10 +47,20 @@
+     let at = cli.value_index(parsed, table, "max-line-bytes");
+     var n = buffer.empty(heap, 20);
+     n = buffer.push_nat(heap, n, l.longest);
+-    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
++    if l.longest <= ceiling && at >= 0 {
++        // The argument keeps its own spelling up to the value: `--max-line-bytes N` is the number alone, and
++        // `--max-line-bytes=N` keeps `--max-line-bytes=` and replaces only the number.
++        let off = cli.value_offset(parsed, table, "max-line-bytes");
++        let given = arg(args, at);
++        var replacement = buffer.empty(heap, 32);
++        replacement = buffer.append(heap, replacement, given[0..off]);
+         borrow n as &r in {
+-            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
++            replacement = buffer.append(heap, replacement, buffer.bytes(r));
+         }
++        borrow replacement as &p in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(p));
++        }
++        buffer.drop(heap, replacement);
+     } else if l.longest <= ceiling && at < 0 {
+         var o = fail.retry_open(heap, w);
+         var i = 0;
+diff -ruN base/tests/conformance/test_line_too_long_equals.py tree/tests/conformance/test_line_too_long_equals.py
+--- base/tests/conformance/test_line_too_long_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_line_too_long_equals.py	2026-11-28 08:09:22
+@@ -0,0 +1,42 @@
++"""`limit.line-too-long` repairs the `--max-line-bytes=N` spelling too (cancho-tools 70).
++
++The retry repair used to be built only when the flag and its value were two arguments. With `--max-line-bytes=N` the
++code fell to its last branch, which is for a line longer than the ceiling, and said so falsely. The repair must keep
++the `=` form and name the longest line's length.
++
++The fixture's long.txt has a longest line of 5006 bytes, under the ceiling, so a retry is the only honest answer.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++
++class LineTooLongEquals(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def limit_error(self, *flags):
++        r = run("seek", "--root", self.fx.root, *flags, "gamma", "long.txt")
++        errs = [e for e in r.errors() if e["rule"] == "limit.line-too-long"]
++        self.assertEqual(len(errs), 1, r)
++        return errs[0]
++
++    def test_equals_form_gets_a_retry_in_the_same_form(self):
++        rep = self.limit_error("--max-line-bytes=100")["repair"]
++        self.assertEqual(rep["kind"], "retry", rep)
++        self.assertIn("--max-line-bytes=5006", rep["argv"])
++        self.assertNotIn("--max-line-bytes=100", rep["argv"])
++
++    def test_spaced_form_still_gets_a_retry(self):
++        rep = self.limit_error("--max-line-bytes", "100")["repair"]
++        self.assertEqual(rep["kind"], "retry", rep)
++        self.assertIn("5006", rep["argv"])
++        self.assertNotIn("100", rep["argv"])
++
++
++if __name__ == "__main__":
++    unittest.main()

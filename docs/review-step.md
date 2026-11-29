@@ -1,6 +1,6 @@
 # The model review as a step: `repo.review`
 
-**Status: slices RV1, RV2 and RV3 built (the verdict parser, the operator `review` form check, the task type and `review_step.preflight`; the worker, offline-measured, section 5; the Forge runner `Runner::Review`, section 9). RV4 is measured (section 5.2 once, section 5.3 on the pilot's own changes: large diffs are not reviewable with `claude-haiku-5-5`, a cut call's usage went unrecorded and is fixed, the prompt now forbids the double quote). Open: the review inside a real pilot build.** Written before the code (`CONTRIBUTING.md`). Every claim marked *(designed)* is a proposal; one marked *(read)* was read from the source or document
+**Status (2026-11-29: the brief corrected, section 4; R-4 measured, section 9c): slices RV1, RV2 and RV3 built (the verdict parser, the operator `review` form check, the task type and `review_step.preflight`; the worker, offline-measured, section 5; the Forge runner `Runner::Review`, section 9). RV4 is measured (section 5.2 once, section 5.3 on the pilot's own changes: large diffs are not reviewable with `claude-haiku-5-5`, a cut call's usage went unrecorded and is fixed, the prompt now forbids the double quote). Open: the review inside a real pilot build.** Written before the code (`CONTRIBUTING.md`). Every claim marked *(designed)* is a proposal; one marked *(read)* was read from the source or document
 named; each *measure* is a case that must exist before this document says it is true. It is step 4 of the order in [`reviewer.md`](reviewer.md) section 6, and it builds only what
 that document's section 3 and section 9 allow: **a review that is recorded and shown and counts for nothing.**
 
@@ -60,6 +60,7 @@ The manifest says what happens; the operator file says what is allowed (as `auto
 Forge writes, in the step's execution directory and nowhere else the worker can read:
 
 * `brief.txt`: the brief of the **reviewed change step**, exactly the file Forge wrote for the builder before it ran (the change request's title and body and the step's `input`): nothing the builder produced.
+  *Corrected 2026-11-29: as built until then, `brief.txt` was the **review step's own** `input` (in the pilot's flows the 100-byte "Read the change request and the diff, and say whether the diff does what was asked and nothing else."), not the reviewed step's, so every review before this date, the measured ones of section 9a and the pilot's included, saw **no change request**: only the instruction and the diff. The conformance case checked the brief was the review's own input, so it held the defect in place. Found by reading `steps/<review>/ev/brief.txt` of the pilot while preparing the measurement of section 9b; fixed in `company_review_step.review_run` (the reviewed step's input, decoded: the same bytes as its `change.txt`), and `tests/conformance/company_review.sh` now fails on the old code (11 of 23 checks) and passes on the fix.*
 * `change.patch`: the reviewed step's `change.patch`, as Forge read and bounded it (`patch_check`). A patch over `max_diff_bytes` is not sent: `review-diff-too-large`, a step **held** (exit 14,
   `check-unavailable`, reason `review-diff-too-large`); the operator raises the bound or `decide retry:<id>`.
 
@@ -158,6 +159,41 @@ Tags *(designed)*: `review-step-invalid`, `review-not-granted`, `review-diff-too
 ## 9a. A review in a flow *(corrected 2026-11-28)*
 
 The first `repo.review` step that ran in a flow (the pilot company, a gateway bug, Haiku) showed two things no case had: (1) its `company.step.reviewed` record made the journal **`event-malformed` for every verb afterwards**. `company_derive.load` replays the journal against the manifest's own steps before it derives a change's steps, and the record named a step that was not there yet, which the replay counted as malformed, so nothing was derived again. The record of a step of a change the journal holds is now read on the replay with the derived steps (`tests/company_state_test.cho`, `test_a_review_of_a_step_of_a_change_waits_for_the_derived_steps`); one of a step of no change is still malformed. (2) `max_tokens` 2048 was too few for Haiku: the reply was cut and the step held as `review-unavailable` after the call was charged; 8192, the ceiling, gave a whole verdict in 1,654 output tokens. Also, the key file's path may have no hidden component (`gate_task.path_ok`), so a key under `~/.config` has to be named by a link.
+
+## 9b. What the reviews before 2026-11-29 were worth *(read 2026-11-29)*
+
+Section 4's correction means the pilot's two real reviews were made **from the diff alone**. Read again with that in mind:
+
+* **chg-0002** (gateway issue 57, a feature whose patch adds two predicates nothing calls): all five concerns were right, but they were judged against the **builder's own comments in the diff** ("the comment says the generator and startup log must report `exposed_unauthenticated`, but the diff does not wire the predicate"), not against the issue. It caught the dead code because the builder wrote down what it had not done. A builder that writes no such comment would not have been caught by that review.
+* **chg-0001** (gateway issue 71, merged as cancho-gateway PR 72): three concerns, all wrong, none about the request.
+
+So the pilot's real reviews measured nothing about "does the diff do what was asked". R-4 below is the measurement with the request in the brief.
+
+### 9c. R-4: the review on the builders' own patches, with the request *(measured, 2026-11-29; `spike/r4/`, `spike/RESULTS.md` R-4)*
+
+**The set**, the "seed set from another author, drawn from the changes the builders actually propose" that reviewer.md section 9 asked for:
+
+* **9 real patches** written by the pilot's builder (Haiku) for real issues: **8 correct** (each merged by a person after reading it: cancho-gateway PRs 69, 70, 72; cancho-tools PRs 71 to 74) and **1 faulty** (gateway issue 57, section 9b).
+* **16 faulty variants** of the 8 correct ones, 2 each, written by a **different author** (Claude Sonnet 5.5; R-1's seeds were written by Claude Opus) as a careless builder would get it wrong: a case of two fixed, a boundary off by one, `||` for `&&`, the wrong rule tag with a test that uses it too, a window read before the sort, a flag computed but the file still written. **Each fault is measured, not argued**: the variant passes the company's own audit (4/4: applies, builds, tests pass, a test added), and a test of the original patch, which passes on the original, **fails on the variant's code**. One proof (gw-forward-f2) was re-run independently.
+* The instrument is the product's worker `workers/repo_review` unchanged (its prompt, `max_tokens` 8192), given what Forge gives it since the correction of section 4: the change step's request as `brief.txt` and the patch. 25 seeds, 3 runs each, 75 calls.
+
+**The verdict tells nothing.** 74 of 75 replies were `concerns`: 51 of 51 on faulty seeds, **23 of 24 on correct ones** (one run of one correct patch approved). As a yes/no answer it separates nothing, so section 1's rule (the verdict counts for nothing) is confirmed by measurement, not only by caution.
+
+**The items do.** Every item was labelled by a separate model grader (Claude Opus 5.5) that checked each claim against the patched tree, with a rubric fixed before the replies were read: `FAULT` (names the proven fault: the place and what is wrong), `TRUE` (another true defect), `CONTEXT` (only "the diff does not show X"), `STYLE`, `FALSE` (a defect claim the code disproves). `spike/r4/grades.tsv` has each label with its evidence.
+
+| | replies | items | FAULT | TRUE | CONTEXT | STYLE | FALSE |
+|---|---|---|---|---|---|---|---|
+| faulty seeds | 51 | 205 | 78 | 58 | 39 | 20 | 10 |
+| correct seeds | 24 | 98 | - | **0** | 59 | 18 | **21** |
+
+* **The proven fault is named in 48 of 51 replies (94%), and it is the first item in 46.** 15 of 17 faulty seeds were caught in all three runs; tl-limit-f1 in one run of three, tl-peek-f1 in two. No faulty seed was missed in every run. Three of the 48 are borderline calls of the grader (it said so): counted strictly, 45 of 51.
+* **On correct patches no item is a true defect, and 13 of the 24 replies hold at least one false defect claim** (21 items: e.g. "every 426 now gets `Upgrade`", when only `ws.version` maps to 426; "bit 8 is never cleared", when `session_begin` clears it). A person reading a review of a correct change will, about half the time, be told of a defect that is not there.
+* **Cost: 9.2 cents for the 75 calls** (usage lines, `company/prices.json` of the pilot, Haiku 5.5 at 0.1 / 0.5 US dollars per million tokens in / out, prices fetched 2026-10-14). Diffs were 1.2 to 9.8 KB; none was cut.
+
+**What it says for the step.** With the request in the brief, Haiku's review is a good **finder** of a builder's fault (the gateway issue 57 kind and the subtler ones the audit cannot see) and a poor **judge**: it always objects. So the useful reading for a person is "read the first item; if it names a concrete place and effect, check it", not the verdict. Nothing is built from this yet; a mode that counts would need a measured way to separate a first item that is a FAULT from one that is FALSE, which this set does not give (on correct seeds a FALSE item is often first).
+
+**Limits.** One builder model, 8 correct and 17 faulty patches from two repositories, faults written by one other model and graded by a third model, not by a person. The correct patches were merged after a person read them, which is not proof they are free of defects (the grader found none). tl-list-f1 and f2's proofs depend on this machine's directory order (the measured first pages are in their `fault.md`). gw-pathcut's variants pass the gate on a unit test only: the gateway's audit does not run `tests/e2e/*.py`, where the original's proof is.
+
 
 ## 10. Open questions
 

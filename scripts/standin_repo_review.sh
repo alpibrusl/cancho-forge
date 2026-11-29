@@ -1,14 +1,14 @@
 #!/bin/sh
 # The stand-in for the model reviewer's worker `workers/repo_review.cho` (docs/review-step.md section 7), used by tests/conformance/company_review.sh: it speaks the worker contract
-# (one `execute` request on standard input, one response on standard output) and makes no network call. The first word of the step's brief (`brief.txt` in the execution
-# directory) says what the "model" answers: approve, concerns, garbage (text that is not a verdict), cut (the worker fails `review-unavailable`), or silent (no `reply.txt`).
+# (one `execute` request on standard input, one response on standard output) and makes no network call. The second word of the step's brief (`brief.txt` in the execution
+# directory, the reviewed change step's input, whose first word is the change stand-in's `good`) says what the "model" answers: approve, concerns, garbage (text that is not a verdict), cut (the worker fails `review-unavailable`), or silent (no `reply.txt`).
 # It is a test oracle's fixture, not product logic: Forge parses the reply itself. It appends the request it was given to `requests.log` beside the execution directory.
 req=$(cat)
 dir=$(printf '%s' "$req" | sed -n 's/.*"execution_dir":"\([^"]*\)".*/\1/p')
 rid=$(printf '%s' "$req" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
 tid=$(printf '%s' "$req" | sed -n 's/.*"task":{"id":"\([^"]*\)".*/\1/p')
 printf '%s\n' "$req" >> "$dir/../requests.log"
-read -r mode _ < "$dir/brief.txt"
+read -r _ mode _ < "$dir/brief.txt"
 fail() { printf '{"contract":"forge-worker/1","request_id":"%s","state":"failed","task_id":"%s","summary":"the review failed","evidence":[],"error":{"code":"%s","message":"the review failed","retryable":false}}\n' "$rid" "$tid" "$1"; exit 0; }
 printf '{"in":1000,"out":200,"cache_write":0,"cache_read":0}\n' > "$dir/usage.jsonl"
 case "$mode" in
