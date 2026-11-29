@@ -60,6 +60,7 @@ The manifest says what happens; the operator file says what is allowed (as `auto
 Forge writes, in the step's execution directory and nowhere else the worker can read:
 
 * `brief.txt`: the brief of the **reviewed change step**, exactly the file Forge wrote for the builder before it ran (the change request's title and body and the step's `input`): nothing the builder produced.
+  *Corrected 2026-11-29: as built until then, `brief.txt` was the **review step's own** `input` (in the pilot's flows the 100-byte "Read the change request and the diff, and say whether the diff does what was asked and nothing else."), not the reviewed step's, so every review before this date, the measured ones of section 9a and the pilot's included, saw **no change request**: only the instruction and the diff. The conformance case checked the brief was the review's own input, so it held the defect in place. Found by reading `steps/<review>/ev/brief.txt` of the pilot while preparing the measurement of section 9b; fixed in `company_review_step.review_run` (the reviewed step's input, decoded: the same bytes as its `change.txt`), and `tests/conformance/company_review.sh` now fails on the old code (11 of 23 checks) and passes on the fix.*
 * `change.patch`: the reviewed step's `change.patch`, as Forge read and bounded it (`patch_check`). A patch over `max_diff_bytes` is not sent: `review-diff-too-large`, a step **held** (exit 14,
   `check-unavailable`, reason `review-diff-too-large`); the operator raises the bound or `decide retry:<id>`.
 
@@ -158,6 +159,15 @@ Tags *(designed)*: `review-step-invalid`, `review-not-granted`, `review-diff-too
 ## 9a. A review in a flow *(corrected 2026-11-28)*
 
 The first `repo.review` step that ran in a flow (the pilot company, a gateway bug, Haiku) showed two things no case had: (1) its `company.step.reviewed` record made the journal **`event-malformed` for every verb afterwards**. `company_derive.load` replays the journal against the manifest's own steps before it derives a change's steps, and the record named a step that was not there yet, which the replay counted as malformed, so nothing was derived again. The record of a step of a change the journal holds is now read on the replay with the derived steps (`tests/company_state_test.cho`, `test_a_review_of_a_step_of_a_change_waits_for_the_derived_steps`); one of a step of no change is still malformed. (2) `max_tokens` 2048 was too few for Haiku: the reply was cut and the step held as `review-unavailable` after the call was charged; 8192, the ceiling, gave a whole verdict in 1,654 output tokens. Also, the key file's path may have no hidden component (`gate_task.path_ok`), so a key under `~/.config` has to be named by a link.
+
+## 9b. What the reviews before 2026-11-29 were worth *(read 2026-11-29)*
+
+Section 4's correction means the pilot's two real reviews were made **from the diff alone**. Read again with that in mind:
+
+* **chg-0002** (gateway issue 57, a feature whose patch adds two predicates nothing calls): all five concerns were right, but they were judged against the **builder's own comments in the diff** ("the comment says the generator and startup log must report `exposed_unauthenticated`, but the diff does not wire the predicate"), not against the issue. It caught the dead code because the builder wrote down what it had not done. A builder that writes no such comment would not have been caught by that review.
+* **chg-0001** (gateway issue 71, merged as cancho-gateway PR 72): three concerns, all wrong, none about the request.
+
+So the pilot's real reviews measured nothing about "does the diff do what was asked". The measurement on the pilot's real changes with the request in the brief is the next one (to be recorded here, with its cost).
 
 ## 10. Open questions
 
