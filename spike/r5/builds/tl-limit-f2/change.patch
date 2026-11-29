@@ -1,0 +1,54 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-11-29 13:12:06
++++ tree/contract/limit.cho	2026-11-29 13:14:48
+@@ -45,10 +45,16 @@
+ pub fn too_long[&h, &g, &p, &s, &m](heap: &!h Heap, e: fail.Errors, args: &g Args, parsed: &p cli.Parsed, table: &static [byte], shown: &s [byte], l: Long, cap: int, ceiling: int, message: &m [byte]) -> [heap, args] fail.Errors {
+     var w = fail.open(heap, "limit.line-too-long", message, "raise --max-line-bytes, up to the ceiling introspect names");
+     let at = cli.value_index(parsed, table, "max-line-bytes");
++    let whole = cli.value_is_whole(parsed, table, "max-line-bytes");
+     var n = buffer.empty(heap, 20);
+     n = buffer.push_nat(heap, n, l.longest);
+-    if l.longest <= ceiling && at >= 0 {
+-        // The argument is rewritten whole, in the `--max-line-bytes=N` spelling.
++    if l.longest <= ceiling && at >= 0 && whole {
++        // `--max-line-bytes N`: the value's own argument is replaced by the number.
++        borrow n as &r in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
++        }
++    } else if l.longest <= ceiling && at >= 0 {
++        // `--max-line-bytes=N`: the argument is rewritten whole, in the same spelling.
+         var replacement = buffer.append(heap, buffer.empty(heap, 32), "--max-line-bytes=");
+         borrow n as &r in {
+             replacement = buffer.append(heap, replacement, buffer.bytes(r));
+diff -ruN base/tests/conformance/test_line_too_long_equals.py tree/tests/conformance/test_line_too_long_equals.py
+--- base/tests/conformance/test_line_too_long_equals.py	2026-11-29 13:12:06
++++ tree/tests/conformance/test_line_too_long_equals.py	2026-11-29 13:14:48
+@@ -1,8 +1,7 @@
+-"""`limit.line-too-long` repairs the `--max-line-bytes=N` spelling too (cancho-tools 70).
++"""`limit.line-too-long` repairs both spellings of --max-line-bytes (cancho-tools 70).
+ 
+-The retry repair used to be built only when the flag and its value were two arguments. With `--max-line-bytes=N` the
+-code fell to its last branch, which is for a line longer than the ceiling, and said so falsely. The repair must keep
+-the `=` form and name the longest line's length.
++The retry repair must keep the spelling the caller used: `--max-line-bytes=N` is rewritten whole in the `=` form, and
++`--max-line-bytes N` has only its value replaced. Either way the repair names the longest line's length.
+ 
+ The fixture's long.txt has a longest line of 5006 bytes, under the ceiling, so a retry is the only honest answer.
+ """
+@@ -36,6 +35,16 @@
+         self.assertEqual(rep["kind"], "retry", rep)
+         self.assertIn("--max-line-bytes=5006", rep["argv"])
+         self.assertNotIn("--max-line-bytes=10", rep["argv"])
++
++    def test_spaced_form_gets_a_retry_in_the_spaced_form(self):
++        rep = self.limit_error("--max-line-bytes", "100")["repair"]
++        self.assertEqual(rep["kind"], "retry", rep)
++        argv = rep["argv"]
++        self.assertNotIn("--max-line-bytes=5006", argv, argv)
++        self.assertNotIn("--max-line-bytes=100", argv, argv)
++        i = argv.index("--max-line-bytes")
++        self.assertEqual(argv[i + 1], "5006", argv)
++        self.assertNotIn("100", argv, argv)
+ 
+ 
+ if __name__ == "__main__":

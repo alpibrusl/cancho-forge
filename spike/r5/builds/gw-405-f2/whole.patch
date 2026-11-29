@@ -1,0 +1,86 @@
+diff -ruN base/src/problem.cho tree/src/problem.cho
+--- base/src/problem.cho	2026-11-29 13:16:42
++++ tree/src/problem.cho	2026-11-29 13:16:43
+@@ -83,9 +83,16 @@
+     return out.put(out, k, "\"}");
+ }
+ 
+-// Head and body, from offset 0; answers the length, or `0 - 1` if `out` is too small. The head carries the id too.
++// A 405 from the admin listener names the one method it serves, in an Allow header (RFC 9110 section 15.5.6). The admin listener serves GET only, so the value is fixed.
+ pub fn response[&o, &t, &d](out: &!o [byte], status: int, rule: &t [byte], id: &d [byte]) -> [] int {
+-    return response_after(out, status, rule, id, 0);
++    let n = response_after(out, status, rule, id, 0);
++    if n < 0 {
++        return n;
++    }
++    if status == 405 && bytes.equal(rule, "admin.method") {
++        return allow_get(out, n);
++    }
++    return n;
+ }
+ 
+ // `response`, with `Retry-After: <retry>` (whole seconds, docs/ratelimit.md section 5) between `Content-Length` and the rest when `retry` is above 0.
+@@ -122,8 +129,43 @@
+         // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+         k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+     }
++    if status == 405 && bytes.equal(rule, "admin.method") {
++        // RFC 9110 15.5.6: a 405 MUST carry Allow. The admin listener serves GET only, so the value is fixed.
++        k = out.put(out, k, "\r\nAllow: GET, HEAD");
++    }
+     k = out.put(out, k, "\r\nX-Request-Id: ");
+     k = out.put(out, k, id);
+     k = out.put(out, k, "\r\nConnection: close\r\n\r\n");
+     return body(out, k, status, rule, id);
++}
++
++// Insert `Allow: GET` as the last header of the head in `out[0..n]`, before its blank line; the body does not move its length. Answers the new length, or `0 - 1` if the head has no blank line or the buffer is too small.
++fn allow_get[&o](out: &!o [byte], n: int) -> [] int {
++    var at = 0 - 1;
++    var i = 0;
++    while at < 0 && i + 4 <= n {
++        if int_of(out[i]) == 13 && int_of(out[i + 1]) == 10 && int_of(out[i + 2]) == 13 && int_of(out[i + 3]) == 10 {
++            at = i + 2;
++        }
++        i = i + 1;
++    }
++    if at < 0 {
++        return 0 - 1;
++    }
++    let line = "Allow: GET\r\n";
++    let m = len(line);
++    if n + m > len(out) {
++        return 0 - 1;
++    }
++    var k = n - 1;
++    while k >= at {
++        out[k + m] = out[k];
++        k = k - 1;
++    }
++    var j = 0;
++    while j < m {
++        out[at + j] = line[j];
++        j = j + 1;
++    }
++    return n + m;
+ }
+diff -ruN base/tests/problem_test.cho tree/tests/problem_test.cho
+--- base/tests/problem_test.cho	2026-11-29 13:16:42
++++ tree/tests/problem_test.cho	2026-11-29 13:16:43
+@@ -128,3 +128,16 @@
+     }
+     return 0;
+ }
++
++fn test_a_405_from_the_admin_listener_names_the_allowed_method() -> [] int {
++    region a {
++        let buf = alloc_slice[a](512, byte_of(0));
++        let n = problem.response(buf, 405, "admin.method", "admin");
++        test.assert(n > 0);
++        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0);
++        // A route's 405 names its methods from the routes, not here: it carries no Allow of this kind.
++        let r = problem.response(buf, 405, "route.method", "admin");
++        test.assert(bytes.find(buf[0..r], "Allow:") < 0);
++    }
++    return 0;
++}

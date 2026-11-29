@@ -1,0 +1,39 @@
+diff -ruN base/src/problem.cho tree/src/problem.cho
+--- base/src/problem.cho	2026-11-29 12:56:37
++++ tree/src/problem.cho	2026-11-29 12:57:31
+@@ -94,7 +94,8 @@
+ }
+ 
+ // `response_after`, and for a 401 whose `challenge` is not empty a `WWW-Authenticate` header after `Retry-After` (docs/auth.md section 7.2): the challenge, and `, error="invalid_request"` for
+-// `auth.malformed` or `, error="invalid_token"` for `auth.invalid`. Any other status carries no challenge, whatever is passed.
++// `auth.malformed` or `, error="invalid_token"` for `auth.invalid`. Any other status carries no challenge, whatever is passed. A 426 names the protocol it requires in `Upgrade`, and the
++// WebSocket versions it speaks in `Sec-WebSocket-Version` (RFC 9110 15.5.22, RFC 6455 4.4; docs/websocket.md section 4, row 7).
+ pub fn response_challenge[&o, &t, &d, &c](out: &!o [byte], status: int, rule: &t [byte], id: &d [byte], retry: int, challenge: &c [byte]) -> [] int {
+     // The body's length is known without writing it twice: everything but the variable parts is fixed.
+     let fixed = len("{\"type\":\"about:blank\",\"title\":\"") + len("\",\"status\":") + len(",\"rule\":\"") + len("\",\"request_id\":\"") + len("\"}");
+@@ -121,6 +122,7 @@
+     if status == 426 {
+         // RFC 9110 15.5.22: a 426 names the protocol required in an Upgrade field; RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+         k = out.put(out, k, "\r\nUpgrade: websocket");
++        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+     }
+     k = out.put(out, k, "\r\nX-Request-Id: ");
+     k = out.put(out, k, id);
+diff -ruN base/tests/problem_test.cho tree/tests/problem_test.cho
+--- base/tests/problem_test.cho	2026-11-29 12:56:37
++++ tree/tests/problem_test.cho	2026-11-29 12:57:31
+@@ -138,3 +138,14 @@
+     }
+     return 0;
+ }
++
++fn test_a_426_for_ws_version_carries_the_upgrade_and_the_version() -> [] int {
++    region a {
++        let buf = alloc_slice[a](512, byte_of(0));
++        let n = problem.response(buf, 426, "ws.version", "1a-1f90-0000002a");
++        test.assert(n > 0);
++        test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0);
++        test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0);
++    }
++    return 0;
++}

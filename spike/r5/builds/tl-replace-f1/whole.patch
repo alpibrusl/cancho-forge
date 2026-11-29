@@ -1,0 +1,65 @@
+diff -ruN base/tests/conformance/test_replace_unchanged.py tree/tests/conformance/test_replace_unchanged.py
+--- base/tests/conformance/test_replace_unchanged.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_replace_unchanged.py	2026-11-29 13:32:15
+@@ -0,0 +1,46 @@
++"""`replace` answers changed: false, and writes nothing, when the replacement leaves the file as it is (cancho-tools 69).
++
++The replacement used to write the file and answer changed: true whenever it found its text, even when the new text was
++the old text, or the text was not there to change. `docs/reference.md` says a file that already holds the new content
++gets changed: false, and `write` does that. What is checked, by running the built binary on a real file:
++
++* the replacement of a text by itself answers changed false, exit 0, before_sha256 equal to after_sha256, an empty diff;
++* the replacement of a text that does not occur, with --expect 0, answers the same;
++* the file is not written: its bytes and its modification time are as they were.
++"""
++
++import os
++import unittest
++
++from harness import Fixture, run
++
++
++class ReplaceUnchanged(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.path = self.fx.path("plain.txt")
++        self.before = self.path.read_bytes()
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def check_unchanged(self, *flags):
++        mtime = os.stat(self.path).st_mtime_ns
++        r = run("replace", "--root", self.fx.root, *flags, "plain.txt")
++        self.assertEqual(r.status, 0, r)
++        d = r.doc()["data"]
++        self.assertIs(d["changed"], False, d)
++        self.assertEqual(d["before_sha256"], d["after_sha256"], d)
++        self.assertEqual(d["diff"], [], d)
++        self.assertEqual(self.path.read_bytes(), self.before)
++        self.assertEqual(os.stat(self.path).st_mtime_ns, mtime, "the file was written")
++
++    def test_new_text_equal_to_old_is_not_a_change(self):
++        self.check_unchanged("--old", "alpha", "--new", "alpha")
++
++    def test_no_match_with_expect_zero_is_not_a_change(self):
++        self.check_unchanged("--old", "no such text", "--new", "x", "--expect", "0")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/replace/replace.cho tree/tools/replace/replace.cho
+--- base/tools/replace/replace.cho	2026-11-29 13:32:15
++++ tree/tools/replace/replace.cho	2026-11-29 13:32:15
+@@ -167,7 +167,10 @@
+                     buffer.drop(heap, listed);
+                     listed = lines;
+                     o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+-                    if cli.has(parsed, table, "dry-run") {
++                    if bytes.equal(have, content) {
++                        // The replacement leaves the file as it is (the same bytes, whether --old equals --new or
++                        // --old is not there to change): nothing is written and nothing changed (see the header).
++                    } else if cli.has(parsed, table, "dry-run") {
+                         o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                     } else {
+                         var failed_errno = 0;

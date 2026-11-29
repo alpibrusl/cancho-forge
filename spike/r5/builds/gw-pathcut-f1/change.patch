@@ -1,0 +1,44 @@
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-11-29 13:05:03
++++ tree/src/proxy.cho	2026-11-29 13:05:27
+@@ -436,7 +436,7 @@
+     shared.meta_put(core, k, 108, 16, 2, http.method(view, tb));
+     shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+     // The path is kept in 128 bytes; a longer one is marked, so the access log can say it was cut (docs/observability.md section 2).
+-    if len(http.path(view, tb)) >= 128 {
++    if len(http.path(view, tb)) > 128 {
+         shared.flag_set(core, k, 8);
+     }
+     let sel = route.select(http.header(view, tb, "host"), http.method(view, tb), http.path(view, tb));
+diff -ruN base/tests/e2e/path_truncated_test.py tree/tests/e2e/path_truncated_test.py
+--- base/tests/e2e/path_truncated_test.py	2026-11-29 13:05:03
++++ tree/tests/e2e/path_truncated_test.py	2026-11-29 13:05:27
+@@ -18,13 +18,21 @@
+         up = P.Upstream(P.free_port())
+         gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port())
+         try:
+-            long_path = b"/echo/" + b"a" * 123      # 129 bytes
+-
+-            line = send(gw, long_path)
+-            got = line.get("path", "")
+-            case_ok = got == long_path.decode()[:128] and len(got) == 128 and ("path_truncated" in line) and line["path_truncated"] is True
+-            print("129-byte path: cut to 128 and path_truncated set: " + ("ok" if case_ok else "FAIL %r" % (line,)))
+-            ok = ok and case_ok
++            cases = [
++                # 129 bytes: kept as the first 128, and the line says it was cut.
++                ("129-byte path: cut to 128 and path_truncated set", b"/echo/" + b"a" * 123, True),
++                # Exactly 128 bytes: whole, and no path_truncated key.
++                ("128-byte path: whole and no path_truncated", b"/echo/" + b"a" * 122, False),
++            ]
++            for name, path, cut in cases:
++                line = send(gw, path)
++                got = line.get("path", "")
++                if cut:
++                    case_ok = got == path.decode()[:128] and len(got) == 128 and line.get("path_truncated") is True
++                else:
++                    case_ok = got == path.decode() and len(got) == 128 and "path_truncated" not in line
++                print(name + ": " + ("ok" if case_ok else "FAIL %r" % (line,)))
++                ok = ok and case_ok
+         finally:
+             gw.stop()
+             up.stop = True
