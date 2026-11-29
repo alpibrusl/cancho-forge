@@ -339,6 +339,13 @@ For a step `Start(i)` the run does, in order (the long form is the header of `sr
    no worker (its artifact is `company.json`).
 5. A build's `usage.jsonl` is priced and `company.spend.recorded` appended, **whatever the build's ending**: tokens spent on a build that
    got stuck are spent.
+   *Corrected 2026-11-29: for a `repo.change` step this was not true. The change worker took the build tool's usage log out of its work
+   directory only with the patch, so a build that got stuck (or was refused, or timed out) left no `usage.jsonl` and recorded no spend; and a
+   step admitted again replaced the file instead of adding to it, so "the file less what the journal already recorded" under-counted the
+   second run. Found on the pilot: two stuck builds of one change spent about 671k input and 20k output tokens and the journal recorded
+   none. Now the worker appends the run's log to `<ev>/usage.jsonl` after every build that started, whatever its ending
+   (`repo_task.usage_script`), and the patch collection no longer touches it (`tests/conformance/company_change.sh`, the two `stuckspend`
+   checks, which fail on the old code).*
 6. A worker that ended without a claim: `step-failed` (`exit: N`), no check, nothing accepted, and **the run goes on**. Within this one
    invocation the step is not admitted again (the run keeps the list in memory, never in the journal: `company_run.next_action` is given
    it and answers `Failed` instead of `Start` for it); every other step that is ready still runs, and the steps that need the failed one

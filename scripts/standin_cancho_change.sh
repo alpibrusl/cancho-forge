@@ -41,6 +41,8 @@ case "$mode" in
   nopatch)   prepare; printf '[CHANGE_VERDICT]\tdone\n'; exit 0 ;;
   linkpatch) prepare; ln -s /etc/hostname "$work/change.patch"; printf '[CHANGE_VERDICT]\tdone\n'; exit 0 ;;
   stuck)     prepare; printf '[CHANGE_VERDICT]\tstuck\n'; exit 1 ;;
+  stuckspend) # a build that spent tokens and then gave up: its spend is recorded all the same
+             prepare; usage 700; printf '[CHANGE_VERDICT]\tstuck\n'; exit 1 ;;
   provider)  prepare; printf '[CHANGE_VERDICT]\tprovider_error\n'; exit 4 ;;
   usage)     echo 'usage: cancho-build --repo ...' >&2; exit 2 ;;
   hang)      prepare; sleep 79 & printf '%s\n' "$!" > "$work/pids.txt"; wait ;;
