@@ -70,8 +70,8 @@ Open: a second review of the retry (to show whether the items were addressed) co
 * Base-plus-patch was meant to make "leave it" the default answer to a false item (*it does not yet: section 3's correction*). It also
   makes the bundle larger: on one seed the first build's selection was 398,836 of 400,000 bytes, and with the patch applied it no longer
   fit (`bundle-too-large`), so a retry can be impossible for a change the first build could do (R-5, section 8).
-* Base-plus-patch makes "leave it" the default answer to a false item. Whether Haiku actually leaves a correct change alone when told a
-  false defect is the risk this design rests on, and section 6 measures exactly that.
+* Whether Haiku actually leaves a correct change alone when told a false defect is the risk this design rests on, and section 6 measures
+  exactly that. (R-5 could not measure it: section 3's correction.)
 
 ## 6. The measurement before any code: R-5 *(designed)*
 
