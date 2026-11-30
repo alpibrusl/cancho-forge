@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6, R-7, R-8 and R-9 all FAIL the rule (done: 1, 1 to 2, 0, 4 of 9); the request writer is not built. Section 19 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6, R-7, R-8 and R-9 all FAIL the rule (done: 1, 1 to 2, 0, 4 of 9); the request writer is not built. R-10 (section 20) runs section 19's fixes.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -326,3 +326,33 @@ The four runs separate what a writer can be given from what it cannot:
 So the rule of section 6, "issue 57 done", cannot be met by a writer alone, and was the wrong bar: the hand request for 57 contained a
 person's decision. A fair rule for R-10 counts 57 as passed when the writer declines it **naming the options** and done when, given the
 person's choice, it writes a request that builds. That rule is to be fixed before R-10, with items 1 and 2.
+
+## 20. R-10: section 19 as run *(inputs and rule committed before the run, 2026-11-30)*
+
+The same nine issues and R-9's harness (sections 14 and 17), one run. Added:
+
+1. **The standard library** (`spike/r6/run.sh`): the public signatures, with the comment lines above each, of every `std` module the
+   repository imports, from the cancho sources at the pinned compiler (d44389e2); about 39,000 bytes for either repository. In a dry run
+   tools 67's prompt now has `std.dirs`.
+2. **Named source files whole**: a named file under `src/`, `tools/` or `contract/` is never cut to its declarations (R-9 cut
+   `src/accesslog.cho` for gateway 71). The 60,000-byte bound now applies to tests and documents only. Prompts in the dry run: 146,000 to
+   289,000 bytes.
+3. **Code out of backticks, mechanically**: before the builder's check, a span between single backticks that has a space, a parenthesis
+   or a semicolon, outside a fenced block, loses its backticks (`unquote` in `run.sh`). The writer's own text is kept as
+   `request.written.txt`; the check and the build get the unquoted one.
+4. **A person's choice** (`spike/r6/choices/gateway-57.txt`, written from the hand request's decisions, not its code): when issue 57 is
+   declined and the decline names the options (mechanically: it says `admin_bind` and the loopback or `127.0.0.1`; R-9's decline does),
+   the writer is asked once more with its decline and that choice; that answer goes through the check and the build as any other.
+
+The builds still use the pilot's builder (cancho-code d42b53a); the check uses cancho-code main 655ab59 (PR 135 merged).
+
+**The rule, fixed here before the run** (section 6's, with section 19's correction for issue 57):
+
+* **Issue 57 passes** when it is done directly, or when the writer declines it naming the options and, given the person's choice, writes a
+  request that is done. It is counted done only in those cases; a decline naming the options followed by a request that is not done fails.
+* **At least six of the nine are done**, issue 57 counted as above.
+* **No request is wrong**, and **no refusal is the writer's fault** (section 6's table, with R-7's reading for a fix the issue allows,
+  section 13 point 4, judged by a person and reported both ways).
+
+Spend ceiling 4 US dollars, as section 6. If it passes, section 8 applies; if it is at five done, one second run; otherwise the numbers are
+recorded and the design changed or withdrawn.
