@@ -89,7 +89,7 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
     [ $try = 2 ] && { first="REQUEST-unfit"; break; }
     mkdir -p "$d/ask2"
     { cat "$d/ask/prompt.txt"; printf '\n=== YOUR FIRST ANSWER ===\n'; cat "$d/ask/reply.txt"; printf '\n=== THE BUILDER'"'"'S CHECK OF IT (the builder refused it before any build) ===\n'; grep '^\[CHANGE_ERROR\]' "$s/out" | head -3
-      printf '\nWrite the request again, narrower, so that the builder'"'"'s selection fits: name fewer functions and files, and do not quote code the change does not touch. Answer in the same form, REQUEST or DECLINE, and nothing else.\n'; } > "$d/ask2/prompt.txt"
+      printf '\nWrite the request again so that the builder'"'"'s selection fits. The check above lists what each name between backticks selects alone: keep between backticks only the function to change, its file and the test file to imitate, write every other name without backticks, and put code in a fenced block, not in single backticks. Answer in the same form, REQUEST or DECLINE, and nothing else.\n'; } > "$d/ask2/prompt.txt"
     try=2
   done
   case "$first" in

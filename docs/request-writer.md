@@ -277,3 +277,14 @@ selection works, so it could not aim.
    bytes its neighbourhood adds, so the narrower try can drop the costly one.
 
 R-9: the same nine issues, the same rule, these two added.
+
+## 17. R-9: section 16 as run *(inputs committed before the run, 2026-11-30)*
+
+R-8's harness, the same nine issues, the same rule, one run. Two things added:
+
+1. **The sheet says how the builder selects** (`spike/r6/rules.txt`, last rule, replacing R-7's bundle rule): only the names between single
+   backticks are seeds; put there only the function to change, its file and the test file to imitate; every other name without backticks;
+   code in a fenced block, never in single backticks.
+2. **The refusal says what each name costs** (cancho-code PR 135, second commit, `selection.name_costs`): `bundle-too-large` lists each
+   span between backticks that names something, selected alone at level 1. On R-8's gateway 67 request [m]: `if status == 426 {` alone
+   selects 289,229 bytes, `response_challenge` (the function to change) 86,274. The narrower try's instruction now points at that list.
