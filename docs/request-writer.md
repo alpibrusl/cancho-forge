@@ -223,3 +223,21 @@ and two is far from six.
    reading the issue, as "not comparable" is.
 
 Nothing is built from this document until a run passes its rule. The next run (R-8) waits for the selection-only mode in cancho-code.
+
+## 14. R-8: the builder's check instead of a rule *(inputs committed before the run, 2026-11-30)*
+
+Section 13's second point, as run. The same nine issues, R-7's inputs (section 11), the same pass rule (section 6), one run. One thing is
+added:
+
+* After the writer answers `REQUEST`, the run asks the builder whether the request fits: `cancho-build --select-only yes` (cancho-code PR
+  135; no model is called), with the request framed as Forge frames a change and the repository's script tests, as the change worker runs
+  it. If the builder refuses it, the writer is given its first answer and the refusal (`bundle-too-large` with the selection's size and the
+  limit) and asked once for a narrower request; that one is checked again. A request refused twice is **not built** (`unfit`), and no build is
+  paid for.
+
+**The check is faithful [m]:** on the four hand-written tools requests that built on 2026-11-27, `--select-only` gives exactly the
+selection their builds recorded (398,836, 388,970, 360,611 and 271,975 bytes, the same seeds and level); on R-7's requests it refuses the
+four tools ones (tools 68: 438,014 bytes) and selects the three gateway ones, as their builds did. The tools repository fits, but narrowly:
+one hand request used 398,836 of the 400,000 bytes.
+
+The builds still use the pilot's builder (cancho-code d42b53a); only the check uses PR 135's.
