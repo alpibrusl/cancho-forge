@@ -9,6 +9,16 @@ ask=${1:?ask}; key=${2:?key}; pilot=${3:?pilot}; forge=${4:?forge}; ceiling=${5:
 stdsrc=${8:?a cancho checkout}; stdrev=d44389e2   # R-10: the standard library's sources at the pinned compiler
 # R-10: a span between single backticks that is code, not a name (it has a space, a parenthesis or a semicolon), outside a fenced block,
 # loses its backticks before the builder's check; the request the writer wrote is kept beside it
+# R-11: "uses<TAB>path" for each source file a named source file imports (not std), uses = how often the named file writes `stem.`
+imports_of() {
+  while read -r p; do
+    case "$p" in src/*.cho|tools/*.cho|contract/*.cho) ;; *) continue ;; esac
+    sed -n 's/^import \([a-z_0-9.]*\)\( as [a-z_0-9]*\)\{0,1\};.*/\1/p' "$1/checkout/$p" | grep -v '^std\.' | while read -r m; do
+      stem=${m##*.}; uses=$(grep -oE "(^|[^a-z_0-9])$stem\\.[a-z_]" "$1/checkout/$p" | wc -l | tr -d ' ')
+      grep -E "^(src|tools|contract)/(.*/)?$stem\\.cho\$" "$1/paths.txt" | while read -r q; do printf '%s\t%s\n' "$uses" "$q"; done
+    done
+  done < "$1/named.txt"
+}
 unquote() {
   awk '/^[[:space:]]*```/ { fence = !fence; print; next }
        fence { print; next }
@@ -88,6 +98,22 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
         grep -nE '^[[:space:]]*(pub )?(fn|type|enum|struct|const|module|import) ' "$d/checkout/$p" | sed 's/[[:space:]]*{[[:space:]]*$//'
       fi
     done < "$d/named.txt"
+    # R-11 (section 23): the source files the named source files import, one step, most used first; whole while 150,000 bytes last, the
+    # declarations of the rest
+    : > "$d/refs.txt"
+    n=0; first=1
+    for q in $(imports_of "$d" | sort -t "$(printf '\t')" -k1,1nr -k2,2 | cut -f2 | awk '!seen[$0]++'); do
+      grep -qxF "$q" "$d/named.txt" && continue
+      [ $first = 1 ] && { printf '\n=== SOURCE FILES THE NAMED ONES IMPORT (one step, most used first) ===\n'; first=0; }
+      printf '%s\n' "$q" >> "$d/refs.txt"
+      s=$(wc -c < "$d/checkout/$q" | tr -d ' ')
+      if [ $((n + s)) -le 150000 ]; then
+        n=$((n + s)); printf -- '--- %s ---\n' "$q"; cat "$d/checkout/$q"
+      else
+        printf -- '--- %s (over the bound: its declarations only) ---\n' "$q"
+        grep -nE '^[[:space:]]*(pub )?(fn|type|enum|struct|const|module|import) ' "$d/checkout/$q" | sed 's/[[:space:]]*{[[:space:]]*$//'
+      fi
+    done
   } > "$d/ask/prompt.txt"
   [ -n "${DRY:-}" ] && { printf '%s\t%s\tdry\t%s bytes, named: %s\n' "$repo" "$issue" "$(wc -c < "$d/ask/prompt.txt" | tr -d ' ')" "$(tr '\n' ' ' < "$d/named.txt")"; continue; }
   # R-8 (docs/request-writer.md section 14): the writer, then the builder's own selection check of its request (cancho-build --select-only,
@@ -147,6 +173,8 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
   cp "$pilot/company/audit_bug.sh" "$pilot/company/audit_feature.sh" "$pilot/company/audit_refactor.sh" "$pilot/company/prices.json" "$co/"
   jq -c '.flows |= with_entries(.value |= [.[0]])' "$pilot/company/company.json" > "$co/company.json"
   jq -c --arg r "$repo" --arg c "$d/checkout" 'del(.review, .auto_publish, .notify, .github) | .repos |= {($r): (.[$r] | .checkout = $c)}' "$pilot/operator.json" > "$d/operator.json"
+  # R-11 (section 23): the derive step is the one that held at the base; the pilot's builds dev/*.cho, so a base without dev/ had none
+  if [ ! -d "$d/checkout/dev" ]; then jq -c --arg r "$repo" 'del(.repos[$r].derive)' "$d/operator.json" > "$d/operator.json.t" && mv "$d/operator.json.t" "$d/operator.json"; fi
   "$forge" company change add "$co" repo="$repo" kind="$ck" justification="$why" "title=$title" "file=$d/request.txt" > "$d/add.out" 2>&1
   [ "$ck" = bug ] || "$forge" company decide "$co" admit:chg-0001 approved "R-6: the written request, built as a person would admit it" >> "$d/add.out" 2>&1
   "$forge" company run "$co" "$d/operator.json" now=2026-11-30 > "$d/run.out" 2> "$d/run.err"

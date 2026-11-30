@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6 to R-10 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. Section 22 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 to R-10 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. Section 22 says what is left; R-11 (section 23) runs it.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -402,3 +402,20 @@ Following the named source files' references one step (`cancho ids --edges`, as 
 
 An R-11 with those four fixed, and the rule of section 20 unchanged, is the next measurement. Of the nine issues, five are done now (one by
 the issue's reading), two were hidden by the harness, and the other two (57 and 71) each need one of the fixes above.
+
+## 23. R-11: section 22 as run *(inputs committed before the run, 2026-12-01)*
+
+R-10's harness, the same nine issues, **section 20's rule unchanged**, one run. The four fixes of section 22:
+
+1. **The writer's input bound** is 600,000 bytes (`spike/r6/ask.cho`; it was 262,144). The largest prompt in the dry run is 412,575
+   bytes (tools 69), about 120,000 tokens, inside the model's context.
+2. **The derive step that held at the base**: the pilot's derive builds `dev/*.cho`, so for a base without `dev/` the scratch company has
+   no derive step. The hand change for tools 70 (chg-0008, 2026-11-28) changed `contract/` and ran no derive step either.
+3. **"The decline names the options"** (`spike/r6/choices/gateway-57.txt`): it names the loopback (or `127.0.0.1`) and one other option
+   (an admin bind setting in either spelling, authentication, an API key or JWT). R-9's and R-10's declines match it; a plain decline does
+   not.
+4. **The files the named ones import, one step**: for each named source file, its imports outside `std` that are source files of the
+   repository, most used first (how often the named file writes `module.`), whole while 150,000 bytes last, the declarations of the rest.
+   In the dry run gateway 71's first is `src/shared.cho`, the file its R-10 decline asked for.
+
+The rule (section 20) does not change.
