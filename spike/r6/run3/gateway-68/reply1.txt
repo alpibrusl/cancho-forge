@@ -1,0 +1,28 @@
+REQUEST
+title: problem: the admin listener's 405 carries Allow: GET (RFC 9110 15.5.6)
+kind: bug
+---
+Fix issue 68, slice 1 of 1: the 405 that `problem.response` writes for the rule `admin.method` gets an `Allow: GET` header.
+
+Today: in `src/problem.cho`, `response_challenge` writes the head with no `Allow` header. Its only 405 handling is none, so `problem.response(buf, 405, "admin.method", "admin")` writes no `Allow`. This is wrong because RFC 9110 15.5.6 says an origin server MUST send `Allow` in a 405. The admin listener serves `GET` only, so the value is fixed.
+
+Facts: `problem.cho` already imports `std.bytes` and compares rules with `bytes.equal(rule, "...")` (the `auth.malformed` branch). `Allow` is a head line, so `Content-Length` (the body's length) does not change.
+
+Change:
+- `src/problem.cho`, function `response_challenge`. Before the line `    if status == 426 {` insert, and keep the 426 block after it:
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        // RFC 9110 15.5.6: the admin listener serves GET only.
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+Must not change: the 405 for `route.method` (its `Allow` depends on the routes, so it stays without one); every other status and rule; `Content-Length`; `reason`; `body`; `response`, `response_after`, and their outputs; all other files.
+
+Test: add `fn test_a_405_from_the_admin_listener_allows_get() -> [] int` to `tests/problem_test.cho`, imitating `test_a_404_is_exactly_this`.
+- It starts `region a`, `buf = alloc_slice[a](512, byte_of(0))`, and calls `problem.response(buf, 405, "admin.method", "admin")`.
+- It checks `n == len(want)` and `bytes.equal(buf[0..n], want)`, where `want` is `"HTTP/1.1 405 Method Not Allowed\r\nContent-Type: application/problem+json\r\nContent-Length: 107\r\nAllow: GET\r\nX-Request-Id: admin\r\nConnection: close\r\n\r\n{\"type\":\"about:blank\",\"title\":\"Method Not Allowed\",\"status\":405,\"rule\":\"admin.method\",\"request_id\":\"admin\"}"`.
+- It also checks that `problem.response(buf, 405, "route.method", "admin")` contains no `Allow` (`bytes.find(buf[0..m], "Allow") < 0`).
+- The test fails on the current code, because no `Allow` is written.
+
+Out of scope: the `Allow` value for `route.method`, which must be computed from the routes and is a later change for issue 68.

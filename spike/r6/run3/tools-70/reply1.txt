@@ -1,0 +1,28 @@
+REQUEST
+title: limit.too_long: --max-line-bytes=N gets a false ceiling reason
+kind: bug
+---
+Fix `limit.too_long` so `--max-line-bytes=N` (one argument) gets the `retry` repair, as the spaced form does (issue 70, slice 1: the repair only; the other tools' tests are later).
+
+Today: in `contract/limit.cho`, `too_long` takes the retry branch only when `cli.value_is_whole(parsed, table, "max-line-bytes")` holds, and the other retry branch needs `at < 0`. With `seek --root R --max-line-bytes=100 gamma long.txt` (longest line 5006, ceiling 16777216), `at >= 0` and the value is not whole, so neither branch runs and the final `else` gives `fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold")`. That is wrong: the line is under the ceiling.
+
+Change `contract/limit.cho`, function `too_long` only. Insert this branch between the `else if l.longest <= ceiling && at < 0 {...}` branch and the final `else`:
+```
+} else if l.longest <= ceiling && at >= 0 && bytes.find(arg(args, at), "=") >= 0 {
+    var eq = buffer.empty(heap, 32);
+    eq = buffer.append(heap, eq, "--max-line-bytes=");
+    borrow n as &r in {
+        eq = buffer.append(heap, eq, buffer.bytes(r));
+    }
+    borrow eq as &q in {
+        w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
+    }
+    buffer.drop(heap, eq);
+```
+Nothing else in the function changes. `buffer.drop(heap, n)` and the detail fields after the chain stay as they are.
+
+What must not change: the spaced-form branches, `more`, `none`, the detail fields, the ceiling test, and every other file, including `cli.cho`, `fail.cho` and `generated/`.
+
+Test: add `tests/conformance/test_limit_equals.py`, imitating `tests/conformance/test_io_hints.py`. It writes a file whose longest line is 5006 bytes, runs `seek --root R --max-line-bytes=100 gamma long.txt` through the built tool, and checks that the `limit.line-too-long` error carries a `retry` repair whose argument list contains `--max-line-bytes=5006`. It also checks that the spaced form `--max-line-bytes 100` gives the same repair. It fails before the change, because the `=` form gives `kind: none`.
+
+Out of scope: `value_is_whole` and `value_index` in `cli.cho` for the `=` form in general; `peek` and `tally` test coverage beyond this one; any change to the default-cap (flag-added) path.

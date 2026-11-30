@@ -1,0 +1,36 @@
+REQUEST
+title: problem: the 426 for ws.version sends Upgrade: websocket
+kind: bug
+---
+Make the 426 that `problem.response` writes for `ws.version` carry `Upgrade: websocket`, as RFC 9110 15.5.22 requires, for issue alpibrusl/cancho-gateway#67.
+
+Today: in `src/problem.cho`, `response_challenge` writes the 426 head's `Sec-WebSocket-Version` line but no `Upgrade` line:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+So `problem.response(buf, 426, "ws.version", id)` produces a head with no `\r\nUpgrade: websocket\r\n`, which RFC 9110 15.5.22 says a 426 must have.
+
+Change `src/problem.cho`, in `response_challenge`, only inside the `if status == 426 {` block. Before:
+
+```
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+```
+
+After:
+
+```
+        k = out.put(out, k, "\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13");
+```
+
+Nothing else in `src/problem.cho` changes.
+
+What must not change: the `Content-Length` value and how it is computed; the body; every other status's head, including the 401 `WWW-Authenticate` and 429 `Retry-After` paths; and `reason`, `body` and `response_after`.
+
+Test: add `fn test_a_426_names_the_protocol_it_requires` to `tests/problem_test.cho`, imitating `test_a_429_names_when_to_come_back_and_no_other_response_does` in the same file. It starts with `problem.response(buf, 426, "ws.version", "1a-1f90-0000002a")` into a 512-byte region buffer, asserts `n > 0`, asserts `bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0`, and asserts `bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13") > 0`. It fails on the current code because the `Upgrade` line is absent.
+
+Out of scope: the other ws.* head fixes and any change to `src/websocket.cho` or `src/response.cho`, which are not part of this issue.

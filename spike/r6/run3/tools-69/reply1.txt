@@ -1,0 +1,35 @@
+REQUEST
+title: replace: answer changed false and skip the write when the text is unchanged
+kind: bug
+---
+Fix replace reporting `changed: true` and rewriting the file when the replacement leaves its content identical (cancho-tools issue 69, the whole issue; one slice).
+
+Today: in `tools/replace/replace.cho`, `apply` runs the write unconditionally once `go` is set. The branch reads:
+
+```
+                    } else {
+                        var failed_errno = 0;
+```
+
+so `atomic.replace` runs even when `content` equals `have`, and the answer is `changed: true` with `before_sha256` equal to `after_sha256` and `diff: []`. `write` answers `changed: false` for the same case, and `docs/reference.md` says `replace` is idempotent.
+
+Change in `tools/replace/replace.cho`, function `apply`, the non-dry-run branch inside `if go {`:
+
+Before:
+```
+                    } else {
+                        var failed_errno = 0;
+```
+After:
+```
+                    } else if !bytes.equal(have, content) {
+                        var failed_errno = 0;
+```
+
+Nothing else in the file changes. The `o` already set to `changed: false` stays, so an identical result writes nothing and answers `changed: false`, exit 0 (or exit 9 under `--dry-run`, as now). The file keeps its edition (6).
+
+What must not change: the flag table, the already-applied branch, the `--if-sha256` and count checks, the lock, the atomic write for a real change, the answer's field names and schema `replace.v1`, and every other tool.
+
+Test: add `tests/conformance/test_replace_unchanged.py`, imitating `tests/conformance/test_write_create.py`. It starts a temporary root holding a file `a.txt` whose content is `alpha`, and records its mtime and bytes. Case 1 runs `replace --root <dir> --old alpha --new alpha a.txt` and checks that the JSON `data.changed` is false, `before_sha256` equals `after_sha256`, the exit is 0, and the file's bytes and mtime are unchanged. Case 2 runs `replace --root <dir> --old "no such text" --new x --expect 0 a.txt` and checks the same. Both fail before the change, where `changed` is true.
+
+Out of scope: the rest of issue 69 is only the one reported symptom. The text line "replaced N in" for a no-op (it says "unchanged (already applied)") and any review of `write`, `move` or the `docs/reference.md` wording are later changes.

@@ -1,0 +1,29 @@
+REQUEST
+title: peek: --count-lines leaves the cursor and eof wrong
+kind: bug
+---
+Fix the `next` cursor and `eof` that `peek` reports under `--count-lines` (cancho-tools issue 68, first slice: the cursor and eof only).
+
+Today: in `read_lines` (tools/peek/peek.cho) the cursor lookahead is skipped when counting, `if to >= 0 && n >= to && !count_all {`. The loop then runs to the end of the file, and its `done` branch sets `eof: true`. So `--lines 2:3 --count-lines` answers `eof: true, next: null`, where without the flag it answers `eof: false, next: {"line": 4}`. With `--max-bytes 3` it answers `truncated: true` and `eof: true` together.
+
+Change, in tools/peek/peek.cho, function `read_lines` only: insert this after the existing `borrow r as &rr in { ... }` block that sets `s.total`, and before `lines.drop(heap, r);`:
+
+```
+    if count_all {
+        var at_end = !s.truncated;
+        var after = s.next;
+        if to >= 0 && s.total > to {
+            at_end = false;
+            if !s.truncated {
+                after = to + 1;
+            }
+        }
+        s = Seen { size: s.size, first: s.first, last: s.last, eof: at_end, truncated: s.truncated, next: after, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+    }
+```
+
+Do not change: the non-counting path, the lookahead block, the JSON or text shapes, flags, `total_lines`, or `edition 5`.
+
+Test: add tests/conformance/test_peek_count_lines.py, imitating how tests/conformance/harness.py uses `Fixture` and `run`. Write five.txt containing `a\nb\nc\nd\ne\n` into `fx.root`, then run `peek --root <root> --lines 2:3 --count-lines five.txt`. Assert `eof` is False, `next` is `{"line": 4}`, and `total_lines` is 5. Then run `--lines 1:5 --max-bytes 3 --count-lines` and assert `truncated` is True and `eof` is False. Assert `harness.validate(r) == []` for both runs. Both assertions fail before the change.
+
+Out of scope: the rest of issue 68, any other peek behaviour, and the non-counting path.
