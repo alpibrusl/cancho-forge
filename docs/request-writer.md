@@ -162,3 +162,16 @@ six done).
 
 R-7 then repeats section 6 on the same nine issues with the same rule. If it passes, section 8 applies; if it fails again, the next design
 starts from the largest of the failure causes, as section 8 says.
+
+## 11. R-7: section 10 as run *(inputs committed before the run, 2026-11-30)*
+
+The same nine issues, the same pass rule (section 6), one run. What changed from R-6, and nothing else:
+
+1. **What the writer is shown** (`spike/r6/run.sh`): the named files in the order a path the issue writes out, then source (`src/`,
+   `tools/`, `contract/`), then tests, then the rest; each whole while 60,000 bytes last (a path the issue writes out always whole), and the
+   declaration lines of the others. In a dry run the two files R-6 cut (`src/proxy.cho`, `tools/list/list.cho`) are now shown whole.
+2. **The compiler's facts** (`spike/r6/compiler.txt`, 59,023 bytes): `cancho agent-guidelines` of the pinned compiler and section 7 of
+   cancho's `docs/editions.md` at d44389e2, which names `tcp_listen_on` at edition 9.
+3. **The bundle rule** on the sheet (`spike/r6/rules.txt`, last line): name only what changes and the test it imitates, quote only the lines
+   that change, keep the request under 2,000 bytes.
+4. **`max_tokens` 16,000** (`spike/r6/ask.cho` no longer applies the review worker's 8,192 bound; the review worker is unchanged).
