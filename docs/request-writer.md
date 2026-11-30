@@ -241,3 +241,39 @@ four tools ones (tools 68: 438,014 bytes) and selects the three gateway ones, as
 one hand request used 398,836 of the 400,000 bytes.
 
 The builds still use the pilot's builder (cancho-code d42b53a); only the check uses PR 135's.
+
+## 15. R-8, measured *(2026-11-30; `spike/r6/run3/`)*
+
+**Spent: 0.13 US dollars**, all on the writer: the check refused every request twice, so no build was paid for.
+
+| issue | writer | the builder's check, first try → second try (selection bytes; limit 400,000) | outcome |
+|---|---|---|---|
+| gateway 57 | `DECLINE outside-paths` | - | declined (as in R-7) |
+| gateway 66 | `REQUEST` | 406,856 → 406,858 | unfit |
+| gateway 67 | `REQUEST` | 404,337 → 404,337 | unfit |
+| gateway 68 | `REQUEST` | 484,320 → 482,323 | unfit |
+| gateway 71 | `DECLINE unclear` | - | declined (as in R-7) |
+| tools 67 | `REQUEST` | 407,430 → 407,441 | unfit |
+| tools 68 | `REQUEST` | 480,238 → 476,379 | unfit |
+| tools 69 | `REQUEST` | 483,720 → 483,720 | unfit |
+| tools 70 | `REQUEST` | 538,205 → 554,544 | unfit |
+
+**Against the rule: fails** (0 done).
+
+**Why: the narrower try narrowed the words, not the names [m].** Every second request was shorter (gateway 67: 1,815 to 1,577 bytes) and
+selected the same bytes within a few. The builder's selection is seeded by **the names between backticks** (cancho-code
+`docs/repo-patch.md`, "A selection", added 2026-11-27), and each seed brings in what it refers to and what refers to it. Gateway 67's
+hand request put one function and two files between backticks; R-8's second try put five files and functions there (`src/response.cho`,
+`src/websocket.cho`, `response_after`, `response_challenge`, `problem.response`) plus test lines. The refusal said "name less in the
+request" and its size; it did not say that backticks are what names, or which names cost the most. The writer was never told how the
+selection works, so it could not aim.
+
+## 16. Before R-9 *(designed)*
+
+1. **The sheet says how the builder selects**, from `docs/repo-patch.md` "A selection", in one rule: only names between backticks are
+   seeds; put between backticks only the function or functions to change and the test file to imitate; write every other name without
+   backticks.
+2. **The refusal says which seeds cost what** (a cancho-code change, on PR 135): `bundle-too-large` lists the seeds and, for each, how many
+   bytes its neighbourhood adds, so the narrower try can drop the costly one.
+
+R-9: the same nine issues, the same rule, these two added.

@@ -1,0 +1,30 @@
+REQUEST
+title: limit.too_long: --max-line-bytes=N gets the retry repair
+kind: bug
+---
+Fix `limit.too_long` so `--max-line-bytes=N` (one argument) gets the `retry` repair, as the spaced form does. This is issue 70, slice 1: this repair only. The other tools' tests come later.
+
+Today: in `contract/limit.cho`, `too_long` retries only when `cli.value_is_whole(...)` holds (first branch) or when `at < 0` (second branch). For `seek --root R --max-line-bytes=100 gamma long.txt` (longest line 5006, ceiling 16777216), `at >= 0` and the value is not whole, so the final `else` runs `fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold")`. That is wrong: the line is under the ceiling.
+
+Change `contract/limit.cho` only.
+1. Add `import std.bytes;` after `import std.buffer;`. `tools/peek/peek.cho` calls `bytes.find(text, ":")` with that import, so `bytes.find(text, needle)` answers an index or -1.
+2. In `too_long`, insert this branch between the `else if l.longest <= ceiling && at < 0 { ... }` branch and the final `} else {`:
+```
+} else if l.longest <= ceiling && at >= 0 && bytes.find(arg(args, at), "=") >= 0 {
+    var eq = buffer.empty(heap, 32);
+    eq = buffer.append(heap, eq, "--max-line-bytes=");
+    borrow n as &r in {
+        eq = buffer.append(heap, eq, buffer.bytes(r));
+    }
+    borrow eq as &q in {
+        w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
+    }
+    buffer.drop(heap, eq);
+```
+`at` is the index of the argument carrying the flag, as `fail.retry_replacing` takes it. Nothing else in the function changes; `buffer.drop(heap, n)` and the detail fields after the chain stay.
+
+What must not change: the two existing retry branches, the final `else`, `more`, `none`, the detail fields, the ceiling test, and every other file (`cli.cho`, `fail.cho`, `generated/`, the tools).
+
+Test: add `tests/conformance/test_limit_equals.py`, imitating `tests/conformance/test_io_hints.py`. It writes a file whose longest line is 5006 bytes, runs `seek --root R --max-line-bytes=100 gamma long.txt` through the built seek tool, and checks that the `limit.line-too-long` error carries a `retry` repair whose argument list contains `--max-line-bytes=5006`. It also runs `seek --root R --max-line-bytes 100 gamma long.txt` and checks the same repair. The test fails before the change, because the `=` form gives `kind: none`.
+
+Out of scope: `value_is_whole` and `value_index` in `cli.cho` for the `=` form in general; `peek` and `tally` coverage; the default-cap path (flag added); the other tools' tests.

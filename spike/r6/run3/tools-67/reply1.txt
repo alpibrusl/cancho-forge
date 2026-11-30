@@ -1,0 +1,37 @@
+REQUEST
+title: list: sort every name of a directory before the --max-entries cap
+kind: bug
+---
+Fix `list` paging so `--max-entries` and `--skip` page the sorted listing, for issue alpibrusl/cancho-tools#67 (the whole issue; this is its only slice).
+
+Today: in `tools/list/list.cho`, `walk` reads at most `plan.skip + plan.most + 1` names from the kernel's order, and `std.dirs.list` sorts only those:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+So a capped listing is not a prefix of the sorted listing. With 40 files `f00` to `f39`, `list --root R --max-entries 5 many` prints `many/f11, many/f16, many/f18, many/f20, many/f27` instead of `many/f00` to `many/f04`, and paging with `next.skip` loses and repeats entries.
+
+Change only `tools/list/list.cho`, in `walk`. Ask for every name of the directory before sorting, with the ceiling `most_entries()` already in the file:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+becomes
+```
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+Keep the comment above it accurate: replace "Never more names than the run could still report, plus one to know it was cut." with "Every name of the directory, up to the ceiling, so the sort is over all of them; plus one to know it was cut."
+
+Nothing else in the file changes. Keep `edition 6;`, the `Split` destructuring, the `Walk` and `Plan` structs, and the `next: {"skip": N}` cursor, which still counts entries seen.
+
+Must not change: `std.dirs`, any file under `contract/`, `generated/`, `manifests/`, `tools.toml`, and the flags table, the `describe` output and the schema. Do not change the other list tests.
+
+Test to add: `tests/conformance/test_list_paging.py`, imitating `tests/conformance/test_determinism.py` and using `harness.py` (`Fixture` or a temp directory, `run("list", ...)`, `Result.lines()`). It creates `many/` with 40 empty files `f00` to `f39`, then:
+1. Runs `list --root <root> --max-entries 5 many`. It checks the entry paths are `many/f00` to `many/f04` in order, and that the end record says `truncated` with `next` `{"skip": 5}`.
+2. Runs `list --root <root> --max-entries 5 --skip 5 many`. It checks the paths are `many/f05` to `many/f09`.
+
+The first check fails on the current code, which returns other names.
+
+Out of scope: the memory cost of holding all names of one directory is accepted, as the issue says. Directories with more than 1,000,000 names remain unpaged past the ceiling; a streaming or sorted-iterator fix in `std.dirs` is a later change, and so is any change to `std.dirs.list`.

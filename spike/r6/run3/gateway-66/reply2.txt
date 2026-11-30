@@ -1,0 +1,23 @@
+REQUEST
+title: forward: keep Transfer-Encoding and Content-Length when Connection names them (#66)
+kind: bug
+---
+Fix cancho-gateway issue 66, first and only slice: `rewrite_response` must not drop `Transfer-Encoding` or `Content-Length` because the upstream's `Connection` header names them. The issue's other option, refusing the head, is not taken.
+
+Today: in `src/forward.cho`, `copy_headers` skips any header a `Connection` header names:
+`if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {`
+So `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n` loses its framing header, while the body is still relayed as framed. The request side (`rewrite_with`) is not touched.
+
+Change `src/forward.cho`, function `copy_headers` only, one condition:
+before: `if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {`
+after: `if !hop_by_hop(name_of(src, table, i)) && (!named_by_connection(src, table, count, i) || is(name_of(src, table, i), "content-length") || is(name_of(src, table, i), "transfer-encoding")) && !is(name_of(src, table, i), "x-request-id") {`
+
+Add two tests to `tests/forward_test.cho`, imitating `test_the_response_head_loses_hop_by_hop_headers_and_closes` (a `response.slots(16)` table, a 1024-byte `out`, `response.parse` on the whole response, then `forward.rewrite_response(resp[0..head], table, out, "i-7")`, compared with `bytes.equal(out[0..n], ...)`):
+1. `test_a_response_keeps_transfer_encoding_when_connection_names_it`: starts from `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n0\r\n\r\n`; checks the output is `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n`.
+2. `test_a_response_keeps_content_length_when_connection_names_it`: starts from `HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello`; checks the output is `HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n`.
+
+Both fail on the current code, where the framing line is missing.
+
+Must not change: `rewrite`, `rewrite_auth`, `rewrite_upgrade`, `rewrite_with`, `connection_lists`, `hop_by_hop`, `named_by_connection`; the other tests in `tests/forward_test.cho`; `src/chunked.cho`, `src/framing.cho`, `src/response.cho`. The `Connection`, `X-Request-Id` and other hop-by-hop drops stay.
+
+Out of scope: none of issue 66 is left after this change. The refusal alternative is not taken.
