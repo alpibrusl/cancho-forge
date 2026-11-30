@@ -1,0 +1,67 @@
+diff -ruN base/tests/conformance/test_peek_count_lines.py tree/tests/conformance/test_peek_count_lines.py
+--- base/tests/conformance/test_peek_count_lines.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_count_lines.py	2026-11-30 22:15:15
+@@ -0,0 +1,42 @@
++"""`peek --count-lines` keeps the read cursor and reports eof correctly (cancho-tools issue 68, first slice).
++
++With --count-lines the reader goes to the end of the file to count lines, and the cursor (`next`) and `eof`
++must still answer for the requested range, as they do without the flag.
++
++* --lines 2:3 --count-lines on a five-line file: the range ends at line 3, so eof is false and next names line 4.
++* --lines 1:5 --max-bytes 3 --count-lines: the budget stops at line 4, so truncated, next names line 4, and eof is false.
++"""
++
++import unittest
++
++import harness
++
++
++class CountLinesKeepsTheCursor(unittest.TestCase):
++    def test_count_lines_keeps_the_cursor(self):
++        fixture = harness.Fixture()
++        try:
++            fixture.path("five.txt").write_bytes(b"a\nb\nc\nd\ne\n")
++            r = harness.run("peek", "--root", fixture.root, "--lines", "2:3", "--count-lines", "five.txt")
++            data = r.doc()["data"]
++            self.assertIs(data["eof"], False)
++            self.assertEqual(data["next"], {"line": 4})
++            self.assertEqual(data["total_lines"], 5)
++        finally:
++            fixture.cleanup()
++
++    def test_count_lines_under_budget_is_not_eof(self):
++        fixture = harness.Fixture()
++        try:
++            fixture.path("five.txt").write_bytes(b"a\nb\nc\nd\ne\n")
++            r = harness.run("peek", "--root", fixture.root, "--lines", "1:5", "--max-bytes", "3", "--count-lines", "five.txt")
++            data = r.doc()["data"]
++            self.assertIs(data["truncated"], True)
++            self.assertEqual(data["next"], {"line": 4})
++            self.assertIs(data["eof"], False)
++        finally:
++            fixture.cleanup()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-11-30 22:12:41
++++ tree/tools/peek/peek.cho	2026-11-30 22:15:15
+@@ -143,7 +143,7 @@
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0 || !count_all, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             going = false;
+         } else {
+             var n = 0;
+@@ -213,6 +213,8 @@
+                 }
+             } else if past && !count_all {
+                 going = false;
++            } else if to >= 0 && n > to && s.next < 0 {
++                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             }
+         }
+     }

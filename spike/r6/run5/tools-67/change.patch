@@ -1,0 +1,79 @@
+diff -ruN base/tests/conformance/test_list_paging.py tree/tests/conformance/test_list_paging.py
+--- base/tests/conformance/test_list_paging.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_list_paging.py	2026-11-30 22:11:09
+@@ -0,0 +1,59 @@
++"""`list` pages the sorted listing (issue 67, first slice).
++
++--max-entries and --skip must take their entries from one bytewise order, whatever order the kernel
++returns the names in. With 40 files f00 to f39 in many/, a run capped at 5 entries must print
++many/f00 to many/f04, and paging with the cursor's `skip` must give every name once, in order.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++NAMES = ["many/f%02d" % i for i in range(40)]
++
++
++def entry_paths(r):
++    return [l["path"] for l in r.lines() if l.get("type") == "entry"]
++
++
++def end_record(r):
++    return [l for l in r.lines() if l.get("type") == "end"][-1]
++
++
++class ListPaging(unittest.TestCase):
++    def setUp(self):
++        self.root = tempfile.mkdtemp(prefix="list-paging-")
++        os.makedirs(os.path.join(self.root, "many"))
++        for name in NAMES:
++            open(os.path.join(self.root, name), "w").close()
++
++    def tearDown(self):
++        shutil.rmtree(self.root, ignore_errors=True)
++
++    def test_first_page_is_the_first_names_in_sorted_order(self):
++        r = run("list", "--root", self.root, "--max-entries", "5", "many")
++        self.assertEqual(r.status, 0, r)
++        self.assertEqual(entry_paths(r), NAMES[:5])
++
++    def test_pages_cover_every_name_once_in_order(self):
++        got = []
++        skip = None
++        for _ in range(40):
++            argv = ["--root", self.root, "--max-entries", "5"]
++            if skip is not None:
++                argv += ["--skip", str(skip)]
++            r = run("list", *argv, "many")
++            self.assertEqual(r.status, 0, r)
++            got += entry_paths(r)
++            nxt = end_record(r)["next"]
++            if nxt is None:
++                break
++            skip = nxt["skip"]
++        self.assertEqual(got, NAMES)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/list/list.cho tree/tools/list/list.cho
+--- base/tools/list/list.cho	2026-11-30 22:10:17
++++ tree/tools/list/list.cho	2026-11-30 22:11:09
+@@ -168,9 +168,9 @@
+ fn walk[&h, &i, &d, &p](heap: &!h Heap, io: &!i Io, plan: Plan, dir: &d Dir, prefix: &p [byte], depth: int, errs: fail.Errors, state: Walk) -> [heap, dir_read, io_write] (fail.Errors, Walk) {
+     var e = errs;
+     var w = state;
+-    // Never more names than the run could still report, plus one to know it
+-    // was cut.
+-    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
++    // Every name of the directory, sorted, so that --skip and --max-entries
++    // count into one order whatever the kernel returns first.
++    let names = dirs.list(heap, dir, most_entries());
+     borrow names as &n in {
+         if dirs.failed(n) != 0 {
+             e = fail.io_error(heap, e, dirs.failed(n), false, prefix);

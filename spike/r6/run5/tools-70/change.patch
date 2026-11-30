@@ -1,0 +1,119 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-11-30 22:17:01
++++ tree/contract/limit.cho	2026-11-30 22:18:17
+@@ -51,6 +51,26 @@
+         borrow n as &r in {
+             w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+         }
++    } else if l.longest <= ceiling && joined(args) {
++        var o = fail.retry_open(heap, w);
++        var i = 0;
++        while i < arg_count(args) {
++            if spelled_cap(arg(args, i)) {
++                var q = buffer.empty(heap, 32);
++                q = buffer.append(heap, q, "--max-line-bytes=");
++                borrow n as &r in {
++                    q = buffer.append(heap, q, buffer.bytes(r));
++                }
++                borrow q as &qr in {
++                    o = json.put_string(heap, o, buffer.bytes(qr));
++                }
++                buffer.drop(heap, q);
++            } else {
++                o = json.put_string(heap, o, arg(args, i));
++            }
++            i = i + 1;
++        }
++        w = fail.retry_close(heap, o);
+     } else if l.longest <= ceiling && at < 0 {
+         var o = fail.retry_open(heap, w);
+         var i = 0;
+@@ -81,4 +101,32 @@
+     w = json.put_key(heap, w, "limit");
+     w = json.put_int(heap, w, cap);
+     return fail.add(heap, e, w);
++}
++
++// Whether `text` begins with `--max-line-bytes=`.
++fn spelled_cap[&s](text: &s [byte]) -> [] bool {
++    let p = "--max-line-bytes=";
++    if len(text) < len(p) {
++        return false;
++    }
++    var k = 0;
++    while k < len(p) {
++        if int_of(text[k]) != int_of(p[k]) {
++            return false;
++        }
++        k = k + 1;
++    }
++    return true;
++}
++
++// Whether one argument is the cap written as `--max-line-bytes=N`.
++fn joined[&g](args: &g Args) -> [args] bool {
++    var i = 0;
++    while i < arg_count(args) {
++        if spelled_cap(arg(args, i)) {
++            return true;
++        }
++        i = i + 1;
++    }
++    return false;
+ }
+diff -ruN base/tests/conformance/test_limit_equals.py tree/tests/conformance/test_limit_equals.py
+--- base/tests/conformance/test_limit_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_limit_equals.py	2026-11-30 22:18:17
+@@ -0,0 +1,52 @@
++"""Issue 70: `limit.line-too-long` repairs the `--max-line-bytes=N` spelling.
++
++The cap written as one argument (`--max-line-bytes=100`) used to get no retry repair, and the
++reason given was false: the longest line fits under the ceiling. Each of seek, peek and tally
++must answer a retry whose argv is the invocation with the cap replaced by the longest line's length.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import binary, run
++
++LONG = 5006
++FALSE_REASON = "the longest line is longer than the ceiling this tool can hold"
++
++
++class LimitEquals(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="limit-eq-")
++        self.root = os.path.join(self.dir, "root")
++        os.makedirs(self.root)
++        with open(os.path.join(self.root, "long.txt"), "wb") as f:
++            f.write(b"short\n" + b"x" * LONG + b"\nend\n")
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def check(self, tool, *middle):
++        r = run(tool, "--root", self.root, "--max-line-bytes=100", *middle, "long.txt")
++        errors = [e for e in r.errors() if e["rule"] == "limit.line-too-long"]
++        self.assertEqual(len(errors), 1, r)
++        repair = errors[0]["repair"]
++        self.assertIsNotNone(repair, r)
++        self.assertEqual(repair["kind"], "retry", r)
++        expected = [binary(tool), "--root", self.root, "--max-line-bytes=%d" % LONG, *middle, "long.txt"]
++        self.assertEqual(repair["argv"], expected)
++        self.assertNotEqual(repair.get("reason"), FALSE_REASON)
++
++    def test_seek_repairs_the_equals_form(self):
++        self.check("seek", "gamma")
++
++    def test_peek_repairs_the_equals_form(self):
++        self.check("peek")
++
++    def test_tally_repairs_the_equals_form(self):
++        self.check("tally")
++
++
++if __name__ == "__main__":
++    unittest.main()

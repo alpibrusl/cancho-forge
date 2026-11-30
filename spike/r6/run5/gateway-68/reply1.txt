@@ -1,0 +1,47 @@
+REQUEST
+title: admin 405 from problem.response carries Allow: GET (RFC 9110 15.5.6)
+kind: bug
+---
+The 405 that `problem.response` writes for the rule admin.method gets an `Allow: GET` header. This is the first slice of issue 68 in cancho-gateway: only the admin.method rule changes. The route.method 405 is left as it is, because its Allow value depends on the routes.
+
+Today: in `src/problem.cho`, `response_challenge` writes the status line, Content-Type, Content-Length, optional Retry-After, optional WWW-Authenticate, the 426 Sec-WebSocket-Version line, then X-Request-Id and Connection. It never writes an Allow header. So for `problem.response(buf, 405, "admin.method", "admin")` the head has no `\r\nAllow: GET\r\n`. RFC 9110 section 15.5.6 says an origin server MUST send Allow in a 405. The admin listener serves GET only, so the value is fixed.
+
+Facts: the file already imports std.bytes as `bytes`, and `bytes.equal` is available. The rule name is a plain string passed in as `rule`. The Content-Length counts only the body, so adding a head line does not change it.
+
+Change 1, in `src/problem.cho`, function `response_challenge`. Insert the new block immediately before the existing line `if status == 401 && len(challenge) > 0 {`:
+
+Before:
+```
+    if status == 401 && len(challenge) > 0 {
+```
+
+After:
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+    if status == 401 && len(challenge) > 0 {
+```
+
+Change 2, in `tests/problem_test.cho`: append this new function at the end of the file, after `test_the_route_ceilings_429_is_the_same_response_with_its_own_rule`:
+
+```
+fn test_an_admin_405_names_the_allowed_method() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 405, "admin.method", "admin");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0);
+        let r = problem.response(buf, 405, "route.method", "admin");
+        test.assert(r > 0);
+        test.assert(bytes.find(buf[0..r], "Allow") < 0);
+    }
+    return 0;
+}
+```
+
+The test imitates the existing test functions in that file, such as the 429 and 401 tests, which use `problem.response` and `test.assert`. It fails on the current code, because the first `bytes.find` returns -1 when no Allow line exists.
+
+What must not change: the body of every response; the Content-Length computation; the 405 that the rule route.method produces (its head must still have no Allow line); every other status and rule; the reason function; the edition of `src/problem.cho`; and the signatures of `response`, `response_after` and `response_challenge`.
+
+Out of scope: the Allow header for route.method, whose value depends on the routes (a later change); any Allow header for other 405 responses in the gateway; and any change to `src/admin.cho`.

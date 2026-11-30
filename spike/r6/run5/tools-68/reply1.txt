@@ -1,0 +1,54 @@
+REQUEST
+title: peek: --count-lines keeps the read cursor and reports eof correctly
+kind: bug
+---
+Fix `--count-lines` in tools/peek/peek.cho so it reports the same eof, next and truncated values as without the flag (cancho-tools issue 68, first slice: the cursor and eof; the text-mode and --bytes cases are unchanged).
+
+Today: in `read_lines` in tools/peek/peek.cho, the range stop is taken only when counting is off:
+
+```
+            if to >= 0 && n >= to && !count_all {
+```
+
+With `--count-lines`, the loop therefore reads to the end of the file and never sets `next` for the range. When the loop reaches the end it sets eof unconditionally, in the done branch:
+
+```
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+```
+
+So for a file a, b, c, d, e (five lines), `--lines 2:3 --count-lines` gives eof true and next null, where it should give eof false and next {"line": 4}. With `--lines 1:5 --max-bytes 3 --count-lines` the answer has truncated true and next {"line": 4} but also eof true, where eof must be false. The cause is that eof is set by the end of the loop rather than by whether a line remains after the reported position.
+
+Facts: `read_lines` already records the first line not returned in `s.next` whenever the budget stops it (the branch `past = true; s = Seen{... next: n ...}`). A line numbered past `to` is never wanted, so when counting is on it can be used the same way. Lines are counted by the loop as before; only the cursor and eof change.
+
+Exactly what to change, in tools/peek/peek.cho, function `read_lines` only:
+
+1. In the chain that follows the wanted/budget branches, after the existing `else if past && !count_all { going = false; }`, add a branch so the chain reads:
+
+```
+            if to >= 0 && n >= to && !count_all {
+                ... (unchanged)
+            } else if past && !count_all {
+                going = false;
+            } else if to >= 0 && n > to && s.next < 0 {
+                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            }
+```
+
+2. In the done branch of the main loop (the `else if status == lines.done()` arm, not the lookahead's `if more == lines.done()`), change `eof: true` to `eof: s.next < 0`:
+
+```
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+```
+
+Nothing else in the file changes. The lookahead for the non-counting path stays as it is, so its output does not change.
+
+What must not change: every answer without `--count-lines`, including its eof, next, truncated, from, to and lines; the text format; the --bytes mode (`read_bytes`); the budget and line-cap rules and their errors; the JSON key order; contract/lines.cho; and every other file in the repository.
+
+The test to add: tests/conformance/test_peek_count_lines.py (a new file under tests/, allowed). Follow the harness used by the other conformance files: import the harness module from tests/conformance/harness.py, use `harness.Fixture()` for the directory, write a five-line file to `fixture.path("five.txt")` with the bytes `a\nb\nc\nd\ne\n`, run `harness.run("peek", "--root", fixture.root, ...)`, parse the answer with `.doc()`, and call `fixture.cleanup()` in a finally block. It has two tests:
+
+- test_count_lines_keeps_the_cursor: args `--lines 2:3 --count-lines five.txt`; asserts eof is False, next equals {"line": 4}, and total_lines equals 5.
+- test_count_lines_under_budget_is_not_eof: args `--lines 1:5 --max-bytes 3 --count-lines five.txt`; asserts truncated is True, next equals {"line": 4}, and eof is False.
+
+Both fail on the current code (eof is true).
+
+Out of scope: `--bytes` with `--count-lines`, the text format, and any change to how lines are read or counted in contract/lines.cho. These are the rest of issue 68 and can be later changes if they are still wrong after this one.
