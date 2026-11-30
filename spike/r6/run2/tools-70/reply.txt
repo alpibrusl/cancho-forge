@@ -1,0 +1,56 @@
+REQUEST
+title: limit.line-too-long: repair the --max-line-bytes=N form
+kind: bug
+---
+Make `limit.too_long` give the retry repair when the cap is written `--max-line-bytes=N`, as it already does for the spaced form. Issue 70, first and only slice: the one shared function serves `seek`, `peek` and `tally`.
+
+Today: `contract/limit.cho` has
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+```
+With `--max-line-bytes=100` the value is not whole, and `at < 0` is false, so the else branch runs `fail.repair_none(... "the longest line is longer than the ceiling this tool can hold")`. That is wrong: 5006 is under the ceiling 16777216.
+
+Facts: `arg(args, i)` and `arg_count(args)` are used in this file. `fail.retry_replacing(heap, w, args, at, bytes)` replaces the argument at index `at` with `bytes`.
+
+Edits, all in `contract/limit.cho`:
+1. After `import std.buffer;` add `import std.bytes;`.
+2. Before `pub fn too_long` add:
+```
+// The index of the argument written --max-line-bytes=N, or -1.
+fn equals_index[&g](args: &g Args) -> [args] int {
+    var i = 0;
+    while i < arg_count(args) {
+        let a = arg(args, i);
+        if len(a) > 17 && bytes.equal(a[0..17], "--max-line-bytes=") {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+```
+3. In `too_long`, replace
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+```
+with
+```
+    let eq = equals_index(args);
+    if l.longest <= ceiling && eq >= 0 {
+        var v = buffer.empty(heap, 32);
+        v = buffer.append(heap, v, "--max-line-bytes=");
+        v = buffer.push_nat(heap, v, l.longest);
+        borrow v as &r in {
+            w = fail.retry_replacing(heap, w, args, eq, buffer.bytes(r));
+        }
+        buffer.drop(heap, v);
+    } else if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+```
+The rest of the function is unchanged.
+
+What must not change: the spaced-form branch, the appended-flag branch, the else branch, the `limit.line-too-long` rule name and message, and every other file.
+
+Test: add `tests/conformance/test_limit_equals.py`, imitating `tests/conformance/test_dotdot_hint.py`, using the conformance harness. It creates a temporary root holding `long.txt`, whose longest line is 5006 bytes and which has a short line too. It runs `seek --root R --max-line-bytes=100 gamma long.txt` and reads the `limit.line-too-long` record. It checks that the repair has kind `retry` and that its argument list contains `--max-line-bytes=5006`. Before the change the repair is kind `none`, so the test fails.
+
+Out of scope: nothing else in the issue. The same function serves `peek` and `tally`, and the change covers them without edits to those tools.
+</br>

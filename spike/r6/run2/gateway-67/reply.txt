@@ -1,0 +1,40 @@
+REQUEST
+title: problem: the 426 for ws.version names its protocol with an Upgrade header
+kind: bug
+---
+1. Issue #67, the whole of it: `problem.response_challenge` adds `Upgrade: websocket` to the 426 head it writes for `ws.version`, as RFC 9110 15.5.22 requires.
+
+2. Today: in `src/problem.cho`, `response_challenge` writes the 426 head with only the version header:
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+RFC 9110 15.5.22 says a server sending 426 MUST send an `Upgrade` header field saying which protocol is required. The head has none, so `problem.response(buf, 426, "ws.version", id)` is non-conforming.
+
+3. Facts: `out.put(out, at, s)` appends `s` at `at` and answers the new offset. `bytes.find(hay, needle)` answers the index or a negative value. `Content-Length` is computed from the body's fixed parts and the rule and id lengths, not from the headers, so adding a header line does not change it.
+
+4. Change `src/problem.cho`, in `response_challenge`, only the 426 branch. Before:
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+After:
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: the protocol the server requires.
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+No other file changes.
+
+5. Must not change: the `Content-Length` computation; the body; `reason`; `response`, `response_after` and `response_challenge` for every status other than 426; the `Sec-WebSocket-Version: 13` line itself; the `Connection: close` and `X-Request-Id` lines; any other test in `tests/problem_test.cho`.
+
+6. Test: add `fn test_a_426_names_the_protocol_it_requires() -> [] int` to `tests/problem_test.cho`, imitating `test_a_429_names_when_to_come_back_and_no_other_response_does` in the same file. It runs in `region a` with `buf = alloc_slice[a](512, byte_of(0))`, calls `problem.response(buf, 426, "ws.version", "i")` into `n`, and checks `test.assert(n > 0)`, `test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0)` and `test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13") > 0)`. Before the change the first assertion fails. Return 0 after the region.
+
+7. Out of scope: nothing else in the issue remains. Other statuses and rules keep their heads, and no other response gets an `Upgrade` header.

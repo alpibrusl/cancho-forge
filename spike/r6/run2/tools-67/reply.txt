@@ -1,0 +1,22 @@
+REQUEST
+title: list: a capped listing takes the first names the kernel gives, not the first sorted ones
+kind: bug
+---
+Fix `list --max-entries N --skip K` so pages are prefixes of the sorted listing (cancho-tools issue 67, the whole issue in one slice).
+
+Today: `tools/list/list.cho`, in `walk`:
+`let names = dirs.list(heap, dir, plan.skip + plan.most + 1);`
+`std.dirs.list` keeps the first `cap` names the kernel returns and sorts only those, so a capped page is not the start of the sorted listing. With 40 files `f00`..`f39` and `--max-entries 5`, the output is `f11, f16, f18, f20, f27` instead of `f00`..`f04`.
+
+Change, in `tools/list/list.cho` only:
+- In `walk`, the comment above the `dirs.list` call is replaced with: `// Every name the directory holds (up to the ceiling), so the sort sees all of them and a page is a prefix of the sorted listing.`
+- Before: `let names = dirs.list(heap, dir, plan.skip + plan.most + 1);`
+- After: `let names = dirs.list(heap, dir, most_entries() + 1);`
+
+Everything else in the file stays as it is, including `edition 6;`.
+
+What must not change: the flags and their ceilings, `most_entries()`, the `Walk` and `Plan` logic, the `truncated` and `next: {"skip": N}` cursor, the output records, the exit codes, `std.dirs` (not in the allowed paths), and every other tool.
+
+Test: add `tests/conformance/test_list_paging.py`, imitating `tests/conformance/test_move.py`, using `harness.Fixture` and `harness.run("list", ...)`. It creates `many/` under the fixture root with files `f00`..`f39`. It runs `list --root <root> --max-entries 5 many` and checks that the entry paths, in order, are `many/f00`..`many/f04`, and that the end record has `truncated` true and `next` `{"skip": 5}`. It then runs the same with `--skip 5` and checks `many/f05`..`many/f09`. It fails before the change, because the first run reports other names.
+
+Out of scope: directories with more than 1,000,000 names still page wrongly, since the cap is still finite. Reading an uncapped listing is a change to `std.dirs`, which the builder may not edit. Holding every name of a directory in memory, which the issue names as the cost, is left as it is.

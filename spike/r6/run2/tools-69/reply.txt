@@ -1,0 +1,31 @@
+REQUEST
+title: replace: answer changed false and do not rewrite an unchanged file
+kind: bug
+---
+Fix issue 69 in full: `replace` answers `changed: true` and rewrites the file when the replacement leaves the content unchanged.
+
+Today: in `tools/replace/replace.cho`, function `apply`, the write runs whenever `go` is true, and the success branch sets the answer to changed:
+
+```
+                    } else {
+                        var failed_errno = 0;
+```
+```
+                            atomic.sync_parent(dir);
+                            o = Outcome { changed: true, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+```
+
+`go` is true when `--old` occurs `--expect` times, including `--old alpha --new alpha` (the file holds alpha once) and `--old "no such text" --new x --expect 0` (zero occurrences, zero expected). In both cases `content` equals `have`, so nothing changes, yet the file is rewritten and `changed: true` is answered. `write` answers `changed: false` for the same case.
+
+Facts: `bytes.equal(a, b)` is already imported and used in this file, and `have` and `content` are both in scope at that point.
+
+Change in `tools/replace/replace.cho`, function `apply`:
+- Replace the line `                    } else {` that directly precedes `                        var failed_errno = 0;` with `                    } else if !bytes.equal(have, content) {`.
+
+Nothing else in the function changes. When the content is unchanged, `o` keeps the `changed: false` set just above, and no write happens. The answer's `before_sha256` and `after_sha256` stay equal, as they already are.
+
+Must not change: the `Outcome` fields and `changed` for a real change; the dry-run path; the idempotent "already applied" branch; the `--if-sha256` and count checks; the diff; the `edition 6;` line; every file other than `tools/replace/replace.cho`.
+
+Test: add `tests/conformance/test_replace_noop.py`, imitating the existing `tests/conformance/test_write_create.py`. It writes a file containing `alpha` and runs the built `replace` twice: `--old alpha --new alpha`, and `--old "no such text" --new x --expect 0`. For each it checks that `data.changed` is false, that `before_sha256` equals `after_sha256`, and that the file's modification time and content are unchanged. The test fails before the change, where `changed` is true.
+
+Out of scope: the rest of the issue's wording, and any change to `write`, `docs/reference.md` or the other tools.

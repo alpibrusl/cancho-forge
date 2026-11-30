@@ -1,0 +1,25 @@
+REQUEST
+title: peek: --count-lines keeps the lines cursor and reports eof correctly
+kind: bug
+---
+Fix peek's read_lines so --count-lines no longer drops the cursor or reports a false eof (cancho-tools issue 68, the whole issue).
+
+Today: in tools/peek/peek.cho, read_lines stops recording the cursor when counting. The cursor block is guarded by `!count_all`:
+`if to >= 0 && n >= to && !count_all {`
+so with --count-lines the loop runs to the end of the file, and the done branch sets `eof: true` with `next: null`. Example: "a\nb\nc\nd\ne\n", `--lines 2:3 --count-lines` gives eof true and next null, where without the flag it gives eof false and next {"line": 4}. With `--lines 1:5 --max-bytes 3 --count-lines`, truncated is true but eof is also true, next {"line": 4} appears beside eof true.
+
+Change tools/peek/peek.cho, function read_lines, only:
+1. `if to >= 0 && n >= to && !count_all {` becomes `if to >= 0 && n == to {`
+2. Inside that block, `going = false;` becomes `going = count_all;`
+3. In both places that build `Seen { ... eof: true, ...}` after `lines.done()` (the done branch, and the lookahead's `if more == lines.done()`), `eof: true` becomes `eof: s.next < 0`
+
+Facts: the lookahead already computes next and eof correctly; counting just has to keep reading after it. eof means "no cursor was recorded", so counting to the end does not make it true.
+
+What must not change: the output without --count-lines, the budget and truncation logic, the `past` handling, lines.cho, and every other file.
+
+Test: new file tests/conformance/test_peek_count_lines.py. It imitates tests/conformance/test_move.py, and uses harness.Fixture() and harness.run("peek", ...). It writes "a\nb\nc\nd\ne\n" to root/five.txt, then runs peek with --root and the path operand. Case 1: `--lines 2:3 --count-lines` must give eof false, next {"line": 4}, total_lines 5, and the same eof and next as the same run without --count-lines. Case 2: `--lines 1:5 --max-bytes 3 --count-lines` must give truncated true, eof false, next {"line": 4}, total_lines 5. Both fail before the change.
+
+Out of scope: the rest of the issue, if any, as later changes. This request covers only the cursor and eof under --count-lines.
+
+DECLINE needs-new-file
+x
