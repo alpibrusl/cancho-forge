@@ -2,7 +2,7 @@
 
 **Status: slice P1 built (the verb, `docs/company.md` section 31), tested against a stand-in for `fetch` that keeps a real git
 repository as the remote; never run against GitHub (no token existed when it was written). Slice P2 (the flow step `repo.pr`, section 7)
-built the same way (`docs/company.md` section 31a). The cancho-vcs adapter (section 9) is design.** Written before the code; where the code differs, this text is corrected in place.
+built the same way (`docs/company.md` section 31a). Slice P3, the text from the change (section 10), designed 2026-11-30. The cancho-vcs adapter (section 9) is design.** Written before the code; where the code differs, this text is corrected in place.
 
 ## 1. The gap
 
@@ -158,3 +158,39 @@ How this verb is shaped so that a cancho-vcs remote is a second adapter and GitH
 * When a cancho-vcs host exists, the order is: the change goes to cancho vcs first (the record of truth: its op log and attestations),
   and the git mirror is **derived** from it (a `git` export of the same tree, checked equal as section 3 checks it) and pushed by this
   verb. The tree-equality check is what makes the mirror trustworthy without trusting the mirror.
+
+## 10. Slice P3: the pull request's text, from the change *(designed 2026-11-30)*
+
+**Why.** The first pull request the pilot opened (alpibrusl/cancho-gateway#73, gateway issue 57) was titled *Apply the change of step
+chg-0005.build (company cancho-maintainers)*, did not name the issue it answered, and said "this pull request was not opened" in a pull
+request that was open **[measured: the PR as opened, 2026-11-30]**. A person reading it had to open the company directory to learn what
+it was for. Everything that text lacked, Forge already holds: the change's title (`company.change.proposed`), the issue URL (intake's
+`source_ref`, or an operator's `url=`), the request (`changes/<id>.txt`) and, when the flow has one, the review's items (`review.json`).
+
+**What `steps/<id>/pr.md` says, for a step that belongs to a change** (a step of the manifest's own keeps today's text):
+
+1. **The title** is the change's title, cleaned as every title is (no control byte, no backquote).
+2. **`Refs <url>`** when the change has an issue URL. `Refs`, not `Closes`: a change is often one slice of an issue (issue 57 was), and
+   closing an issue is a person's act.
+3. **What this is**: the paragraph of today, without the sentence that goes stale once the pull request is open; instead: the branch
+   reaches GitHub only by a person's act (`forge company pr`, a `repo.pr` step the operator granted, or a push). Forge never pushes on its
+   own.
+4. **The request**, as the builder was given it (`changes/<id>.txt`, at most 6,000 bytes; longer, it is cut and the cut said), in a
+   collapsed block, inside a fence the text cannot close.
+5. **The review**, when a `repo.review` step of the same change needs this step and its `review.json` exists: the verdict and each item
+   as `file:line: claim`, under a sentence that says the review is advisory and can be wrong (R-4, `review-step.md` section 9c: it named
+   the fault in 48 of 51 faulty patches and raised a concern on 23 of 24 correct ones). No review step, or no `review.json` yet: the
+   section is left out, not written empty.
+
+**What does not change.** The patch, the branch, the commit and its message, the provenance file, and the rule that the text is
+written once, at publish, and hashed with nothing: `forge company pr` sends it as it is. A text over GitHub's limit cannot arise (6,000
+bytes of request, a review reply under Forge's own reply cap).
+
+**Kept in the state.** The issue URL of a change becomes readable by change id (`company_state.change_issue`), from the same record
+intake already reads to refuse a second filing.
+
+**Tests, stated before the code** (`tests/conformance/company_change.sh`, the derived change): the title line is the change's title; a
+change filed with `url=` has `Refs <url>` and one without has no `Refs` line; the request's text is in the body; the stale sentence is
+gone; a step of the manifest's own keeps its old title. The review section is tested by unit tests only (`tests/publish_plan_test.cho`: the parsing of `review.json` and the rendering); the stand-in
+reviewer reads its mode from a brief that a change step frames, so an end-to-end case would need a second stand-in. Its first end-to-end run is the
+pilot's next change.

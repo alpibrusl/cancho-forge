@@ -453,13 +453,172 @@ pub fn patch_commit_message[&h, &m, &i, &t](heap: &!h Heap, m: &m company_manife
     return o;
 }
 
-pub fn patch_pr_text[&h, &m, &s, &x, &b, &k](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, i: int, sha: &x [byte], branch: &b [byte], commit: &k [byte]) -> [heap] buffer.Buffer {
+// ---- the pull request's text, from the change (docs/pr-publish.md section 10) --------------------------------------------------------------
+
+// The most a pull request's body quotes of a request.
+pub fn request_cap() -> [] int {
+    return 6000;
+}
+
+// The longest run of byte `c` in `text`.
+fn longest_run[&t](text: &t [byte], c: int) -> [] int {
+    var best = 0;
+    var run = 0;
+    var i = 0;
+    while i < len(text) {
+        if int_of(text[i]) == c {
+            run = run + 1;
+            if run > best {
+                best = run;
+            }
+        } else {
+            run = 0;
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// `n` backquotes: a fence that a text whose longest run of backquotes is shorter cannot close.
+fn put_fence[&h](heap: &!h Heap, out: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+    var o = out;
+    var k = 0;
+    while k < n {
+        o = buffer.push(heap, o, byte_of(96));
+        k = k + 1;
+    }
+    return o;
+}
+
+// Where `text` is cut to at most `cap` bytes without splitting a UTF-8 sequence.
+fn cut_at[&t](text: &t [byte], cap: int) -> [] int {
+    if len(text) <= cap {
+        return len(text);
+    }
+    var e = cap;
+    while e > 0 && int_of(text[e]) >= 128 && int_of(text[e]) < 192 {
+        e = e - 1;
+    }
+    return e;
+}
+
+// The parts of a change's pull request text, as one buffer: the change's title (cleaned) on the first line, its issue URL (or nothing) on the second,
+// then the sections that follow the description: the request, and the review when `review_lines` (its verdict line, then one `file:line: claim` per
+// line) is not empty. `change` is the change id, for the note when the request is cut.
+pub fn pr_parts[&h, &t, &u, &c, &r, &v](heap: &!h Heap, title: &t [byte], url: &u [byte], change: &c [byte], request: &r [byte], review_lines: &v [byte]) -> [heap] buffer.Buffer {
+    var o = put_clean(heap, buffer.empty(heap, 1024 + len(request) + len(review_lines)), title);
+    o = buffer.push(heap, o, byte_of(10));
+    o = put_clean(heap, o, url);
+    o = buffer.push(heap, o, byte_of(10));
+    if len(request) > 0 {
+        let e = cut_at(request, request_cap());
+        var fence = longest_run(request[0..e], 96) + 1;
+        if fence < 3 {
+            fence = 3;
+        }
+        o = buffer.append(heap, o, "\n<details><summary>The request the builder was given</summary>\n\n");
+        o = put_fence(heap, o, fence);
+        o = buffer.append(heap, o, "text\n");
+        o = buffer.append(heap, o, request[0..e]);
+        if e > 0 && int_of(request[e - 1]) != 10 {
+            o = buffer.push(heap, o, byte_of(10));
+        }
+        o = put_fence(heap, o, fence);
+        o = buffer.push(heap, o, byte_of(10));
+        if e < len(request) {
+            o = buffer.append(heap, o, "\nCut at ");
+            o = buffer.push_nat(heap, o, e);
+            o = buffer.append(heap, o, " of ");
+            o = buffer.push_nat(heap, o, len(request));
+            o = buffer.append(heap, o, " bytes; the whole request is `changes/");
+            o = put_clean(heap, o, change);
+            o = buffer.append(heap, o, ".txt` in the company directory.\n");
+        }
+        o = buffer.append(heap, o, "\n</details>\n");
+    }
+    if len(review_lines) > 0 {
+        o = buffer.append(heap, o, "\n### The review (advisory)\n\nA model read the patch and the request. Its points can be wrong: measured, it named the fault in 48 of 51 faulty patches and raised a concern on 23 of 24 correct ones (cancho-forge `docs/review-step.md` section 9c).\n\n");
+        var p = 0;
+        var first = true;
+        while p < len(review_lines) {
+            var e2 = p;
+            while e2 < len(review_lines) && int_of(review_lines[e2]) != 10 {
+                e2 = e2 + 1;
+            }
+            if first {
+                o = buffer.append(heap, o, "Verdict: ");
+                o = put_clean(heap, o, review_lines[p..e2]);
+                o = buffer.append(heap, o, "\n\n");
+                first = false;
+            } else {
+                o = buffer.append(heap, o, "- ");
+                o = put_clean(heap, o, review_lines[p..e2]);
+                o = buffer.push(heap, o, byte_of(10));
+            }
+            p = e2 + 1;
+        }
+    }
+    return o;
+}
+
+// The line `n` (0 the first) of `text`, without its end.
+fn line_of[&t](text: &t [byte], n: int) -> [] &t [byte] {
+    var p = 0;
+    var k = 0;
+    while p <= len(text) {
+        var e = p;
+        while e < len(text) && int_of(text[e]) != 10 {
+            e = e + 1;
+        }
+        if k == n {
+            return text[p..e];
+        }
+        k = k + 1;
+        p = e + 1;
+    }
+    return text[0..0];
+}
+
+// Where the sections of `parts` start: after its second line.
+fn parts_rest[&t](parts: &t [byte]) -> [] &t [byte] {
+    var p = 0;
+    var k = 0;
+    while p < len(parts) && k < 2 {
+        if int_of(parts[p]) == 10 {
+            k = k + 1;
+        }
+        p = p + 1;
+    }
+    return parts[p..len(parts)];
+}
+
+// `parts` is empty for a step of the manifest's own, or `pr_parts` of the change the step belongs to: then the title is the change's, the body
+// starts with `Refs <url>` when it has one, and the request and the review follow the description.
+pub fn patch_pr_text[&h, &m, &s, &x, &b, &k, &q](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, i: int, sha: &x [byte], branch: &b [byte], commit: &k [byte], parts: &q [byte]) -> [heap] buffer.Buffer {
     let step = company_manifest.step_at(m, i);
-    var o = buffer.append(heap, buffer.empty(heap, 1024), "Apply the change of step ");
-    o = put_clean(heap, o, company_manifest.step_id(m, step));
-    o = buffer.append(heap, o, " (company ");
-    o = put_clean(heap, o, company_manifest.id_of(m));
-    o = buffer.append(heap, o, ")\n\nThe patch of an accepted step, applied to the files of the repository at the commit it was made against and put on the branch ");
+    let title = line_of(parts, 0);
+    let url = line_of(parts, 1);
+    var o = buffer.empty(heap, 1024 + len(parts));
+    if len(title) > 0 {
+        o = buffer.append(heap, o, title);
+        o = buffer.append(heap, o, "\n\n");
+        if len(url) > 0 {
+            o = buffer.append(heap, o, "Refs ");
+            o = buffer.append(heap, o, url);
+            o = buffer.append(heap, o, "\n\n");
+        }
+        o = buffer.append(heap, o, "Built by Forge: step ");
+        o = put_clean(heap, o, company_manifest.step_id(m, step));
+        o = buffer.append(heap, o, " of the company ");
+        o = put_clean(heap, o, company_manifest.id_of(m));
+        o = buffer.append(heap, o, ". The patch of the accepted step, applied to the files of the repository at the commit it was made against and put on the branch ");
+    } else {
+        o = buffer.append(heap, o, "Apply the change of step ");
+        o = put_clean(heap, o, company_manifest.step_id(m, step));
+        o = buffer.append(heap, o, " (company ");
+        o = put_clean(heap, o, company_manifest.id_of(m));
+        o = buffer.append(heap, o, ")\n\nThe patch of an accepted step, applied to the files of the repository at the commit it was made against and put on the branch ");
+    }
     o = quoted(heap, o, branch);
     o = buffer.append(heap, o, " (commit ");
     o = quoted(heap, o, commit);
@@ -467,9 +626,16 @@ pub fn patch_pr_text[&h, &m, &s, &x, &b, &k](heap: &!h Heap, m: &m company_manif
     o = quoted(heap, o, sha);
     o = buffer.append(heap, o, ". docs/provenance/");
     o = put_clean(heap, o, company_manifest.step_id(m, step));
-    o = buffer.append(heap, o, ".md has the base commit, the files, the tokens, the cost and the decisions a person recorded.\n\nNot done: the branch was not pushed and this pull request was not opened; both are a person's act. If anyone changed the patch after it was accepted, Forge would have refused to publish it.\n");
+    if len(title) > 0 {
+        o = buffer.append(heap, o, ".md has the base commit, the files, the tokens, the cost and the decisions a person recorded.\n\nThe branch reaches GitHub only by a person's act (`forge company pr`, a `repo.pr` step the operator granted, or a push); Forge never pushes on its own. If anyone changed the patch after it was accepted, Forge would have refused to publish it.\n");
+    } else {
+        o = buffer.append(heap, o, ".md has the base commit, the files, the tokens, the cost and the decisions a person recorded.\n\nNot done: the branch was not pushed and this pull request was not opened; both are a person's act. If anyone changed the patch after it was accepted, Forge would have refused to publish it.\n");
+    }
     if repo_vcs.revision_kind(commit) == repo_vcs.cancho() {
         o = buffer.append(heap, o, "\nThe repository is kept by `cancho vcs` and the commit above is a change id. GitHub speaks git: `cancho vcs export-git <directory>` renders the branch as a git commit (the message is this change's intent, with a `Cancho-Change` trailer), and that is what a person pushes.\n");
+    }
+    if len(title) > 0 {
+        o = buffer.append(heap, o, parts_rest(parts));
     }
     return o;
 }
@@ -621,4 +787,46 @@ pub fn worker_tag[&t](tag: &t [byte]) -> [] &static [byte] {
         return rule_gate_failed();
     }
     return rule_worker_failed();
+}
+
+// The review of a `review.json` (`text`, the artifact `company_review_step` writes) as lines: the verdict, then one `file:line: claim` per item.
+// Empty when it is not of that shape.
+pub fn review_lines[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.empty(heap, 256);
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed && json.is_object(tp, 0) {
+            let reply = json.get(text, tp, 0, "reply");
+            if reply >= 0 && json.is_object(tp, reply) {
+                let verdict = json.get(text, tp, reply, "verdict");
+                let items = json.get(text, tp, reply, "items");
+                if json.string_plain(tp, verdict) && json.is_array(tp, items) {
+                    o = buffer.append(heap, o, json.string_view(text, tp, verdict));
+                    o = buffer.push(heap, o, byte_of(10));
+                    var k = 0;
+                    while k < json.count(tp, items) {
+                        let it = json.at(tp, items, k);
+                        let file = json.get(text, tp, it, "file");
+                        let claim = json.get(text, tp, it, "claim");
+                        if json.string_plain(tp, file) && json.string_plain(tp, claim) {
+                            o = buffer.append(heap, o, json.string_view(text, tp, file));
+                            o = buffer.push(heap, o, byte_of(58));
+                            o = buffer.push_nat(heap, o, json.to_int(text, tp, json.get(text, tp, it, "line")));
+                            o = buffer.append(heap, o, ": ");
+                            o = buffer.append(heap, o, json.string_view(text, tp, claim));
+                            o = buffer.push(heap, o, byte_of(10));
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return o;
 }

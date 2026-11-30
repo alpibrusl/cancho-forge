@@ -367,7 +367,7 @@ check "publish: an accepted change step is published: exit 0, published and comm
 check "publish: the branch holds the patched file (the patch applied in cancho) and a provenance of its own" sh -c "git -C '$w/ck1' show forge/chg:src/a.cho | tail -1 | grep -qx edited && git -C '$w/ck1' show forge/chg:docs/provenance/chg.md | grep -q 'base commit' && git -C '$w/ck1' show forge/chg:docs/provenance/chg.md | grep -q '$base'"
 check "publish: exactly the patch's file and the provenance changed" sh -c "[ \"\$(git -C '$w/ck1' diff --name-only $home forge/chg | sort | tr '\\n' ' ')\" = 'docs/provenance/chg.md src/a.cho ' ]"
 check "publish: the checkout is back on its branch, clean, and its file is the one it was" sh -c "[ \"\$(git -C '$w/ck1' symbolic-ref --short HEAD)\" = '$home' ] && [ -z \"\$(git -C '$w/ck1' status --porcelain --untracked-files=all)\" ] && ! tail -1 '$w/ck1/src/a.cho' | grep -qx edited"
-check "publish: steps/chg/pr.md is written and nothing was pushed" sh -c "[ -s '$w/co1/steps/chg/pr.md' ] && [ -z \"\$(git -C '$w/ck1' for-each-ref refs/remotes)\" ]"
+check "publish: steps/chg/pr.md is written, a step of the manifest's own keeps its title, and nothing was pushed" sh -c "[ -s '$w/co1/steps/chg/pr.md' ] && head -1 '$w/co1/steps/chg/pr.md' | grep -q '^Apply the change of step chg ' && [ -z \"\$(git -C '$w/ck1' for-each-ref refs/remotes)\" ]"
 "$F" company publish "$w/co1" "$w/op-pub.json" chg forge/chg > "$w/out" 2> /dev/null; echo $? > "$w/rc"
 check "publish: the same branch again is publish-branch-exists, exit 1" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: publish-branch-exists' '$w/out'"
 
@@ -446,6 +446,26 @@ check "autopub: publish.txt names the branch and the commit, and Forge hashed it
 check "autopub: the checkout is on its branch, clean, nothing was pushed (no remote refs)" sh -c "[ -z \"\$(git -C '$w/ckap' status --porcelain --untracked-files=all)\" ] && [ -z \"\$(git -C '$w/ckap' for-each-ref refs/remotes)\" ]"
 run "$w/coap" "$w/op-ap.json"
 check "autopub: a second run does nothing: pub admitted once and published once" sh -c "[ \$(grep -c '\"task\":\"pub\"' '$w/coap/company.journal' | tr -d ' ') = 2 ] && [ \$(grep -c 'company.step.published' '$w/coap/company.journal' | tr -d ' ') = 1 ]"
+# ---- the pull request text of a change (docs/pr-publish.md section 10): the change's title, `Refs <url>` when it has one, its request
+mkrepo ckpt
+git -C "$w/ckpt" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckpt" config user.email forge@example.invalid; git -C "$w/ckpt" config user.name forge
+aprow op-pt ",\"auto_publish\":{\"diff\":{\"branch_prefix\":\"forge/\"}}" "$w/ckpt"
+copt="$w/copt"
+mkdir -p "$copt/steps/chg/ev" "$copt/changes" || exit 1
+cp "$w/co1/prices.json" "$w/co1/audit_change.sh" "$copt/" || exit 1
+sed 's/"flows":{"bug":\[\(.*\)\]},"steps"/"flows":{"bug":[\1,{"id":"pub","role":"system","task_type":"repo.publish","needs":["fix"],"input":"publish"}]},"steps"/' "$cod/company.json" > "$copt/company.json"
+run "$copt" "$w/op-pt.json"
+printf 'the output is too noisy for `logs`\n' > "$w/pt-request.txt"
+"$F" company change add "$copt" repo=diff kind=bug justification=defect "title=Quiet the logs" "file=$w/pt-request.txt" > /dev/null 2>&1
+"$F" company change add "$copt" repo=diff kind=bug justification=defect "title=Second one" "file=$w/pt-request.txt" "url=https://github.com/alpibrusl/cancho-diff/issues/9" > /dev/null 2>&1
+run "$copt" "$w/op-pt.json"
+pt1="$copt/steps/chg-0001.fix/pr.md"; pt2="$copt/steps/chg-0002.fix/pr.md"
+check "pr text: both changes are built and published by their flows" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg-0001.pub' '$w/out' && grep -qx 'accepted: chg-0002.pub' '$w/out' && [ -s '$pt1' ] && [ -s '$pt2' ]"
+check "pr text: the title is the change's title, and the stale sentence is gone" sh -c "[ \"\$(head -1 '$pt1')\" = 'Quiet the logs' ] && ! grep -q 'was not opened' '$pt1' && grep -q 'never pushes on its own' '$pt1'"
+check "pr text: the request is quoted, inside a fence its backquotes cannot close" sh -c "grep -q 'The request the builder was given' '$pt1' && grep -qx 'the output is too noisy for \`logs\`' '$pt1'"
+check "pr text: a change filed without a URL has no Refs line; one with url= has Refs <url>" sh -c "! grep -q '^Refs ' '$pt1' && grep -qx 'Refs https://github.com/alpibrusl/cancho-diff/issues/9' '$pt2' && [ \"\$(head -1 '$pt2')\" = 'Second one' ]"
+check "pr text: a flow without a review step writes no review section" sh -c "! grep -q 'The review (advisory)' '$pt1'"
 # ---- repo.pr as a step of the company (docs/pr-publish.md section 7): the published commit put on GitHub where the operator granted auto_pr. GitHub is
 # tests/conformance/stub_fetch.py, a stand-in for the operator's fetch that keeps a real bare git repository as the remote (no network).
 mkrepo ckpr

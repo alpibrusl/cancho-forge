@@ -321,3 +321,83 @@ pub fn test_a_patch_request_names_cancho_vcs_only_for_such_a_row[&h](heap: &!h H
     test.assert_eq(flag(bytes.equal(publish_plan.worker_tag("publish-gate-failed"), "publish-gate-failed")), 1);
     return 0;
 }
+
+// ---- the pull request's text, from the change (docs/pr-publish.md section 10) --------------------------------------------------------------
+
+fn has[&h, &b](heap: &!h Heap, out: buffer.Buffer, needle: &b [byte]) -> [heap] int {
+    var n = 0;
+    borrow out as &ob in {
+        n = flag(bytes.find(buffer.bytes(ob), needle) >= 0);
+    }
+    buffer.drop(heap, out);
+    return n;
+}
+
+pub fn test_review_lines_are_the_verdict_then_one_line_per_item[&h](heap: &!h Heap) -> [heap] int {
+    let doc = "{\"schema\":\"forge-review/1\",\"verdict\":\"concerns\",\"model\":\"m\",\"reply_sha256\":\"x\",\"reply\":{\"verdict\":\"concerns\",\"items\":[{\"file\":\"src/a.cho\",\"line\":3,\"claim\":\"never read\"},{\"file\":\"README.md\",\"line\":0,\"claim\":\"no test\"}]}}";
+    let l = publish_plan.review_lines(heap, doc);
+    borrow l as &lb in {
+        test.assert(bytes.equal(buffer.bytes(lb), "concerns\nsrc/a.cho:3: never read\nREADME.md:0: no test\n"));
+    }
+    buffer.drop(heap, l);
+    let bad = publish_plan.review_lines(heap, "{\"verdict\":\"approve\"}");
+    borrow bad as &bb in {
+        test.assert_eq(len(buffer.bytes(bb)), 0);
+    }
+    buffer.drop(heap, bad);
+    let junk = publish_plan.review_lines(heap, "not json");
+    borrow junk as &jb in {
+        test.assert_eq(len(buffer.bytes(jb)), 0);
+    }
+    buffer.drop(heap, junk);
+    return 0;
+}
+
+pub fn test_parts_carry_the_title_the_url_the_request_and_the_review[&h](heap: &!h Heap) -> [heap] int {
+    let p = publish_plan.pr_parts(heap, "Bind `admin`\nto loopback", "https://github.com/o/r/issues/57", "chg-0005", "do this\n", "concerns\nsrc/a.cho:1: wrong\n");
+    borrow p as &pb in {
+        let t = buffer.bytes(pb);
+        // the title is one cleaned line: no line end, no backquote; the URL is the second line
+        test.assert(bytes.starts_with(t, "Bind 'admin' to loopback\nhttps://github.com/o/r/issues/57\n"));
+        test.assert(bytes.find(t, "```text\ndo this\n```\n") >= 0);
+        test.assert(bytes.find(t, "### The review (advisory)") >= 0);
+        test.assert(bytes.find(t, "Verdict: concerns\n") >= 0);
+        test.assert(bytes.find(t, "- src/a.cho:1: wrong\n") >= 0);
+        test.assert(bytes.find(t, "Cut at") < 0);
+    }
+    buffer.drop(heap, p);
+    return 0;
+}
+
+pub fn test_parts_leave_out_what_the_change_does_not_have[&h](heap: &!h Heap) -> [heap] int {
+    let p = publish_plan.pr_parts(heap, "t", "", "chg-0001", "", "");
+    borrow p as &pb in {
+        test.assert(bytes.equal(buffer.bytes(pb), "t\n\n"));
+    }
+    buffer.drop(heap, p);
+    return 0;
+}
+
+pub fn test_a_request_cannot_close_its_fence_and_a_long_one_is_cut_on_a_character[&h](heap: &!h Heap) -> [heap] int {
+    // a request with a run of four backquotes is fenced with five
+    test.assert_eq(has(heap, publish_plan.pr_parts(heap, "t", "", "c", "a ```` b\n", ""), "`````text\na ```` b\n`````\n"), 1);
+    // over the cap: cut before a byte that continues a UTF-8 sequence, and the cut is said
+    var long = buffer.empty(heap, 6100);
+    var k = 0;
+    while k < publish_plan.request_cap() - 1 {
+        long = buffer.push(heap, long, byte_of(120));
+        k = k + 1;
+    }
+    long = buffer.append(heap, long, "étail");
+    borrow long as &lb in {
+        let p = publish_plan.pr_parts(heap, "t", "", "chg-0009", buffer.bytes(lb), "");
+        borrow p as &pb in {
+            let t = buffer.bytes(pb);
+            test.assert(bytes.find(t, "Cut at 5999 of 6005 bytes; the whole request is `changes/chg-0009.txt`") >= 0);
+            test.assert(bytes.find(t, "é") < 0);
+        }
+        buffer.drop(heap, p);
+    }
+    buffer.drop(heap, long);
+    return 0;
+}
