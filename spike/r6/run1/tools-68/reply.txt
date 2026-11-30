@@ -1,0 +1,23 @@
+REQUEST
+title: peek: --count-lines keeps the bounded cursor and the true eof
+kind: bug
+---
+Fix `peek --count-lines` so it reports the same `next` cursor and `eof` as the same `--lines` range without the flag, for tools/peek issue 68 (slice 1: cursor and eof only).
+
+Today: the issue reports that in `tools/peek/peek.cho`, `read_lines` sets `next` for a bounded range only when `--count-lines` is absent. With the flag the loop runs to the end of the file and sets `eof: true`, so `next` is null and `eof` is wrong. Example: file `a\nb\nc\nd\ne\n`, `peek --lines 2:3 --count-lines` returns `eof: true, next: null, total_lines: 5`. Expected `eof: false, next: {"line": 4}, total_lines: 5`. With `--lines 1:5 --max-bytes 3 --count-lines` the answer also has `eof: true` together with `truncated: true` and `next: {"line": 4}`, which contradict each other. Both are wrong because the count pass changes the cursor and eof that the range pass computed.
+
+Facts: `--count-lines` is a boolean flag of peek with the description "read to the end and report total_lines" (generated/mcp/tools.cho, peek's flags and inputSchema). The `total_lines` value is correct in the issue's example (5), so only the cursor and eof need to change.
+
+Change:
+- In tools/peek/peek.cho, in `read_lines`: keep the range's cursor and eof as they are computed without `--count-lines`. Run the count-lines pass separately (or after the range is answered) so that it only sets `total_lines`. It must not set `next`, must not set `eof` from the end of the file, and must not change `truncated`.
+- Do not change the output of any call that does not use `--count-lines`.
+- Do not change the edition line of any file.
+
+Must not change:
+- The flag names, the schema in generated/mcp/tools.cho, and the output shape of peek.v1.
+- The `total_lines` value, and the behavior without `--count-lines`.
+- Any file outside tools/peek/ (the builder may edit only under tools/, contract/, and tests/ in cancho-tools).
+
+Test to add: a new script test at tests/conformance/test_peek_count_lines.py, imitating tests/conformance/test_io_hints.py. It writes the file `a\nb\nc\nd\ne\n` into a temporary directory and runs peek with `--lines 2:3 --count-lines`, then checks that the result has `eof` false, `next` equal to `{"line": 4}`, and `total_lines` 5. It runs the same file with `--lines 1:5 --max-bytes 3 --count-lines` and checks that `eof` is false whenever `truncated` is true, and that `next` is `{"line": 4}`. Before the change both checks fail. The test uses only the local filesystem and no network.
+
+Out of scope: the rest of issue 68 is left for later changes. That covers any further mismatch between the count-lines and non-count-lines outputs beyond cursor and eof, and any change to `total_lines` for binary or very long lines.
