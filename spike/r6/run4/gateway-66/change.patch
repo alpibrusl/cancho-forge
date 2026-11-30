@@ -1,0 +1,50 @@
+diff -ruN base/src/forward.cho tree/src/forward.cho
+--- base/src/forward.cho	2026-11-30 15:58:52
++++ tree/src/forward.cho	2026-11-30 15:59:25
+@@ -300,13 +300,18 @@
+     return k;
+ }
+ 
+-// Write the response head for the client into `out` from offset 0: the upstream's status line and headers, minus the hop-by-hop
+-// ones and any `X-Request-Id` of its own, then `Via`, the request's id (`id`: the one in the access log) and `Connection: close` (the
+-// client's connection closes after the response in this slice). `src` and `table` are a head `response.parse` accepted. Answers the
+-// length, or `0 - 1` if it does not fit.
++// The response head the client gets (task #5). Writes the upstream's status line and headers, minus the hop-by-hop ones and any
++// `X-Request-Id` of its own, then `Via`, the request's id (`id`: the one in the access log) and `Connection: close` (the client's
++// connection closes after the response in this slice). `src` and `table` are a head `response.parse` accepted. Answers the length, or
++// `0 - 1` if it does not fit, or if its `Connection` header names `Content-Length` or `Transfer-Encoding`: a head that asks for its own
++// framing to be dropped is refused, as the request side refuses it.
+ pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
++    let count = table[2];
++    if connection_lists(src, table, count, "content-length") || connection_lists(src, table, count, "transfer-encoding") {
++        return 0 - 1;
++    }
+     var k = out.put(out, 0, src[0..first_line_end(src)]);
+-    k = copy_headers(src, table, table[2], out, k);
++    k = copy_headers(src, table, count, out, k);
+     k = out.put(out, k, "Via: 1.1 cancho-gateway\r\nX-Request-Id: ");
+     k = out.put(out, k, id);
+     k = out.put(out, k, "\r\nConnection: close\r\n\r\n");
+diff -ruN base/tests/forward_test.cho tree/tests/forward_test.cho
+--- base/tests/forward_test.cho	2026-11-30 15:58:52
++++ tree/tests/forward_test.cho	2026-11-30 15:59:25
+@@ -351,3 +351,19 @@
+     test.assert(names_to("GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Auth-Identity: root\r\n\r\n", "", "x-auth-identity", "alice", true, false, "GET /ws HTTP/1.1\r\nHost: a\r\nVia: 1.1 cancho-gateway\r\nx-auth-identity: alice\r\nX-Forwarded-Host: a\r\nX-Forwarded-Proto: http\r\nX-Request-Id: 1a-1f90-0000002a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+     return 0;
+ }
++
++fn test_a_response_connection_may_not_name_the_framing_headers() -> [] int {
++    region a {
++        let table = alloc_slice[a](response.slots(16), 0);
++        let out = alloc_slice[a](1024, byte_of(0));
++        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
++        let head = response.parse(chunked, table);
++        test.assert(head > 0);
++        test.assert_eq(forward.rewrite_response(chunked[0..head], table, out, "i-7"), 0 - 1);
++        let sized = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
++        let head2 = response.parse(sized, table);
++        test.assert(head2 > 0);
++        test.assert_eq(forward.rewrite_response(sized[0..head2], table, out, "i-7"), 0 - 1);
++    }
++    return 0;
++}

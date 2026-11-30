@@ -1,0 +1,59 @@
+REQUEST
+title: replace: answer changed false and write nothing when content is unchanged
+kind: bug
+---
+Make the replace tool answer changed false, and leave the file alone, when the replacement yields the same bytes the file already holds (issue 69, the same-content case; the already-applied case already answers false).
+
+Today: in `apply` in `tools/replace/replace.cho`, the write path does not check whether anything changed:
+
+```
+            if go {
+                let result = atomic.replaced(heap, have, old, new);
+                borrow result as &r in {
+                    let content = buffer.bytes(r);
+```
+
+and further down:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+When the old text equals the new text, or the old text is absent and expect is 0, the replacement returns the file's own bytes. The code then rewrites the file and sets changed to true, although before_sha256 equals after_sha256 and diff is empty. The write tool answers changed false in the same case, and the reference says so for content the file already holds.
+
+Facts: bytes.equal(a, b) is already used in this file, and bytes is imported from std.bytes. have is the file's current content, in scope in that block, and content is the replaced content.
+
+What to change, in the one file only:
+
+Before:
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+After:
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else if bytes.equal(content, have) {
+                        // Nothing would change: write nothing and answer changed: false.
+                    } else {
+                        var failed_errno = 0;
+```
+
+The o set just above this block already has changed false, so the empty branch leaves the answer as it is. The file's edition stays 6. No other line changes.
+
+What must not change: the dry-run branch; the already-applied branch and its changed false answer; the if-sha256 and count checks; the locking in locked; the JSON field names and the text output; the contract package; and every other tool. Do not touch generated or manifests.
+
+The test to add: a new file tests/conformance/test_replace_noop.py, which imitates tests/conformance/test_write_create.py. It starts in a temporary directory whose file contains the text alpha, and runs the built replace binary the way that test runs the built write binary. It runs two invocations and checks each answer:
+- replace --old alpha --new alpha FILE must answer changed false, with before_sha256 equal to after_sha256 and diff empty, exit 0.
+- replace --old "no such text" --new x --expect 0 FILE must answer changed false, with the same hashes and empty diff, exit 0.
+
+It also checks that the file's bytes and its inode are unchanged after both runs, so that nothing was rewritten. Before the change, the first invocation answers changed true, so the test fails.
+
+Out of scope: the wording of the text-mode line for an unchanged run (it still says "unchanged (already applied)"); the dry-run answer for unchanged content; and any change to the write tool, the move tool, or the shared contract atomic module. These are later changes.

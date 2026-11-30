@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6 (section 9) and R-7 (section 12) both FAIL the rule; the request writer is not built as designed. Section 13 says what the evidence points to next.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6, R-7, R-8 and R-9 all FAIL the rule (done: 1, 1 to 2, 0, 4 of 9); the request writer is not built. Section 19 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -277,3 +277,52 @@ selection works, so it could not aim.
    bytes its neighbourhood adds, so the narrower try can drop the costly one.
 
 R-9: the same nine issues, the same rule, these two added.
+
+## 17. R-9: section 16 as run *(inputs committed before the run, 2026-11-30)*
+
+R-8's harness, the same nine issues, the same rule, one run. Two things added:
+
+1. **The sheet says how the builder selects** (`spike/r6/rules.txt`, last rule, replacing R-7's bundle rule): only the names between single
+   backticks are seeds; put there only the function to change, its file and the test file to imitate; every other name without backticks;
+   code in a fenced block, never in single backticks.
+2. **The refusal says what each name costs** (cancho-code PR 135, second commit, `selection.name_costs`): `bundle-too-large` lists each
+   span between backticks that names something, selected alone at level 1. On R-8's gateway 67 request [m]: `if status == 426 {` alone
+   selects 289,229 bytes, `response_challenge` (the function to change) 86,274. The narrower try's instruction now points at that list.
+
+## 18. R-9, measured *(2026-11-30; `spike/r6/run4/`)*
+
+**Spent: 0.33 US dollars** (the writer 0.11 over nine issues and three second tries; five builds 0.21).
+
+| issue | writer | the builder's check | build | outcome |
+|---|---|---|---|---|
+| gateway 57 | `DECLINE outside-paths` | - | - | declined: `admin_bind` needs the generator; and which option is a person's choice |
+| gateway 66 | `REQUEST`, first try | fits, 372,209 | accepted, 4/4 | **done** (the hand test passes) |
+| gateway 67 | `REQUEST`, second try | fits, 352,178 | accepted, 4/4 | **done** |
+| gateway 68 | `REQUEST`, first try | fits, 366,863 | stuck (`tests-failed` on every attempt) | not built |
+| gateway 71 | `DECLINE too-large` | - | - | declined: `accesslog.line_full`'s body was shown as a declaration only (over the bound) |
+| tools 67 | `DECLINE needs-compiler-change` | - | - | declined: `std.dirs` was not shown, so it could not name the call |
+| tools 68 | `REQUEST`, second try | fits, 291,227 | accepted, 4/4 | **done** |
+| tools 69 | `REQUEST`, second try | fits, 322,711 | accepted, 4/4 | **done** |
+| tools 70 | `REQUEST` | refused twice (484,756, then 457,833) | - | unfit: code in single backticks again (`buffer.drop(heap, n);` alone selects 384,096) |
+
+**Against the rule: fails** (4 done, issue 57 not done; 0 wrong, 0 refused for a rule on the sheet). Not at five or six, so no second run.
+
+**What moved [m]:** from 0 (R-8) to 4 done, and all four pass the hand change's own test. The backtick rule and the costs in the refusal
+did what R-8's evidence said they would: three of the four done needed the second try, and each second try fitted (gateway 67: 404,337
+in R-8, 352,178 here).
+
+## 19. What is left *(read, 2026-11-30)*
+
+The four runs separate what a writer can be given from what it cannot:
+
+1. **Input it was not given, still** (tools 67, gateway 71): the standard library's signatures (section 10 named them; R-7 to R-9 gave
+   only the agent guidelines and the editions), and the bodies of the named source files beyond 60,000 bytes. Both are mechanical.
+2. **Code between single backticks** (tools 70), despite the rule. This one is mechanical too: before the check, a step can move a
+   backticked span that is not a name (it has a space, a parenthesis or a semicolon) out of backticks. No model is needed to decide that.
+3. **A choice that is a person's** (gateway 57): no input fixes it. The writer named the options each time; that is the question to put to
+   a person (cancho-forge #149, answers from the phone), and its answer is one more line of input to the writer.
+4. **A build that gets stuck** (gateway 68) is the builder's, not the writer's: it was stuck on the hand-shaped request too in R-6.
+
+So the rule of section 6, "issue 57 done", cannot be met by a writer alone, and was the wrong bar: the hand request for 57 contained a
+person's decision. A fair rule for R-10 counts 57 as passed when the writer declines it **naming the options** and done when, given the
+person's choice, it writes a request that builds. That rule is to be fixed before R-10, with items 1 and 2.

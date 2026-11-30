@@ -1,0 +1,79 @@
+REQUEST
+title: limit: repair --max-line-bytes=N written as one argument
+kind: bug
+---
+Fix `too_long` in `contract/limit.cho` so that `--max-line-bytes=N` (flag and value in one argument) gets a `retry` repair, as the spaced form already does (cancho-tools issue 70, the whole of it: one slice).
+
+Today: in `contract/limit.cho`, `too_long` decides the repair from `cli.value_index` and `cli.value_is_whole`:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+        ...
+    } else {
+        w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+    }
+```
+
+With `--max-line-bytes=100`, `value_is_whole` is false, so the code falls to the final `else`, and the tool reports the false reason "the longest line is longer than the ceiling this tool can hold" for a line of 5006 bytes under a ceiling of 16777216. The `at < 0` branch cannot catch this form either, because `at` is not negative here. The function is shared by `seek`, `peek` and `tally`, so the fix lands in all three.
+
+Facts: the existing `else if` branch in the same function already rebuilds the argument list with `fail.retry_open`, `json.put_string`, `arg_count`, `arg` and `fail.retry_close`. Use that pattern. `bytes.equal` is already used with a literal second argument in `tools/peek/peek.cho`, and slicing a byte value with `[a..b]` is used throughout the tools.
+
+Exactly what to change, in `contract/limit.cho` only:
+
+1. Add the import `import std.bytes;` next to the other imports.
+
+2. In `too_long`, after `n = buffer.push_nat(heap, n, l.longest);`, find the one argument written as `--max-line-bytes=`:
+
+```
+    var joined = 0 - 1;
+    var k = 0;
+    while k < arg_count(args) {
+        if joined < 0 && len(arg(args, k)) > 17 && bytes.equal(arg(args, k)[0..17], "--max-line-bytes=") {
+            joined = k;
+        }
+        k = k + 1;
+    }
+```
+
+3. Insert a new branch between the existing first branch and the existing `else if l.longest <= ceiling && at < 0` branch. It rebuilds the argument list as the `at < 0` branch does, but replaces the argument at index `joined` with `--max-line-bytes=` followed by the longest line's length:
+
+```
+    } else if l.longest <= ceiling && joined >= 0 {
+        var o = fail.retry_open(heap, w);
+        var i = 0;
+        while i < arg_count(args) {
+            if i == joined {
+                var b = buffer.empty(heap, 40);
+                b = buffer.append(heap, b, "--max-line-bytes=");
+                borrow n as &r in {
+                    b = buffer.append(heap, b, buffer.bytes(r));
+                }
+                borrow b as &q in {
+                    o = json.put_string(heap, o, buffer.bytes(q));
+                }
+                buffer.drop(heap, b);
+            } else {
+                o = json.put_string(heap, o, arg(args, i));
+            }
+            i = i + 1;
+        }
+        w = fail.retry_close(heap, o);
+```
+
+The branch must come before `else if l.longest <= ceiling && at < 0`, so that the `=` form never gets a second `--max-line-bytes` appended. The existing first branch, the existing `at < 0` branch, the final `else`, and everything after `buffer.drop(heap, n);` stay as they are.
+
+What must not change:
+- The spaced form `--max-line-bytes N` (the first branch) and its repair.
+- The default-flag branch (`at < 0`), which adds the flag.
+- The message texts, the rule name `limit.line-too-long`, the hint, and the detail fields (`path`, `lines`, `first_line`, `longest`, `limit`).
+- `contract/cli.cho`, which is not edited; the new code does not depend on how `value_index` treats the `=` form.
+- Everything under `generated/**`, which is not in the allowed paths.
+- The public signature of `too_long` and of `Long`, and the callers in `tools/seek/seek.cho`, `tools/peek/peek.cho` and `tools/tally/tally.cho`.
+
+The test to add: a new file `tests/conformance/test_limit_equals.py`, imitating `tests/conformance/harness.py` in how it runs a tool and reads its JSON output. It makes a temporary root directory R containing `long.txt`, a file with one line of 5006 bytes and a short line. It runs `seek --root R --max-line-bytes=100 gamma long.txt`. It checks that the one `limit.line-too-long` error record carries a repair whose `kind` is `retry`, and that the retried arguments contain `--max-line-bytes=5006` in place of `--max-line-bytes=100`. A second case runs the spaced form `--max-line-bytes 100` on the same file and checks that the retry is still `--max-line-bytes 5006` with the same shape as before. Before the change, the first case reports `kind` `none`, so the test fails. The test uses only the loopback address, if it needs the network at all, which it should not.
+
+Out of scope: nothing else from issue 70 is in this change. The default-flag branch, the over-the-ceiling case, and any change to `contract/cli.cho` are not part of it. `peek` and `tally` share this function and get the same behaviour, but their own conformance tests are not added here.
