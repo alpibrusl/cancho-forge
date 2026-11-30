@@ -563,7 +563,7 @@ fn hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &w, &e, &n, &p, &b, &r, &k, &y,
             } else {
                 let req = publish_plan.request(heap, checkout, repo, branch, src_dir, src_name, dest, sha, buffer.bytes(pb), buffer.bytes(mb), extras);
                 borrow req as &qb in {
-                    code = ask_worker(heap, fs, exec, clock, io, hm, st, at, dir, workers, step, branch, dest, sha, buffer.bytes(qb));
+                    code = ask_worker(heap, fs, exec, clock, io, hm, st, at, dir, workers, step, branch, dest, sha, buffer.bytes(qb), "");
                 }
                 buffer.drop(heap, req);
             }
@@ -575,7 +575,7 @@ fn hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &w, &e, &n, &p, &b, &r, &k, &y,
 }
 
 // The workers directory is the operator file's `workers`: the worker is started beneath it, given the request, and answers one JSON line.
-fn ask_worker[&h, &f, &x, &c, &i, &m, &s, &d, &w, &p, &b, &y, &a, &q](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, at: int, dir: &d [byte], workers: &w [byte], step: &p [byte], branch: &b [byte], dest: &y [byte], sha: &a [byte], request: &q [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
+fn ask_worker[&h, &f, &x, &c, &i, &m, &s, &d, &w, &p, &b, &y, &a, &q, &r](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, at: int, dir: &d [byte], workers: &w [byte], step: &p [byte], branch: &b [byte], dest: &y [byte], sha: &a [byte], request: &q [byte], parts: &r [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
     var code = company_step.exit_refused();
     if journal_io.path_ok(fs, workers) == false {
         company_cmd.refuse(io, publish_plan.rule_worker_failed());
@@ -591,7 +591,7 @@ fn ask_worker[&h, &f, &x, &c, &i, &m, &s, &d, &w, &p, &b, &y, &a, &q](heap: &!h 
             borrow wdir as &wd in {
                 let (out, ran) = worker.run(heap, exec, wd, clock, worker_name(), request, 1048576, publish_deadline_ms());
                 borrow out as &ob in {
-                    code = settle(heap, fs, io, hm, st, at, dir, step, branch, dest, sha, ran, buffer.bytes(ob));
+                    code = settle(heap, fs, io, hm, st, at, dir, step, branch, dest, sha, ran, buffer.bytes(ob), parts);
                 }
                 buffer.drop(heap, out);
             }
@@ -602,7 +602,7 @@ fn ask_worker[&h, &f, &x, &c, &i, &m, &s, &d, &w, &p, &b, &y, &a, &q](heap: &!h 
 }
 
 // How the worker ended and what it said: a commit, a refusal of its own, or nothing usable.
-fn settle[&h, &f, &i, &m, &s, &d, &p, &b, &y, &a, &o](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, at: int, dir: &d [byte], step: &p [byte], branch: &b [byte], dest: &y [byte], sha: &a [byte], ran: process.Ran, out: &o [byte]) -> [heap, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
+fn settle[&h, &f, &i, &m, &s, &d, &p, &b, &y, &a, &o, &r](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, at: int, dir: &d [byte], step: &p [byte], branch: &b [byte], dest: &y [byte], sha: &a [byte], ran: process.Ran, out: &o [byte], parts: &r [byte]) -> [heap, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
     var ended = false;
     match ran {
         process.Ran::Code(n) => {
@@ -643,7 +643,7 @@ fn settle[&h, &f, &i, &m, &s, &d, &p, &b, &y, &a, &o](heap: &!h Heap, fs: &f Fs(
                 company_cmd.refuse(io, publish_plan.rule_worker_failed());
                 company_cmd.line(io, "reason: ", "the worker's reply names no commit");
             } else {
-                code = written(heap, fs, io, hm, st, at, dir, step, branch, dest, sha, json.string_view(out, tp, commit));
+                code = written(heap, fs, io, hm, st, at, dir, step, branch, dest, sha, json.string_view(out, tp, commit), parts);
             }
         } else {
             let rule = json.get(out, tp, 0, "rule");
@@ -668,11 +668,11 @@ fn settle[&h, &f, &i, &m, &s, &d, &p, &b, &y, &a, &o](heap: &!h Heap, fs: &f Fs(
 
 // The commit exists: write `steps/<id>/pr.md` beneath the step's directory (the name replaced, never written through a link) and print
 // the branch, the commit and the text.
-fn written[&h, &f, &i, &m, &s, &d, &p, &b, &y, &a, &k](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, at: int, dir: &d [byte], step: &p [byte], branch: &b [byte], dest: &y [byte], sha: &a [byte], commit: &k [byte]) -> [heap, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
+fn written[&h, &f, &i, &m, &s, &d, &p, &b, &y, &a, &k, &r](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, at: int, dir: &d [byte], step: &p [byte], branch: &b [byte], dest: &y [byte], sha: &a [byte], commit: &k [byte], parts: &r [byte]) -> [heap, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
     var text = buffer.empty(heap, 1);
     buffer.drop(heap, text);
     if bytes.equal(dest, publish_plan.patch_dest()) {
-        text = publish_plan.patch_pr_text(heap, hm, st, at, sha, branch, commit);
+        text = publish_plan.patch_pr_text(heap, hm, st, at, sha, branch, commit, parts);
     } else {
         text = publish_plan.pr_text(heap, hm, st, at, sha, dest, branch, commit);
     }
@@ -850,7 +850,11 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
                 if verdict.code != 0 {
                     company_cmd.refuse(io, patch_check.rule_name(verdict.code));
                 } else {
-                    code = patch_hand_over(heap, fs, exec, clock, io, hm, st, journal, at, dir, buffer.bytes(ed), buffer.bytes(pb), want, slug, checkout, trailer, company_step.op_text(src, tp, "workers"), step, branch, adopt, repo_row.vcs_kind(src, tp, row), company_step.op_text(src, tp, "checker"));
+                    let parts = change_parts(heap, fs, hm, st, dir, step);
+                    borrow parts as &cp in {
+                        code = patch_hand_over(heap, fs, exec, clock, io, hm, st, journal, at, dir, buffer.bytes(ed), buffer.bytes(pb), want, slug, checkout, trailer, company_step.op_text(src, tp, "workers"), step, branch, adopt, repo_row.vcs_kind(src, tp, row), company_step.op_text(src, tp, "checker"), buffer.bytes(cp));
+                    }
+                    buffer.drop(heap, parts);
                 }
             }
         }
@@ -861,7 +865,7 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
 }
 
 // Everything is checked on Forge's side: the files the patch touches, the base commit, the provenance and the commit message; then the worker.
-fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &u, &n, &b, &q](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], at: int, dir: &d [byte], evdir: &e [byte], patch: &p [byte], sha: &w [byte], slug: &g [byte], checkout: &k [byte], trailer: &t [byte], workers: &u [byte], step: &n [byte], branch: &b [byte], adopt: bool, vcs: int, compiler: &q [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
+fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &u, &n, &b, &q, &r](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], at: int, dir: &d [byte], evdir: &e [byte], patch: &p [byte], sha: &w [byte], slug: &g [byte], checkout: &k [byte], trailer: &t [byte], workers: &u [byte], step: &n [byte], branch: &b [byte], adopt: bool, vcs: int, compiler: &q [byte], parts: &r [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
     let base = change_base(heap, journal, step);
     var code = company_step.exit_refused();
     var have = false;
@@ -913,7 +917,7 @@ fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &
                         } else {
                             let req = publish_plan.request_patch(heap, checkout, slug, branch, evdir, "change.patch", buffer.bytes(fb2), sha, buffer.bytes(bb3), buffer.bytes(db), buffer.bytes(pb), buffer.bytes(mb), adopt, vcs, compiler, company_manifest.id_of(hm), step);
                             borrow req as &qb in {
-                                code = ask_worker(heap, fs, exec, clock, io, hm, st, at, dir, workers, step, branch, publish_plan.patch_dest(), sha, buffer.bytes(qb));
+                                code = ask_worker(heap, fs, exec, clock, io, hm, st, at, dir, workers, step, branch, publish_plan.patch_dest(), sha, buffer.bytes(qb), parts);
                             }
                             buffer.drop(heap, req);
                         }
@@ -928,4 +932,89 @@ fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &
     buffer.drop(heap, files);
     buffer.drop(heap, base);
     return code;
+}
+
+// ---- the pull request's text, from the change (docs/pr-publish.md section 10) --------------------------------------------------------------
+
+// The change a derived step belongs to: its id up to the first dot; empty for a step of the manifest's own or a change the journal does not hold.
+fn change_of[&m, &s, &p](hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, step: &p [byte]) -> [] &p [byte] {
+    var k = 0;
+    while k < len(step) && int_of(step[k]) != 46 {
+        k = k + 1;
+    }
+    if k == len(step) || len(company_state.change_field(st, step[0..k], 2)) == 0 {
+        return step[0..0];
+    }
+    return step[0..k];
+}
+
+// The id of a `repo.review` step that needs `step`, or empty.
+fn review_of[&m, &p](hm: &m company_manifest.Manifest, step: &p [byte]) -> [] &m [byte] {
+    var k = 0;
+    while k < company_manifest.step_count(hm) {
+        let s = company_manifest.step_at(hm, k);
+        if bytes.equal(company_manifest.step_task_name(s), "repo.review") {
+            var n = 0;
+            while n < company_manifest.step_needs_count(hm, s) {
+                if bytes.equal(company_manifest.step_need(hm, s, n), step) {
+                    return company_manifest.step_id(hm, s);
+                }
+                n = n + 1;
+            }
+        }
+        k = k + 1;
+    }
+    let none = company_manifest.id_of(hm);
+    return none[0..0];
+}
+
+// The parts of the pull request's text for `step` (`publish_plan.pr_parts`), or empty for a step that belongs to no change. A request or a review
+// that cannot be read is left out: the text is a person's help, not a check.
+fn change_parts[&h, &f, &m, &s, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, dir: &d [byte], step: &p [byte]) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
+    let change = change_of(hm, st, step);
+    if len(change) == 0 {
+        return buffer.empty(heap, 1);
+    }
+    let cdir = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/changes");
+    let cname = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 32), change), ".txt");
+    var request = buffer.empty(heap, 1);
+    borrow cdir as &cd in {
+        borrow cname as &cn in {
+            let (got, why) = company_files.read_artifact(heap, fs, buffer.bytes(cd), buffer.bytes(cn));
+            if why == 0 {
+                buffer.drop(heap, request);
+                request = got;
+            } else {
+                buffer.drop(heap, got);
+            }
+        }
+    }
+    buffer.drop(heap, cdir);
+    buffer.drop(heap, cname);
+    var lines = buffer.empty(heap, 1);
+    let rid = review_of(hm, step);
+    if len(rid) > 0 {
+        let rdir = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), rid), "/ev");
+        borrow rdir as &rd in {
+            let (doc, why) = company_files.read_artifact(heap, fs, buffer.bytes(rd), "review.json");
+            if why == 0 {
+                buffer.drop(heap, lines);
+                borrow doc as &db in {
+                    lines = publish_plan.review_lines(heap, buffer.bytes(db));
+                }
+            }
+            buffer.drop(heap, doc);
+        }
+        buffer.drop(heap, rdir);
+    }
+    var out = buffer.empty(heap, 1);
+    borrow request as &rq in {
+        borrow lines as &lb in {
+            buffer.drop(heap, out);
+            out = publish_plan.pr_parts(heap, company_state.change_field(st, change, 2), company_state.change_issue(heap, st, change), change, buffer.bytes(rq), buffer.bytes(lb));
+        }
+    }
+    buffer.drop(heap, request);
+    buffer.drop(heap, lines);
+    return out;
 }
