@@ -1,0 +1,20 @@
+REQUEST
+title: replace: answer changed:false and skip the write when content is unchanged
+kind: bug
+---
+Make `replace` (issue 69, the whole issue as one slice) answer `changed: false` and leave the file untouched when the new content equals the content already in the file, as `write` already does.
+
+Today: the issue reports that `apply` in `tools/replace/replace.cho` always calls `atomic.replace` and answers `changed: true`. When the result equals the file's content, the answer has equal `before_sha256` and `after_sha256`, an empty `diff: []`, and `changed: true`, and the file is written again. `docs/reference.md` says `changed` is false for content the file already holds, and `write` does this. The examples in the issue: on a file containing `alpha`, `replace --old alpha --new alpha FILE` and `replace --old "no such text" --new x --expect 0 FILE` must both answer `changed: false` and must not write. The source of `apply` was not among the files shown with this request, so the builder must read it there.
+
+Facts: `contract/atomic.cho` exports `replaced(heap, text, old, new)`, which builds the replaced text, and `occurrences(text, needle)`, which counts matches. Both are shown and both are existing functions. `atomic.replace` is the write step.
+
+Exactly what to change:
+1. `tools/replace/replace.cho`, in `apply`: after the new content is computed and before `atomic.replace` is called, compare the new content with the content the file holds. If they are equal, skip `atomic.replace` and answer `changed: false`, with the same hashes, the same `diff` (empty), and the same exit status as the existing no-match or match-count path. Otherwise keep the current behavior unchanged.
+2. Do not change the output schema (`schemas/replace.v1.json`) or the exit-code table.
+3. `set edition N` is not needed; keep the file's edition as it is.
+
+What must not change: the `write` tool; `atomic.cho`; the output fields and their shapes; the behavior when there is a real change (the file is written, `changed: true`, and the diff is as before); the `--expect` count check; `generated/` and `manifests/`.
+
+The test to add: `tests/conformance/test_replace_unchanged.py`, a new file under `tests/`, imitating the process-level style of `tests/conformance/harness.py`. It uses `Fixture()` and `run("replace", ...)` from `harness.py`, and `Fixture.path("plain.txt")` (which contains `alpha`). Two cases: (a) `replace --old alpha --new alpha` on that file: check the status is 0, `changed` is false, `before_sha256` equals `after_sha256`, `diff` is empty, and the file's bytes and mtime are unchanged. (b) `replace --old "no such text" --new x --expect 0` on that file: check `changed` is false, the bytes are unchanged, and the mtime is unchanged. Both fail before the change because `changed` is true.
+
+Out of scope: any other issue in the repository; changes to `write`; changes to `docs/reference.md` (it already states the correct behavior); changes to the generated files, which the cancho build produces.

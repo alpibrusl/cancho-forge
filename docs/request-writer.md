@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30); R-6 (section 6) not run; nothing built.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30); R-6 run once (section 9): the rule FAILS, 1 of 9 done; the design is changed in section 10 and not built.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -112,3 +112,53 @@ Recorded with the result: each written request beside the hand one, the tokens a
   by a step that never sees the patch.
 * If it fails: the numbers say whether the writer misread the issue (wrong), the rules (writer's fault) or the code (not built), and the
   next design starts from the largest of the three.
+
+## 9. R-6, measured *(2026-11-30; `spike/r6/run1/`)*
+
+One run, as section 6 says: the writer (`spike/r6/ask`, `claude-haiku-5-5`) once per issue, then one build by a scratch copy of the pilot's
+company (its builder from cancho-code main d42b53a, its audits, its model), then the hand check. **Spent: 0.18 US dollars** (the nine writer
+calls 0.05; the two builds that called the model 0.13).
+
+| issue | writer | build | outcome |
+|---|---|---|---|
+| gateway 57 | `DECLINE needs-compiler-change` | - | declined: it was not shown that `tcp_listen_on` exists at edition 9 |
+| gateway 66 | `REQUEST` bug | `bundle-too-large` | not built |
+| gateway 67 | `REQUEST` bug | `bundle-too-large` | not built |
+| gateway 68 | `REQUEST` bug | stuck after its attempts | not built |
+| gateway 71 | `DECLINE unclear` | - | declined: the file to change (`src/proxy.cho`) was not shown, over the bound |
+| tools 67 | `DECLINE unclear` | - | declined: the file to change (`tools/list/list.cho`) was not shown, over the bound |
+| tools 68 | `REQUEST` bug | accepted, 4/4 | **done**: the hand test (`test_peek_count_lines.py`) passes on its code |
+| tools 69 | `REQUEST` bug | `bundle-too-large` | not built |
+| tools 70 | cut at `max_tokens` (8,192) | - | not built (malformed) |
+
+**Against the rule** (issue 57 done, at least six of nine done, none wrong, no refusal for a rule on the sheet): **fails**. 1 done, 0 wrong,
+0 refused for a rule on the sheet, 3 declined, 5 not built. It is not within reach of a second run (section 6: a second run only at five or
+six done).
+
+**Why, read from the evidence** (each reply, request and build log is in `spike/r6/run1/<issue>/`):
+
+* **The harness hid the code** in two of the three declines. Section 2's "the files the issue names, up to 60,000 bytes" was filled in path
+  order, so documentation and generated files named by a word came first and the one source file to change was cut. The writer's declines
+  were correct for what it was shown: it refused to invent code, as its instruction says.
+* **The writer did not know the compiler** (issue 57). A person knew that edition 9 has `tcp_listen_on`; nothing the writer was given says
+  so, and it declined rather than guess. That is the right answer to the input and the wrong input.
+* **The written requests were too wide for the builder** (three of four `REQUEST`s that reached it). They were 2,600 to 4,000 bytes against
+  about 1,250 for the hand requests of the same issues, quoted more code, and named more functions; the builder selects what it shows its
+  model by what the request names, and the selection was over `--max-bundle`. The sheet did not say so: it is a rule of the builder that
+  section 4 missed, so it is counted "not built", not "writer's fault", as section 6 defined.
+* **The bound on the answer** (8,192 tokens) was too small for one issue.
+
+## 10. What changes before a second measurement *(designed)*
+
+1. **What the writer is shown**: the source and test files first (under the repository's allowed paths), each named file whole if it fits,
+   and the declarations (`cancho print`'s signatures) of the rest; documentation and generated files last. The file the issue names by path
+   is never the one cut.
+2. **The compiler's facts**: the pinned compiler's agent guidelines (`cancho agent-guidelines`) and the standard library's signatures for
+   the capabilities the repository uses, as the builder's primer already is.
+3. **A rule on the sheet for the bundle**: a request names the files to change, the functions to change in them and the one test file it
+   imitates, nothing else; it does not quote code longer than the lines that change. Measured target: the hand requests' length (about
+   1,250 bytes).
+4. `max_tokens` 16,000, as the builder's agent.
+
+R-7 then repeats section 6 on the same nine issues with the same rule. If it passes, section 8 applies; if it fails again, the next design
+starts from the largest of the failure causes, as section 8 says.

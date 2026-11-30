@@ -1,0 +1,119 @@
+diff -ruN base/tests/conformance/test_peek_count_lines.py tree/tests/conformance/test_peek_count_lines.py
+--- base/tests/conformance/test_peek_count_lines.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_count_lines.py	2026-11-30 13:33:04
+@@ -0,0 +1,52 @@
++"""`peek --count-lines` keeps the range's cursor and eof (tools/peek issue 68, slice 1).
++
++With --count-lines the file is read to its end for total_lines. That pass used to change the cursor and eof the range had
++computed: a bounded range reported eof true and next null, and a budget stop reported eof true beside truncated true.
++
++On the file a\\nb\\nc\\nd\\ne\\n:
++* --lines 2:3 --count-lines must answer eof false, next {"line": 4}, total_lines 5;
++* --lines 1:5 --max-bytes 3 --count-lines must answer next {"line": 4}, and eof false whenever truncated is true.
++The same range without --count-lines is the reference: the cursor and eof must be the same with the flag.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++
++class CountLines(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="peek-count-")
++        with open(os.path.join(self.dir, "f.txt"), "wb") as f:
++            f.write(b"a\nb\nc\nd\ne\n")
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def data(self, *args):
++        r = run("peek", "--root", self.dir, *args, "f.txt")
++        self.assertEqual(r.status, 0, r)
++        return r.doc()["data"]
++
++    def test_a_bounded_range_keeps_its_cursor_and_eof(self):
++        plain = self.data("--lines", "2:3")
++        counted = self.data("--lines", "2:3", "--count-lines")
++        self.assertEqual(counted["total_lines"], 5)
++        self.assertFalse(counted["eof"], counted)
++        self.assertEqual(counted["next"], {"line": 4})
++        self.assertEqual(counted["eof"], plain["eof"])
++        self.assertEqual(counted["next"], plain["next"])
++
++    def test_a_budget_stop_keeps_its_cursor_and_eof(self):
++        counted = self.data("--lines", "1:5", "--max-bytes", "3", "--count-lines")
++        self.assertTrue(counted["truncated"], counted)
++        self.assertFalse(counted["eof"], counted)
++        self.assertEqual(counted["next"], {"line": 4})
++        self.assertEqual(counted["total_lines"], 5)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-11-30 13:30:43
++++ tree/tools/peek/peek.cho	2026-11-30 13:33:04
+@@ -136,16 +136,21 @@
+     var used = 0;
+     var r = lines.start(heap, cap);
+     var going = true;
+-    var past = false;
++    // `settled`: the range's own answer (its cursor, eof and truncated) is decided. With `count_all` the rest of the
++    // file is still read for `total_lines`, and that reading changes nothing else.
++    var settled = false;
+     while going {
+         let (stepped, status) = lines.next(heap, r);
+         r = stepped;
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            if !settled {
++                s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            }
+             going = false;
+         } else {
++            let settled_already = settled;
+             var n = 0;
+             var size_here = 0;
+             var line_at = 0;
+@@ -154,12 +159,12 @@
+                 size_here = lines.length(rr);
+                 line_at = lines.offset(rr);
+             }
+-            let wanted = n >= from && (to < 0 || n <= to) && !past;
++            let wanted = n >= from && (to < 0 || n <= to) && !settled_already;
+             if wanted && used + size_here > budget && n > from {
+                 // Out of budget: stop here, and say where to go on. The first
+                 // line is always returned whole (or reported too long), so a
+                 // budget smaller than one line still makes progress.
+-                past = true;
++                settled = true;
+                 s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: true, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             } else if wanted {
+                 items = json.begin_object(heap, items);
+@@ -194,8 +199,8 @@
+                 }
+                 items = json.end_object(heap, items);
+             }
+-            if to >= 0 && n >= to && !count_all {
+-                going = false;
++            if to >= 0 && n >= to && !settled_already {
++                settled = true;
+                 // Whether this was the last line is known only by looking.
+                 let (after, status2) = lines.next(heap, r);
+                 r = after;
+@@ -211,7 +216,8 @@
+                 } else if !s.truncated {
+                     s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                 }
+-            } else if past && !count_all {
++            }
++            if settled && !count_all {
+                 going = false;
+             }
+         }

@@ -1,0 +1,49 @@
+REQUEST
+title: problem: 426 for ws.version carries Upgrade: websocket (RFC 9110)
+kind: bug
+---
+Add the `Upgrade: websocket` header to the 426 that `problem.response` writes, as issue 67 asks (slice 1 of 1: the whole issue).
+
+Today: in `src/problem.cho`, `response_challenge` writes the 426 head with this block:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+It carries `Sec-WebSocket-Version: 13` but no `Upgrade` header. RFC 9110 section 15.5.22 says a server MUST send an `Upgrade` header field in a 426 response to name the required protocol. So `problem.response(buf, 426, "ws.version", id)` writes a head without `\r\nUpgrade: websocket\r\n`.
+
+Facts: none needed beyond the code above.
+
+Change, in `src/problem.cho` only:
+
+Before:
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+After:
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: the protocol the server requires. RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+The `Upgrade` line comes before `Sec-WebSocket-Version`, so the head contains both `\r\nUpgrade: websocket\r\n` and `Sec-WebSocket-Version: 13`. Change nothing else in the function, and leave the `edition` line as it is.
+
+What must not change:
+- The status, reason phrase, `Content-Type`, `Content-Length`, `X-Request-Id`, `Connection: close` and the body of every response, including the 426.
+- Every other status and rule: the `Upgrade` header is written only when `status == 426`.
+- The `Sec-WebSocket-Version: 13` line and its position relative to the other headers.
+- `reason`, `body` and `response_challenge`'s signature.
+
+The test to add: `fn test_426_ws_version_names_the_upgrade` in `tests/problem_test.cho`, in the style of the existing tests in that file. It starts a buffer of the size the existing tests use and an id of a short literal, and calls `problem.response(buf, 426, "ws.version", id)`. It asserts that the length is above 0, that the head (the bytes before the first `\r\n\r\n`) starts with `HTTP/1.1 426`, that it contains `\r\nUpgrade: websocket\r\n`, and that it contains `Sec-WebSocket-Version: 13`. Before the change the `Upgrade` assertion fails, so the test fails on the current code.
+
+Out of scope: nothing else in issue 67. The issue asks for this one header and no other change to the 426 or to the `ws.version` rule.

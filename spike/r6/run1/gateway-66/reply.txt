@@ -1,0 +1,39 @@
+REQUEST
+title: forward: keep framing headers that a response's Connection names
+kind: bug
+---
+Keep a response's `Transfer-Encoding` and `Content-Length` when the upstream's `Connection` header names them, so the head keeps the framing that the relayed body uses (cancho-gateway issue 66, the whole issue; this is its only slice).
+
+Today: in `src/forward.cho`, `copy_headers` drops every header that `named_by_connection` reports, and `rewrite_response` calls it:
+
+    if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+
+For the upstream head `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n`, this drops `Transfer-Encoding: chunked`. The same happens to `Content-Length: 5` with `Connection: close, content-length`. The body bytes are still relayed as the upstream framed them, so the client gets a head with no framing header and, for a chunked body, raw chunk framing as content. The request side already refuses such a `Connection` (`rewrite_with` returns `0 - 1` when `connection_lists` finds `content-length`, `transfer-encoding` or `host`), and the module header says the same rule shapes the response head.
+
+Facts: `named_by_connection`, `hop_by_hop`, `is` and `name_of` are all defined in `src/forward.cho` and are used by `copy_headers` as shown above. `copy_headers` receives `count` as its own parameter, so no new argument is needed.
+
+Change (`src/forward.cho` only; no `set edition` line changes):
+
+1. In `copy_headers`, replace the copy condition
+
+       if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+
+   with
+
+       let framing = is(name_of(src, table, i), "transfer-encoding") || is(name_of(src, table, i), "content-length");
+       if !hop_by_hop(name_of(src, table, i)) && (framing || !named_by_connection(src, table, count, i)) && !is(name_of(src, table, i), "x-request-id") {
+
+   so that a `Transfer-Encoding` or `Content-Length` header is copied whatever the `Connection` header names. `Connection` itself stays dropped as a hop-by-hop header.
+
+2. In the comment above `copy_headers`, change "any a `Connection` header names" to "any a `Connection` header names (except `Transfer-Encoding` and `Content-Length`, which frame the body and are kept)".
+
+What must not change: `rewrite_response`'s output apart from the framing headers; the removal of every other hop-by-hop header and every other `Connection`-named header in responses; the `X-Request-Id` removal in `copy_headers`; `rewrite_with`'s refusal of a request whose `Connection` names a framing header; the `hop_by_hop` list; the `rule_count`, `tag` and `status` tables; all other files; the edition of every file.
+
+Test to add: in `tests/forward_test.cho`, the existing file that holds the `rewrite_response` tests. Imitate its existing response-head tests exactly in how they build the parsed head and the output buffer and pass an id. Add two `fn test_...` functions:
+
+- `test_response_keeps_transfer_encoding_named_by_connection`: starts with the head `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n`, calls `rewrite_response`, and checks that the output contains `Transfer-Encoding: chunked\r\n` and does not contain `Connection: Transfer-Encoding`.
+- `test_response_keeps_content_length_named_by_connection`: starts with the head `HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\n`, calls `rewrite_response`, and checks that the output contains `Content-Length: 5\r\n`.
+
+Both fail on the current code, because the framing header is dropped, and pass after the change.
+
+Out of scope: the other option the issue allows, refusing such a response head with a negative return, which is not taken here; the other response paths and the response body relay (`src/response.cho`, not shown); any change to the request side; any docs update beyond the comment in step 2; the rest of issue 66 beyond this slice, which is the whole issue.

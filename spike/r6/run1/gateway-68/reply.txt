@@ -1,0 +1,36 @@
+REQUEST
+title: problem: admin.method 405 carries Allow: GET (RFC 9110 15.5.6)
+kind: bug
+---
+Issue #68, the admin listener's 405 (`admin.method`): `problem.response` adds `Allow: GET` to that response's head. The 405 of `route.method` is unchanged.
+
+Today: in `src/problem.cho`, `response_challenge` writes the headers of every response, and the only status-specific header it adds is the 426 `Sec-WebSocket-Version`:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+    k = out.put(out, k, "\r\nX-Request-Id: ");
+```
+
+So a 405 for `admin.method` has no `Allow` header. RFC 9110 section 15.5.6 says the origin server MUST send one in a 405. `src/admin.cho` maps code 10 to the tag `"admin.method"` and to status 405 (`status(code)`), and the admin listener serves `GET` only, so the value is the fixed `GET`.
+
+Facts: `problem.response(buf, 405, "admin.method", id)` is the call the admin listener's refusal makes. Its head does not contain `\r\nAllow: GET`. The rule `route.method` is also a 405 (in `src/route.cho`), but its `Allow` value depends on the routes, so it is not part of this change.
+
+Change, in `src/problem.cho` only, in `response_challenge`: insert this block directly after the closing brace of the `if status == 426 { ... }` block and before `k = out.put(out, k, "\r\nX-Request-Id: ");`:
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        // RFC 9110 15.5.6: a 405 names the methods the resource allows; the admin listener serves GET only.
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+Nothing else in the file changes. The edition stays `edition 5;`. Headers do not count toward Content-Length, so that value is unchanged.
+
+What must not change: the bytes of every response whose rule is not `admin.method`, including the 405 of `route.method`; the bytes of the 426, 401, 429 and 404 responses; `body`, `reason`, `response`, `response_after`; the `Content-Length` computation; `src/admin.cho`; every existing test in `tests/problem_test.cho`.
+
+Test to add: in `tests/problem_test.cho`, a new function `fn test_a_405_from_the_admin_listener_allows_get() -> [] int`, imitating `test_a_401_carries_the_routes_challenge_and_no_other_response_does` in the same file. It starts `region a` with a 512-byte buffer and calls `problem.response(buf, 405, "admin.method", "i")`. It checks that the result is greater than 0 and that `bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0`. It then calls `problem.response(buf, 405, "route.method", "i")` and checks `bytes.find(buf[0..m], "Allow") < 0`, so the route rule still gets no `Allow` from this change. On the current code the first find returns -1, so the test fails before the change.
+
+Out of scope: the `Allow` header for `route.method`, whose value must come from the methods of the matching routes (a later change that needs the route data and its own test); the other responses that lack a required header, if any are found later.
