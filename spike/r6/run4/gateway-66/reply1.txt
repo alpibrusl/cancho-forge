@@ -1,0 +1,65 @@
+REQUEST
+title: forward: refuse a response whose Connection names a framing header
+kind: bug
+---
+Refuse a response head whose `Connection` header names `Transfer-Encoding` or `Content-Length`, in `rewrite_response` in src/forward.cho, which answers `0 - 1`. This is the refuse option of issue 66 (cancho-gateway), and it is the whole issue in one slice.
+
+Today: `rewrite_response` in src/forward.cho copies the upstream's headers with `copy_headers`, and `copy_headers` drops every header that a `Connection` header names:
+
+```
+fn copy_headers[&s, &t, &o](src: &s [byte], table: &t [int], count: int, out: &!o [byte], at: int) -> [] int {
+    ...
+        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+`rewrite_response` then writes the rest of the head and the body is relayed as the upstream framed it. For the upstream head `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n` the response head has no `Transfer-Encoding`, and a chunked body reaches the client as raw chunk framing. The same happens to `Content-Length: 5` with `Connection: close, content-length`. The request side already refuses this (`connection_lists` on `content-length` and `transfer-encoding` in `rewrite_with`, returning `0 - 1`), and the module comment says the same rule shapes the response head. The response side does not apply it.
+
+Facts: `connection_lists(src, table, count, token)` is defined in src/forward.cho and already answers whether a `Connection` value among the first `count` headers lists `token`, ignoring case. `rewrite_response` already reads the header count as `table[2]`. Nothing else needs to be found.
+
+What to change, all in src/forward.cho. In `rewrite_response`, before the first `out.put`, refuse the head. Replace
+
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+    k = copy_headers(src, table, table[2], out, k);
+```
+
+with
+
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    let count = table[2];
+    if connection_lists(src, table, count, "content-length") || connection_lists(src, table, count, "transfer-encoding") {
+        return 0 - 1;
+    }
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+    k = copy_headers(src, table, count, out, k);
+```
+
+Also extend the comment above `rewrite_response` so it says the head is refused, answering `0 - 1`, when its `Connection` header names `Content-Length` or `Transfer-Encoding`. Change nothing else in src/forward.cho. `copy_headers`, `rewrite_with` and the request side are unchanged.
+
+What must not change: the request side (`rewrite`, `rewrite_auth`, `rewrite_upgrade`, `rewrite_upgrade_auth`, `rewrite_with`); `copy_headers`' behaviour for every other header; the response head's `Via`, `X-Request-Id` and `Connection: close` lines; the existing tests in tests/forward_test.cho, all of which must still pass (none names a framing header in a response `Connection`).
+
+The test to add goes in tests/forward_test.cho, a new function after `test_a_response_head_that_does_not_fit_is_refused`, imitating `test_a_response_head_that_does_not_fit_is_refused` and `test_the_response_head_loses_hop_by_hop_headers_and_closes`:
+
+```
+fn test_a_response_connection_may_not_name_the_framing_headers() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
+        let head = response.parse(chunked, table);
+        test.assert(head > 0);
+        test.assert_eq(forward.rewrite_response(chunked[0..head], table, out, "i-7"), 0 - 1);
+        let sized = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
+        let head2 = response.parse(sized, table);
+        test.assert(head2 > 0);
+        test.assert_eq(forward.rewrite_response(sized[0..head2], table, out, "i-7"), 0 - 1);
+    }
+    return 0;
+}
+```
+
+This test fails on the current code, because `rewrite_response` answers a length (not `0 - 1`) for both heads. It starts two response heads, one chunked and one sized, each with a `Connection` header that names its own framing header, and checks that `rewrite_response` refuses each with `0 - 1`.
+
+Out of scope: the proxy's handling of a refused response head (it is not shown and is not changed); the `Connection` rule for a `Host` or a framing header in a response's other paths; the rest of the header policy in docs/headers.md; the wording of the module comment beyond `rewrite_response`'s own. The issue's other option, keeping the framing header instead of refusing, is not taken here.

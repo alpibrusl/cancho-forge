@@ -1,0 +1,81 @@
+REQUEST
+title: peek: --count-lines keeps the range cursor instead of a false eof
+kind: bug
+---
+Fix `peek --count-lines` so it reports the same eof and next cursor as without the flag, for issue 68 (the whole of the issue; it is one slice).
+
+Today: in `tools/peek/peek.cho`, `read_lines` decides the cursor only when `count_all` is false. The lookahead that sets `eof` and `next` is guarded by `!count_all`, and the stop is guarded the same way:
+
+```
+            if to >= 0 && n >= to && !count_all {
+                going = false;
+```
+
+```
+            } else if past && !count_all {
+                going = false;
+            }
+```
+
+With `--count-lines` the loop never stops, so it reads to the end of the file, and the `done` branch then overwrites the cursor with `eof: true`:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, ...
+```
+
+So `peek --lines 2:3 --count-lines` on a five-line file gives `eof: true, next: null`, where without the flag it gives `eof: false, next: {"line": 4}`. With `--lines 1:5 --max-bytes 3 --count-lines` it gives `truncated: true` and `eof: true` together. The fix is to record the cursor once, at the point where the non-count code stops, and let counting continue without touching it.
+
+Facts: the total still comes from `lines.number(rr)` at the end of `read_lines`, so counting to the end is already correct. The line the lookahead reads is counted by the lines state, and the body never needs it, because it is past the range.
+
+Exactly what to change, all in `tools/peek/peek.cho`, in `read_lines` only:
+
+1. After the line `    var past = false;` add:
+```
+    var settled = false;
+```
+
+2. Replace the whole block that begins `            if to >= 0 && n >= to && !count_all {` and ends with `            } else if past && !count_all {` / `                going = false;` / `            }` (the closing brace of the `if wanted` chain at the end of the `else` branch) with:
+```
+            if to >= 0 && n >= to && !settled {
+                settled = true;
+                // Whether this was the last line is known only by looking.
+                let (after, status2) = lines.next(heap, r);
+                r = after;
+                var more = status2;
+                if more == lines.need() {
+                    r = lines.fill_file(r, file);
+                    let (after2, status3) = lines.next(heap, r);
+                    r = after2;
+                    more = status3;
+                }
+                if more == lines.done() {
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                } else if !s.truncated {
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                }
+            }
+            if past {
+                settled = true;
+            }
+            if settled && !count_all {
+                going = false;
+            }
+```
+The lookahead block keeps its body exactly as it was, apart from the guard and the moved `going = false`. Without the flag, the loop stops in the same iteration as before, so the non-count path is unchanged.
+
+3. In the `done` branch, change only the `eof` field of that one `Seen` literal, from `eof: true` to:
+```
+eof: s.eof || !settled,
+```
+A read that ended without the cursor being settled still answers eof true. A settled cursor keeps the eof it was given.
+
+What must not change: the output without `--count-lines` (every field, byte for byte); the budget and truncation rule in the `wanted && used + size_here > budget` branch; `read_bytes`; `put_seen`; `total_lines` (still the count of all lines); the `toolbox.lines` contract; and the `flag_table`, `range` and `body` functions. No other file changes.
+
+The test to add: `tests/conformance/test_peek_count_lines.py`, imitating the existing `tests/conformance/test_move.py`. It uses the shared `harness.py` in the same directory: `harness.Fixture()` for a scratch root, `harness.run("peek", ...)` for each call, and `Result.doc()` for the one JSON document. Clean up the fixture in a `finally`.
+
+It starts by writing `five.txt` with the bytes `a\nb\nc\nd\ne\n` into the fixture root. It runs `peek --root <root> --lines 2:3 --count-lines five.txt` and `peek --root <root> --lines 2:3 five.txt`, and checks that both exit 0. It asserts that the flagged answer has `eof` false, `next` equal to `{"line": 4}` and `total_lines` 5, and that its `eof` and `next` equal those of the unflagged answer.
+
+Then it runs `peek --root <root> --lines 1:5 --max-bytes 3 --count-lines five.txt` and asserts that it is never `truncated: true` together with `eof: true`. Before the fix, both cases fail, because the flagged answer reports `eof: true`.
+
+Out of scope: nothing else in the issue. The issue is the single bug in the `--count-lines` cursor, and this change is the whole of it.

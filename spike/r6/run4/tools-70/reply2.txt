@@ -1,0 +1,65 @@
+REQUEST
+title: limit: repair a --max-line-bytes=N argument written as one word
+kind: bug
+---
+Fix the repair that `too_long` in `contract/limit.cho` builds when the line-length flag comes as one argument, `--max-line-bytes=N` (issue 70, the equals form only: one slice).
+
+Today: `too_long` builds the retry only when the flag and its value are two arguments. The first branch tests `cli.value_is_whole`, which is false for the equals form. `at` is not negative either, so the final else runs and reports "the longest line is longer than the ceiling this tool can hold". For a 5006-byte longest line under a ceiling of 16777216, that reason is false. The repair should be a retry that raises the cap to the longest line.
+
+Facts: the default-flag branch in the same function already rebuilds the argument list with fail.retry_open, json.put_string, arg_count, arg and fail.retry_close, and that is the pattern to use. The file already uses buffer.empty, buffer.append, buffer.bytes and buffer.drop. Byte slices written `[a..b]` and bytes.equal with a literal second argument appear in the tools.
+
+Exactly what to change, in contract/limit.cho only:
+
+1. Add `import std.bytes;` with the other imports.
+
+2. In too_long, directly after `n = buffer.push_nat(heap, n, l.longest);`, find the argument written in the equals form:
+
+```
+    var joined = 0 - 1;
+    var k = 0;
+    while k < arg_count(args) {
+        if joined < 0 && len(arg(args, k)) > 17 && bytes.equal(arg(args, k)[0..17], "--max-line-bytes=") {
+            joined = k;
+        }
+        k = k + 1;
+    }
+```
+
+3. Insert a new branch after the existing first branch and before the existing default-flag branch (the one beginning `else if l.longest <= ceiling && at < 0`). It rebuilds the argument list, replacing the argument at index `joined` with the equals form and the longest line's length:
+
+```
+    } else if l.longest <= ceiling && joined >= 0 {
+        var o = fail.retry_open(heap, w);
+        var i = 0;
+        while i < arg_count(args) {
+            if i == joined {
+                var b = buffer.empty(heap, 40);
+                b = buffer.append(heap, b, "--max-line-bytes=");
+                borrow n as &r in {
+                    b = buffer.append(heap, b, buffer.bytes(r));
+                }
+                borrow b as &q in {
+                    o = json.put_string(heap, o, buffer.bytes(q));
+                }
+                buffer.drop(heap, b);
+            } else {
+                o = json.put_string(heap, o, arg(args, i));
+            }
+            i = i + 1;
+        }
+        w = fail.retry_close(heap, o);
+```
+
+The new branch must come before the default-flag branch, so that the equals form never also gets a second flag appended. Everything after `buffer.drop(heap, n);` stays as it is.
+
+What must not change:
+- The spaced form (the existing first branch) and its repair.
+- The default-flag branch, which adds the flag when none was given.
+- The message texts, the rule name limit.line-too-long, the hint, and the detail fields path, lines, first_line, longest and limit.
+- The signature of too_long and of Long, and every caller. The tools that share this function keep their behaviour apart from the equals form.
+- The cli module, which is not edited; the new code does not depend on how value_index treats the equals form.
+- Everything under generated/.
+
+The test to add: a new file tests/conformance/test_limit_equals.py, imitating `tests/conformance/harness.py` in how it runs a built tool and reads its JSON output. It makes a temporary root R containing long.txt: one line of 5006 bytes and one short line. It runs seek with --root R, --max-line-bytes=100, then the pattern gamma, then long.txt. It checks that the limit.line-too-long error carries a repair whose kind is retry, and that the retried arguments contain --max-line-bytes=5006 where --max-line-bytes=100 was. A second case runs the spaced form, --max-line-bytes 100, on the same file and checks that its retry is unchanged: --max-line-bytes followed by 5006. Before the change the first case reports kind none, so it fails. The test uses only the loopback address, if it needs the network at all, which it should not.
+
+Out of scope: the rest of issue 70. The default-flag branch, the over-the-ceiling case and any change to the cli module are not part of this change. The peek and tally tools get the same behaviour through the shared function, but their own conformance tests are not added here.
