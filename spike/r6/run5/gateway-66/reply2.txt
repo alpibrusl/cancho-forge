@@ -1,0 +1,65 @@
+REQUEST
+title: forward: keep Transfer-Encoding and Content-Length in the response head
+kind: bug
+---
+Issue 66, response half: keep a response head's Transfer-Encoding and Content-Length even when the upstream's Connection header names them, so the framing header that matches the relayed body always reaches the client. The request-side refusal stays as it is.
+
+Today: in the file `src/forward.cho`, the function `copy_headers` decides which upstream response headers to copy. Its condition is:
+
+```
+        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+`named_by_connection` is true for any header that the upstream's Connection header lists. So for the upstream head "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n", the Transfer-Encoding line is dropped. The body bytes are still relayed as the upstream framed them, so the client gets a head with no framing header and raw chunk framing as content. The same happens to "Content-Length: 5" when Connection is "close, content-length". The function `copy_headers` is called only from the response rewrite in this file.
+
+Exactly what to change:
+
+1. In the file `src/forward.cho`, in the function `copy_headers`, replace the condition above with this one, which keeps the two framing headers whatever Connection says:
+
+```
+        if !hop_by_hop(name_of(src, table, i)) && (!named_by_connection(src, table, count, i) || is(name_of(src, table, i), "transfer-encoding") || is(name_of(src, table, i), "content-length")) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+2. In the same function's comment, add that Transfer-Encoding and Content-Length are kept whatever a Connection header names, because they frame the body that is relayed.
+
+Nothing else in `src/forward.cho` changes. The edition stays 5.
+
+3. In the test file `tests/forward_test.cho`, add the two functions below after the existing test function named test_the_response_head_loses_hop_by_hop_headers_and_closes. Imitate that function's shape: a region, a table from response.slots(16), an out buffer from alloc_slice, response.parse, then the rewrite, then a comparison of the bytes.
+
+```
+fn test_a_response_head_keeps_transfer_encoding_that_its_connection_names() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
+        let head = response.parse(resp, table);
+        test.assert(head > 0);
+        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
+        let want = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
+        test.assert_eq(n, len(want));
+        test.assert(bytes.equal(out[0..n], want));
+    }
+    return 0;
+}
+
+fn test_a_response_head_keeps_content_length_that_its_connection_names() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\n";
+        let head = response.parse(resp, table);
+        test.assert(head > 0);
+        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
+        let want = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
+        test.assert_eq(n, len(want));
+        test.assert(bytes.equal(out[0..n], want));
+    }
+    return 0;
+}
+```
+
+Both new tests fail on the current code, because the framing line is missing from the output. Add nothing else to `tests/forward_test.cho`, and change no existing test.
+
+What must not change: the request-side refusal in the request rewrite (a request whose Connection names Content-Length, Transfer-Encoding or Host still answers 0 - 1); the dropping of every other hop-by-hop header, and of any other header a Connection header names, in responses; the X-Request-Id rule in `copy_headers`; `response.parse` and everything in `src/response.cho`; the file's edition, which stays 5; every existing test in `tests/forward_test.cho`.
+
+Out of scope: the other fix the issue allows, refusing a response head whose Connection names a framing header (a negative answer), which is not taken here; any change to how the proxy frames or relays the body after the head is rewritten; any change to the request side.

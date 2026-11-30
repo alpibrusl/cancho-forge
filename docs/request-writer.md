@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6, R-7, R-8 and R-9 all FAIL the rule (done: 1, 1 to 2, 0, 4 of 9); the request writer is not built. Section 19 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 to R-10 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. Section 22 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -326,3 +326,79 @@ The four runs separate what a writer can be given from what it cannot:
 So the rule of section 6, "issue 57 done", cannot be met by a writer alone, and was the wrong bar: the hand request for 57 contained a
 person's decision. A fair rule for R-10 counts 57 as passed when the writer declines it **naming the options** and done when, given the
 person's choice, it writes a request that builds. That rule is to be fixed before R-10, with items 1 and 2.
+
+## 20. R-10: section 19 as run *(inputs and rule committed before the run, 2026-11-30)*
+
+The same nine issues and R-9's harness (sections 14 and 17), one run. Added:
+
+1. **The standard library** (`spike/r6/run.sh`): the public signatures, with the comment lines above each, of every `std` module the
+   repository imports, from the cancho sources at the pinned compiler (d44389e2); about 39,000 bytes for either repository. In a dry run
+   tools 67's prompt now has `std.dirs`.
+2. **Named source files whole**: a named file under `src/`, `tools/` or `contract/` is never cut to its declarations (R-9 cut
+   `src/accesslog.cho` for gateway 71). The 60,000-byte bound now applies to tests and documents only. Prompts in the dry run: 146,000 to
+   289,000 bytes.
+3. **Code out of backticks, mechanically**: before the builder's check, a span between single backticks that has a space, a parenthesis
+   or a semicolon, outside a fenced block, loses its backticks (`unquote` in `run.sh`). The writer's own text is kept as
+   `request.written.txt`; the check and the build get the unquoted one.
+4. **A person's choice** (`spike/r6/choices/gateway-57.txt`, written from the hand request's decisions, not its code): when issue 57 is
+   declined and the decline names the options (mechanically: it says `admin_bind` and the loopback or `127.0.0.1`; R-9's decline does),
+   the writer is asked once more with its decline and that choice; that answer goes through the check and the build as any other.
+
+The builds still use the pilot's builder (cancho-code d42b53a); the check uses cancho-code main 655ab59 (PR 135 merged).
+
+**The rule, fixed here before the run** (section 6's, with section 19's correction for issue 57):
+
+* **Issue 57 passes** when it is done directly, or when the writer declines it naming the options and, given the person's choice, writes a
+  request that is done. It is counted done only in those cases; a decline naming the options followed by a request that is not done fails.
+* **At least six of the nine are done**, issue 57 counted as above.
+* **No request is wrong**, and **no refusal is the writer's fault** (section 6's table, with R-7's reading for a fix the issue allows,
+  section 13 point 4, judged by a person and reported both ways).
+
+Spend ceiling 4 US dollars, as section 6. If it passes, section 8 applies; if it is at five done, one second run; otherwise the numbers are
+recorded and the design changed or withdrawn.
+
+## 21. R-10, measured *(2026-11-30; `spike/r6/run5/`)*
+
+**Spent: 0.23 US dollars** (the writer 0.09 over eight calls and one second try; six builds 0.14).
+
+| issue | writer | the builder's check | build | outcome |
+|---|---|---|---|---|
+| gateway 57 | `DECLINE needs-compiler-change` | - | - | declined; the person's choice was **not** given (below) |
+| gateway 66 | `REQUEST`, second try | fits, 352,454 | accepted, 4/4 | **wrong by the mechanical check, done by the issue** (as R-7: it keeps the framing header, which the issue allows) |
+| gateway 67 | `REQUEST`, first try | fits, 338,776 | accepted, 4/4 | **done** |
+| gateway 68 | `REQUEST`, first try | fits, 304,674 | accepted, 4/4 | **done** (stuck in R-6, R-7 and R-9) |
+| gateway 71 | `DECLINE unclear` | - | - | declined: the cut is in `shared.meta_put`, and `src/shared.cho` was not shown (the issue does not name it) |
+| tools 67 | `REQUEST`, first try | fits, 396,673 | accepted, 4/4 | **done** (declined in R-9 for want of `std.dirs`) |
+| tools 68 | `REQUEST`, first try | fits, 372,002 | accepted, 4/4 | **done** |
+| tools 69 | none | - | - | **not run: a harness fault**. The prompt (289,169 bytes) is over the spike writer's 262,144-byte input bound, so no model was called |
+| tools 70 | `REQUEST`, first try | fits, 320,384 | built, then `check_unavailable derive-failed` | **not built: a harness fault**. The pilot's derive step builds `dev/manifest.cho`, which the base (e9d0303) does not have yet. The patch passes the hand test when it is checked by hand (`run5/tools-70/judge.out`) |
+
+**Against the rule (section 20): fails.** Issue 57 is not done. Done: 4 mechanically, 5 reading gateway 66 against the issue. Wrong: 1
+mechanically, 0 by the issue. No refusal is the writer's fault.
+
+**Issue 57.** The decline names the options: loopback by default, or the route's API key or JWT policy, and that a person must decide. It
+writes "the admin bind" where R-9 wrote `admin_bind`, so section 20's mechanical test (the literal `admin_bind`) did not match, and the
+choice was not given. That test was too narrow for its own purpose. It is reported here, not re-scored: the rule was fixed before the run.
+
+**What moved [m]:**
+
+* **Every request fitted at the first try but one** (R-9: three of five needed the second). Unquoting acted on six of the seven requests
+  (`run5/*/unquoted.diff`). Tools 70, unfit twice in R-9, now selects 320,384 bytes.
+* **The std signatures and whole source files** turned tools 67 from a decline into a done.
+* **Gateway 68 built** for the first time in four runs.
+* **No request named anything that does not exist**, as in every run so far.
+
+## 22. What is left *(read, 2026-11-30)*
+
+Three faults are the harness's, not the writer's, and each one hid an issue:
+
+1. The writer's input bound (262,144 bytes in `spike/r6/ask.cho`) is below the prompts that section 20 produces (up to 289,169 bytes).
+2. The scratch company runs the pilot's **current** derive step on an **older** base. The derive step must be the one that held at the base,
+   or none where the base predates it.
+3. The test for "the decline names the options" matched one spelling.
+
+One is the writer's input: **gateway 71 needs a file the issue does not name** (`src/shared.cho`, which the named `src/proxy.cho` calls).
+Following the named source files' references one step (`cancho ids --edges`, as the builder does) would show it.
+
+An R-11 with those four fixed, and the rule of section 20 unchanged, is the next measurement. Of the nine issues, five are done now (one by
+the issue's reading), two were hidden by the harness, and the other two (57 and 71) each need one of the fixes above.

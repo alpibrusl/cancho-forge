@@ -1,0 +1,63 @@
+REQUEST
+title: list: read a directory whole before capping, so --max-entries and --skip page the sorted listing
+kind: bug
+---
+Make `list` page the sorted listing: stop capping the directory read before the sort, so that `--max-entries` and `--skip` take their entries from one bytewise order (issue 67, first slice: the whole fix for the paging bug in tools/list/list.cho).
+
+Today: the function `walk` in tools/list/list.cho asks for only the names a capped run could still report:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+`std.dirs.list` keeps the first names the kernel returns, up to the cap, and then sorts those. So the capped listing is not a prefix of the sorted listing. With 40 files `f00` to `f39` in `many/`, `list --root R --max-entries 5 many` prints `many/f11, many/f16, many/f18, many/f20, many/f27` where it should print `many/f00` to `many/f04`. Paging with `next.skip` then loses some entries and repeats others. The file header promises the output is sorted and the same every time, and that `--skip N` resumes.
+
+Facts:
+- `std.dirs.list` is documented as: "Every name beneath `dir`, at most `most`, sorted bytewise ... Memory is the names and four integers an entry, plus one name buffer while reading." So a larger cap costs memory per entry of the directory, and nothing else.
+- tools/list/list.cho already defines `fn most_entries() -> [] int` returning 1000000, the ceiling `--max-entries` may not exceed.
+- Reading the whole directory is the accepted cost. The fix is to ask for the whole directory, not to pick a different cap.
+
+Change, in tools/list/list.cho, function `walk` only. Keep `edition 6;` as it is.
+
+Replace these two lines:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+with:
+
+```
+    // Every name of the directory, sorted, so that --skip and --max-entries
+    // count into one order whatever the kernel returns first.
+    let names = dirs.list(heap, dir, most_entries());
+```
+
+Nothing else in `walk` changes. The existing checks `dirs.truncated(n)`, `w.seen`, `w.reported`, `plan.skip` and `plan.most` already do the right thing over the sorted list.
+
+What must not change:
+- The flags, their defaults, the output records, the `next` cursor shape and the schema list.v1.
+- The `dir_read` row and the authority manifest (manifests/list.authority.json). Nothing new is opened or read.
+- Any other function in tools/list/list.cho, and generated/list/built.cho (generated, not editable).
+- The `edition 6;` line.
+- Every existing test in tests/conformance must still pass.
+
+The test to add: a new file tests/conformance/test_list_paging.py. It imitates tests/conformance/test_determinism.py, which runs the built tools through the helpers in tests/conformance/harness.py (`run`, returning a Result with `lines()`, and `schema`/`validate`). The new test uses `run("list", ...)` the same way and creates its own scratch directory with tempfile.
+
+It starts from a fresh temporary root containing a directory `many/` with 40 empty files `f00` to `f39`. It runs `list --root <root> --max-entries 5 many` and requires exit status 0.
+
+It checks:
+1. The first run's entry records have paths `many/f00` through `many/f04`, in that order.
+2. It then pages: each run passes the `next` cursor's `skip` value as `--skip N` and keeps `--max-entries 5`, until the end record's `next` is null. Collecting every entry path over all runs must give exactly `many/f00` through `many/f39`, in order, each once.
+
+Before the change, step 1 fails with the wrong names listed above, so the test fails. After the change it passes.
+
+Out of scope, for later changes:
+- A directory with more than 1000000 names. `std.dirs.list` still stops at the cap, so paging such a directory stays incomplete. That needs a bounded sort or a cursor over names, which is a design choice for a person.
+- Any change to the header comment or the usage text beyond the two lines above.
+- A test for `--long` or `--format text` paging.
+- Any change to `--depth` behaviour.
