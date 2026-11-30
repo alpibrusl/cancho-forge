@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30); R-6 run once (section 9): the rule FAILS, 1 of 9 done; the design is changed in section 10 and not built.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 (section 9) and R-7 (section 12) both FAIL the rule; the request writer is not built as designed. Section 13 says what the evidence points to next.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -175,3 +175,51 @@ The same nine issues, the same pass rule (section 6), one run. What changed from
 3. **The bundle rule** on the sheet (`spike/r6/rules.txt`, last line): name only what changes and the test it imitates, quote only the lines
    that change, keep the request under 2,000 bytes.
 4. **`max_tokens` 16,000** (`spike/r6/ask.cho` no longer applies the review worker's 8,192 bound; the review worker is unchanged).
+
+## 12. R-7, measured *(2026-11-30; `spike/r6/run2/`)*
+
+Section 11's inputs, one run. **Spent: 0.19 US dollars.**
+
+| issue | writer | build | outcome |
+|---|---|---|---|
+| gateway 57 | `DECLINE outside-paths` | - | declined: it chose the issue's `admin_bind` (the deployment generator, outside the paths) over a hard-coded loopback, and says a person must choose |
+| gateway 66 | `REQUEST` bug | accepted, 4/4 | **wrong by the mechanical check, done by the issue** (below) |
+| gateway 67 | `REQUEST` bug | accepted, 4/4 | **done**: the hand test passes on its code |
+| gateway 68 | `REQUEST` bug | stuck (`tests-failed` on every attempt) | not built |
+| gateway 71 | `DECLINE unclear` | - | declined: it found the cut is in `shared.meta_put` and that a fix needs a design choice (a flag slot or a longer store) |
+| tools 67, 68, 69, 70 | `REQUEST` bug | `bundle-too-large`, all four | not built |
+
+**Gateway 66.** The hand fix made `rewrite_response` refuse a head whose `Connection` names a framing header; the written request kept the
+framing header instead, and its own tests say so. The issue allows both, in its own words: "Either the header is kept or
+`rewrite_response` refuses the head". The hand test checks the hand fix's choice, so it fails on a correct change. Section 6 has no case for
+this (its "not comparable" covers only a missing name); counted as written it is **wrong**, read against the issue it is **done**. Both
+readings are given; neither changes the verdict.
+
+**Against the rule: fails either way.** Mechanically 1 done and 1 wrong; read against the issue 2 done and 0 wrong. Issue 57 is not done,
+and two is far from six.
+
+**What changed from R-6, and what did not:**
+
+* The **compiler's facts and the file order worked as meant**: no decline now says a file or a builtin was not shown (R-6 had three).
+* The **declines are now design questions**, not missing input: issue 57 (`admin_bind` or a fixed loopback) and issue 71 (where the flag
+  lives) are each a choice the hand request had made for the builder. The writer declined to make it, as its instruction says. Section 6's
+  "issue 57 done" assumed the writer would choose the slice a person chose.
+* The **bundle rule did not hold**: six of the seven requests were over the 2,000 bytes the sheet asked for (2,039 to 2,930), and **all four
+  tools requests were refused `bundle-too-large`**, one of which (tools 68) built in R-6. The builder's selection, not the writer's reading,
+  is now the largest cause.
+
+## 13. What the two runs say *(read, 2026-11-30)*
+
+1. **The writer reads issues well and does not invent**: across eighteen answers, no request named a function or a file that does not
+   exist, no request was refused for a rule it was given, and every decline names a real reason a person can check. One written fix
+   (gateway 66) is a correct alternative to the hand fix.
+2. **Whether a request fits the builder is a property of the builder's selection**, which the writer cannot see; a rule in prose did not
+   make it fit. The next design gives the writer the **builder's own check** instead of a rule: run cancho-build's selection on the written
+   request without calling a model (a selection-only mode, which cancho-build does not have today: a cancho-code change), and hand the
+   writer `bundle-too-large` with its size, for one narrower try.
+3. **A slice is sometimes a person's choice** (gateway 57 and 71). The step should ask it: a decline that names the options becomes a
+   question on the phone (cancho-forge #149), and the answer goes back to the writer as one more line of input.
+4. **The judge needs one more case**: "accepted, the hand test fails, and the issue allows the written behaviour" is judged by a person
+   reading the issue, as "not comparable" is.
+
+Nothing is built from this document until a run passes its rule. The next run (R-8) waits for the selection-only mode in cancho-code.

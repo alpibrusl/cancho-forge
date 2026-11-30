@@ -1,0 +1,34 @@
+REQUEST
+title: forward: keep a response's framing headers when Connection names them
+kind: bug
+---
+1. Keep `Transfer-Encoding` and `Content-Length` in the response head when the upstream's `Connection` header names them (issue 66, whole).
+
+2. Today: `copy_headers` in `src/forward.cho` drops every header that `named_by_connection` reports:
+```
+        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+With `Connection: Transfer-Encoding` the chunked header is dropped, but `rewrite_response` still relays the chunked body, so the client gets raw chunk framing. The same happens with `Connection: close, content-length`. The request side already refuses these (`connection_lists` in `rewrite_with`), and the response must not lose its framing either.
+
+3. Facts: `is(a, lower)` compares ASCII-case-insensitively against a lowercase literal and is defined in `src/forward.cho`.
+
+4. Changes, all in two files; `edition 5;` is unchanged in both.
+- `src/forward.cho`: add this function after `named_by_connection`:
+```
+fn framing_header[&n](name: &n [byte]) -> [] bool {
+    return is(name, "content-length") || is(name, "transfer-encoding");
+}
+```
+- `src/forward.cho`, in `copy_headers`, replace the condition with:
+```
+        if !hop_by_hop(name_of(src, table, i)) && (!named_by_connection(src, table, count, i) || framing_header(name_of(src, table, i))) && !is(name_of(src, table, i), "x-request-id") {
+```
+- `tests/forward_test.cho`: add two functions after `test_the_response_head_loses_hop_by_hop_headers_and_closes`.
+
+5. Must not change: `rewrite_with` and its request-side refusal; `hop_by_hop`; `named_by_connection`; the request head output; `rewrite_response`'s Via, X-Request-Id and Connection: close; the other response tests; `src/response.cho`.
+
+6. Test: `tests/forward_test.cho`, imitating `test_the_response_head_loses_hop_by_hop_headers_and_closes`.
+- `test_a_response_keeps_transfer_encoding_when_connection_names_it`: parses `"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n"` with `response.slots(16)`, runs `rewrite_response(resp[0..head], table, out, "i-7")`, and asserts the output equals `"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n"`. It fails today because the chunked header is missing.
+- `test_a_response_keeps_content_length_when_connection_names_it`: parses `"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello"` the same way, and asserts the output equals `"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n"`. It fails today for the same reason.
+
+7. Out of scope: the issue's alternative of refusing such a head with a negative answer; any change to the request side or to `response.cho`; the docs in `docs/headers.md` and the header comment on `rewrite_response`, which may be updated later.

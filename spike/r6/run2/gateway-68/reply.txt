@@ -1,0 +1,30 @@
+REQUEST
+title: problem: the admin.method 405 carries Allow: GET (issue 68, slice 1)
+kind: bug
+---
+Issue 68, the admin listener's 405: `problem.response` writes an `Allow: GET` header for rule `admin.method` only. The rule `route.method` is unchanged.
+
+Today: `response_challenge` in `src/problem.cho` writes the headers and never an `Allow` header. Its last header writes are:
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+    k = out.put(out, k, "\r\nX-Request-Id: ");
+```
+RFC 9110 15.5.6 says a 405 MUST carry `Allow`. The admin listener serves only `GET`, so the value is fixed.
+
+Change `src/problem.cho`, function `response_challenge`. Insert a block between the 426 block and the `X-Request-Id` write:
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        // RFC 9110 15.5.6: the admin listener serves GET only.
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+The body and `Content-Length` are unchanged, because `Allow` is a header. Nothing else in the file changes.
+
+Must not change: `response`, `response_after`, `body`, `reason`, and the output for every status other than 405, and for 405 with any rule other than `admin.method`. The `route.method` 405 must not gain an `Allow` header. Do not edit `src/admin.cho`, `src/route.cho` or any generated file.
+
+Test: add `fn test_the_admin_405_allows_get_and_no_other_405_does() -> [] int` to `tests/problem_test.cho`, imitating `test_a_401_carries_the_routes_challenge_and_no_other_response_does`. It runs in `region a` with `buf = alloc_slice[a](512, byte_of(0))`. It calls `problem.response(buf, 405, "admin.method", "admin")` and asserts the result is above 0 and that `bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0`. It then calls `problem.response(buf, 405, "route.method", "admin")` and asserts `bytes.find(buf[0..m], "Allow") < 0`. Before the change the first assertion fails, because the find returns -1.
+
+Out of scope: any `Allow` value for `route.method`, which depends on the routes and is a later change. Also out of scope: the admin listener's other refusals, and any check that the admin listener actually routes its 405 through `problem.response`.
