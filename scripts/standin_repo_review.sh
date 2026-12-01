@@ -1,7 +1,7 @@
 #!/bin/sh
 # The stand-in for the model reviewer's worker `workers/repo_review.cho` (docs/review-step.md section 7), used by tests/conformance/company_review.sh: it speaks the worker contract
 # (one `execute` request on standard input, one response on standard output) and makes no network call. The second word of the step's brief (`brief.txt` in the execution
-# directory, the reviewed change step's input, whose first word is the change stand-in's `good`) says what the "model" answers: approve, concerns, garbage (text that is not a verdict), cut (the worker fails `review-unavailable`), or silent (no `reply.txt`).
+# directory, the reviewed change step's input, whose first word is the change stand-in's `good`) says what the "model" answers: approve, concerns (or concerns-<anything>, which the change stand-in reads for a retry), garbage (text that is not a verdict), cut (the worker fails `review-unavailable`), or silent (no `reply.txt`).
 # It is a test oracle's fixture, not product logic: Forge parses the reply itself. It appends the request it was given to `requests.log` beside the execution directory.
 req=$(cat)
 dir=$(printf '%s' "$req" | sed -n 's/.*"execution_dir":"\([^"]*\)".*/\1/p')
@@ -13,7 +13,7 @@ fail() { printf '{"contract":"forge-worker/1","request_id":"%s","state":"failed"
 printf '{"in":1000,"out":200,"cache_write":0,"cache_read":0}\n' > "$dir/usage.jsonl"
 case "$mode" in
   approve) printf '{"verdict":"approve","items":[]}' > "$dir/reply.txt" ;;
-  concerns) printf '{"verdict":"concerns","items":[{"file":"src/a.cho","line":3,"claim":"the new line is never read"},{"file":"README.md","line":0,"claim":"no test covers it"}]}' > "$dir/reply.txt" ;;
+  concerns|concerns-*) printf '{"verdict":"concerns","items":[{"file":"src/a.cho","line":3,"claim":"the new line is never read"},{"file":"README.md","line":0,"claim":"no test covers it"}]}' > "$dir/reply.txt" ;;
   garbage) printf 'I think this is fine.' > "$dir/reply.txt" ;;
   fence) printf '```json\n{"verdict":"approve","items":[]}\n```' > "$dir/reply.txt" ;;
   cut) fail review-unavailable ;;

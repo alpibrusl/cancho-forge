@@ -513,7 +513,7 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `repo-unknown` | a step's `repo` that no `repos` entry has | 1 | unit `test_a_step_naming_a_repo_the_manifest_does_not_list_is_repo_unknown` |
 | `repo-required` | a `repo.change` step with no `repo` | 1 | unit `test_a_repo_change_step_without_a_repo_is_refused` |
 | `repo-task-invalid` | a `repo` or `change_kind` on a step that is not `repo.change`, or a `contract` or `library` on one that is | 1 | unit `test_a_repo_on_another_task_type_is_refused`, `test_a_contract_or_library_on_a_repo_change_step_is_refused` |
-| `repo-change-kind-invalid` | a `change_kind` that is not `bug`, `feature`, `refactor` or `rename` | 1 | unit `test_a_change_kind_outside_the_four_is_refused` |
+| `repo-change-kind-invalid` | a `change_kind` that is not `bug`, `feature`, `refactor`, `rename` or `retry` (section 35) | 1 | unit `test_a_change_kind_outside_the_four_is_refused` |
 | `patch-kind-invalid` | a `repo.change` patch that is empty, truncated, has other prefixes than `base/` and `tree/`, or holds a rename, a mode change or a binary hunk | 14 | unit `test_a_patch_with_a_rename_is_patch_kind_invalid` and the two after it |
 | `patch-path-denied` | a path of the patch that the operator row's `publish_allow` does not allow, `publish_deny` denies, or that is not a plain relative path | 14 | unit `test_a_patch_outside_publish_allow_is_patch_path_denied`, `test_a_patch_inside_publish_deny_is_patch_path_denied` |
 | `patch-too-large` | more files than `max_patch_files` or more added lines than `max_patch_lines` | 14 | unit `test_a_patch_over_max_patch_lines_or_files_is_patch_too_large` |
@@ -570,6 +570,7 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `publish-gate-failed` | the repository is kept by `cancho vcs` and its gate refused the tree of the publish (a `.cho` file of it does not check); the `reason:` ends with the compiler's rule; the branch and the files are undone (`docs/repo-vcs.md` section 7) | 1 | `repo_publish_cancho.sh` `gate: the publish is refused publish-gate-failed`, `gate: undone` |
 | `publish-worker-failed` | the publish worker is not there, did not end, or answered what the request did not ask for; or the provenance is over its limit | 1 | `repo_publish.sh` `a workers directory with no repo_publish` |
 | `publish-push-not-granted` | `forge company publish` was given a seventh word (`push`): pushing and opening the pull request are a person's act | 1 | `repo_publish.sh` `push is not granted` |
+| `retry-step-invalid` | `run` of a retry step (a `repo.change` step of `change_kind` `retry`, section 35): it does not need exactly two steps, one a `repo.change` step that is not a retry and of the retry's repository, the other the `repo.review` step of that change; a `reason:` line says which. Nothing written, not admitted | 1 | unit `test_a_retry_with_one_need_or_three_is_refused_1` and the four after it (`tests/retry_step_test.cho`); `tests/conformance/company_retry.sh` `invalid:` |
 
 Not refusals, so without a tag of their own: `stopped: signal` (exit 16; `kill.sh` `T:` and `E:` cases) and `worker-error: <code>`, the
 tool runner's own code (`input-unusable`, `tool-unusable`, `evidence-unwritable`, `tool-timeout`, `tool-output-overflow`,
@@ -842,7 +843,7 @@ no change records, no flows, no clock, no publish of a patch, no deploy.
 **Manifest.** Root `repos`: an optional array of at most 64 closed objects `{"id", "kind"}`. `id` is a name as a step id is (no dot
 name); `kind` is `library`, `program` or `service` (`repo-kind-invalid`); an id twice is `repo-duplicate`. A step may carry two more
 optional keys. `repo` (an id of `repos`, `repo-unknown`) and `change_kind` (`bug`, `feature`, `refactor`, `rename`: the values of
-`cancho-build --kind`; `repo-change-kind-invalid`). The builder role offers a second task type, `repo.change`; the step's `input` is the
+`cancho-build --kind`; and `retry`, section 35; `repo-change-kind-invalid`). The builder role offers a second task type, `repo.change`; the step's `input` is the
 change-request text. A `repo.change` step needs a `repo` (`repo-required`) and a `check` (`check-missing`, as any builder step), and
 takes no `contract` or `library`; `repo` and `change_kind` on any other task type are `repo-task-invalid`. A manifest with no `repos`
 is valid and read exactly as before.
@@ -1390,3 +1391,50 @@ on a timer stops where a person must decide; these two verbs say so.
 
 **Where the design and the code differ.** None known. Not built: the rolling and per-change caps as items; an `Idempotency-Key` (cancho-fetch sends
 no header the caller names); the last hop from cancho-hooks to a person (docs/notify.md section 7).
+
+## 35. One more build from the review's items: a retry step ([`review-retry.md`](review-retry.md))
+
+A **retry step** is a `repo.change` step whose `change_kind` is `retry` (the manifest takes the word beside the four kinds of `cancho-build --kind`).
+It needs exactly two steps, in either order: a `repo.change` step that is not itself a retry, of the retry's own repository (a step of a flow takes
+its change's), and the `repo.review` step of that change (one that needs exactly it). Anything else is refused before the step is admitted:
+`retry-step-invalid`, exit 1, nothing written, with a `reason:` line naming which of the five rules failed (`retry_step.preflight`). Then the same
+refusals as a change step's (`check-missing`, `operator-invalid`, `repo-unconfigured`, `repo-kind-mismatch`, `step-dir-missing`, a need that changed).
+
+It is ready only when both needs are accepted, so only after the review. Its needs are **given** to it, checked first (`needs-<change>-change.patch`,
+the first patch; `needs-<review>-review.json`), and the review's verdict decides:
+
+* **`approve`:** nothing is built, no model is called and the step is **not admitted** (no attempt is counted). The first patch is written as the
+  step's `change.patch`, hashed, and the step is accepted with `"outcome":"skipped"`; `run` prints `accepted: <id>` and `retry: skipped`.
+* **`concerns`:** the step is admitted. Forge writes `prior.patch` (the first patch) and `change.txt`: the change's request (the bytes of its own
+  `change.txt`), a newline, the fixed frame of review-retry.md section 3, a blank line, and one `file:line: claim` per item of the review. The change
+  worker runs with the kind `retry`: it applies `prior.patch` to its copy of the base exactly (`patch -F 0`) and runs `cancho-build --kind refactor`
+  on it (refactor's rules, not the change's kind's); it then makes the step's `change.patch` the **whole change against the base** (the first patch
+  and the tool's applied to a copy of the pristine base, `diff -ruN base tree`), so what Forge bounds (`patch_check`), records
+  (`company.step.change`), checks and publishes is the whole change. What the build spent is recorded whatever its ending. The step's check passed:
+  accepted with `"outcome":"retried"` (`retry: retried`).
+* **Refused for any reason** (the builder's ending, such as `change-stuck`, a provider error or a timeout; `patch-not-applicable` when the first patch
+  no longer applies to the checkout; a patch Forge's bounds refuse; an artifact it will not read; the check failed or could not run): **the first patch
+  stands**. It is written as the step's `change.patch` and the step is accepted with `"outcome":"stands","reason":"<rule tag>"` (`retry: stands`,
+  `reason: <tag>`). The step is never held for these, so a publish that needs it never waits on it. The one hold left is an artifact that changed
+  while its check ran (`artifact-invalid`, exit 14), as for every step: that is not the builder refusing.
+
+The outcome is a field of the step's `company.step.accepted` record (`outcome`, and `reason` for `stands`), not a state of its own; replay refuses an
+`outcome` that is not one of the three words, or a `reason` that is not a string, as `event-malformed`.
+
+**Publishing.** `forge company publish` of a retry step (and a `repo.publish` step that needs it) puts **the retry's patch** in the repository when the
+outcome is `retried`, and **the first patch** otherwise (the artifact of the `repo.change` step it needs, checked against its own accepted digest,
+with the base commit its change worker recorded). The branch, the provenance file and `pr.md` are the retry step's. `pr.md` has the review's verdict
+and items (the review the retry needs) and a section "The retry" with the outcome, the refusal's tag when it stands, and both patches' SHA-256 (the
+retry's only when it was `retried`: otherwise none was accepted).
+
+Tests: unit `tests/retry_step_test.cho` (each refusal, the input, the outcomes, the patch a publish takes, the pull request's section),
+`tests/company_state_test.cho` (`test_an_accepted_record_with_a_retry_outcome_replays_and_a_bad_one_is_event_malformed`),
+`tests/repo_task_test.cho` (the kind, the build kind, the two shell texts); end to end `tests/conformance/company_retry.sh` (skipped, retried, stands
+on a stuck build and on a refused check, each published, `retry-step-invalid`).
+
+**Authority.** Unchanged: the change worker's new stages run `patch`, `cp` and `diff` through the `/bin/sh` it already had; Forge's own rows are the
+ones the change step's runner had (docs/authority-repo-change.txt, docs/authority.txt).
+
+**Where the design and the code differ.** review-retry.md section 9.1 (a builder mode in which "leave it" is an accepted, empty result) is not built:
+`cancho-build` refuses an unchanged tree (`empty-change`), so such a retry `stands`. Section 9.2 (the retry's bundle fit) is not built: a retry
+refused `bundle-too-large` `stands` with that reason, as any other refusal.

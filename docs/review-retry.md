@@ -1,6 +1,9 @@
 # The review's items back to the builder: one more attempt
 
-> **Status: design; R-5 measured 2026-11-29 (section 8): the rule passes, and the design is corrected in sections 3 and 5. Nothing built.** Tags: **[m]** measured (a file or a run, named), **[r]** read (a document or the code,
+> **Status: built 2026-12-01 (section 10; cancho-forge#140), with two decisions: no cancho-code change first (a retry the builder or the audit refuses,
+> for any reason, leaves the first patch standing), and the retry step is always accepted, with an outcome (`retried`, `stands`, `skipped`), so a publish
+> never waits on it. Section 9.1 (an accepted "unchanged" result) and 9.2 (the retry's bundle) remain later work. R-5 measured 2026-11-29 (section 8): the
+> rule passes, and the design is corrected in sections 3 and 5.** Tags: **[m]** measured (a file or a run, named), **[r]** read (a document or the code,
 > named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it. Nothing here is built
 > before section 6's measurement says it helps.
 
@@ -49,8 +52,12 @@ change step and the review step:
   a retry is base-plus-patch, where the first patch's tests already pass, so a bug's `test-passes-on-base` would refuse every retry, and a
   retry that agrees with nothing has no new test to add.
 * **The same audit** as the change it retries, run on the **whole** change against the true base (the first patch and the retry's together),
-  so the change's kind's rules still hold for what is published. A retry the audit refuses is a failed step and the first patch stands.
-* **Ready only on `concerns`.** An `approve` skips it (recorded as skipped, not run).
+  so the change's kind's rules still hold for what is published. ~~A retry the audit refuses is a failed step and the first patch stands.~~
+  *Corrected 2026-12-01 (built, section 10): a retry refused for any reason (the builder's, the bounds', the audit's) is not a failed step: it is
+  accepted with the outcome `stands` and the refusal's rule tag, and the first patch stands. It is never held, so nothing waits on it.*
+* **Ready only on `concerns`.** An `approve` skips it (recorded as skipped, not run). *As built (section 10): the step is ready when the review is
+  accepted, whatever its verdict; on `approve` it is not admitted and nothing is built, and it is recorded as an accepted step with the outcome
+  `skipped`, not as a state of its own.*
 * **Budget:** a model step like any other. The review and the retry together are at most one more build: R-4's 75 reviews cost
   9.2 cents; a build is about 10.
 
@@ -59,6 +66,11 @@ change step and the review step:
 `publish` needs the change and, if the flow has one, the retry; it publishes **the retry's patch when the retry was accepted** and the
 first one otherwise, and its `pr.md` shows both diffs' digests, the review's items and the retry's own one-line note of what it took
 from them. The person reads one patch and knows a second existed.
+
+*Corrected 2026-12-01 (built, section 10): `publish` needs the retry (a `repo.change` step like any other) and publishes the retry's patch only when
+its outcome is `retried`, the first patch when it `stands` or was `skipped`. `pr.md` shows the review's verdict and items, the outcome (with the
+refusal's tag when it stands) and both digests (the retry's only when it was `retried`). There is no "one-line note" from the retry: the builder
+writes none, and Forge does not ask a model for one.*
 
 Open: a second review of the retry (to show whether the items were addressed) costs one more cheap call and would let `pr.md` say
 "the reviewer's first item is gone". Not in the first slice; measured in section 6 at no extra build cost.
@@ -142,4 +154,29 @@ worth building **with two changes first**:
    not a new selection of a larger tree; or fall back to "the first patch stands" with a named reason (`retry-bundle-too-large`).
 3. **Publish shows both** (section 4), and the retry's patch is the one published only when it is not a no-op. A person reads one diff and
    sees the review item that caused it.
+
+*As built (section 10): 1 is not done; it stays a later improvement in cancho-code. Until it is, a retry the builder answers with "leave it" is refused
+`empty-change` and `stands`, so a no-op retry is never the published patch. 2 is not done either: a retry refused `bundle-too-large` `stands` with that
+reason, as any other refusal. 3 is done.*
+
+## 10. Built *(2026-12-01, cancho-forge#140)*
+
+Where: `src/retry_step.cho` (pure: the needs, the input, the outcome, the patch a publish takes, the pull request's section), `src/company_retry_step.cho`
+(the runner), the change worker's kind `retry` (`workers/repo_change.cho` stages 3b and 5a, `src/repo_task.cho`), publish (`src/company_publish.cho`),
+the `outcome` of `company.step.accepted` (`src/company_state.cho`). The behaviour, the refusal (`retry-step-invalid`) and the tests are
+docs/company.md section 35.
+
+The two decisions taken before building, against section 9:
+
+1. **No cancho-code change first.** `cancho-build` has no "unchanged" mode and refuses an unchanged tree (`empty-change`). Forge accepts that: when the
+   retry's build is refused for any reason (`empty-change` or `change-stuck`, `bundle-too-large`, a provider error, the audit, anything), the first patch
+   stands. Section 9.1 stays a later improvement.
+2. **The retry step is always accepted, with an outcome**, so a publish never waits on it: `retried` (the builder made a change the audit accepts as
+   the whole change against the true base: its patch is the one published), `stands` (the builder or the audit refused: the refusal's tag is
+   recorded and the first patch is published), `skipped` (the review said `approve`: no build). No new step state: the outcome is a field of the
+   step's `company.step.accepted` record.
+
+As R-5 did, the retry is built with `--kind refactor` from the base plus the first patch, and its input is the change's request, section 3's frame and
+the review's items as `file:line: claim`. Not measured by the build: anything about the builder's quality (that is R-5's, section 8); the tests use the
+stand-in build tool and reviewer, no model and no network.
 

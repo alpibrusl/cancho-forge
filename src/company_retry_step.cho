@@ -1,0 +1,385 @@
+edition 9;
+module forge.company_retry_step;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import std.json;
+import forge.company_budget;
+import forge.company_check_run;
+import forge.company_cmd;
+import forge.company_files;
+import forge.company_manifest;
+import forge.company_needs;
+import forge.company_run_io;
+import forge.company_state;
+import forge.company_step;
+import forge.patch_check;
+import forge.repo_call;
+import forge.repo_row;
+import forge.repo_vcs;
+import forge.retry_step;
+import forge.step_run;
+
+// A retry step (docs/review-retry.md sections 3 and 4; the pure half is src/retry_step.cho): a `repo.change` step of `change_kind` `retry` that needs
+// a `repo.change` step and the `repo.review` step of it. Refusals that write nothing, as a change step's: `retry-step-invalid` (its needs are not
+// those two), `check-missing`, `operator-invalid`, `repo-unconfigured`, `repo-kind-mismatch`, `step-dir-missing`, a need that changed. Then:
+//
+//   * the needs are given to the step (`needs-<change>-change.patch`, the first patch; `needs-<review>-review.json`, the review), checked first;
+//   * the review said `approve`: nothing is built, no model is called and the step is not admitted; the first patch is copied to the step's
+//     `change.patch` and the step is accepted with the outcome `skipped`;
+//   * otherwise the step is admitted, the first patch is written to `prior.patch` and the request to `change.txt` (the change's request, the frame,
+//     the review's items: `retry_step.input_text`), and the change worker builds with the kind `retry` (refactor's rules, from the base plus the first
+//     patch; its patch is the whole change against the base). What it spent is recorded whatever its ending. A patch it claims is bounded
+//     (`patch_check`), recorded (`company.step.change`) and judged by the step's check, as a change step's. Accepted: the outcome `retried`.
+//   * Refused for any reason (the builder's ending, an artifact Forge will not read, a bound, the check's verdict): the first patch stands. It is
+//     copied to `change.patch` and the step is accepted with the outcome `stands` and the refusal's rule tag as its `reason`; a publish that needs
+//     the retry never waits on it. Only an artifact changed WHILE its check ran is held (`artifact-invalid`, exit 14), as for every step: that is
+//     not the builder refusing.
+
+fn rule_step_failed() -> [] &static [byte] {
+    return "step-failed";
+}
+
+fn rule_repo_unconfigured() -> [] &static [byte] {
+    return "repo-unconfigured";
+}
+
+fn rule_repo_kind_mismatch() -> [] &static [byte] {
+    return "repo-kind-mismatch";
+}
+
+fn check_timeout_default() -> [] int {
+    return 600000;
+}
+
+pub fn retry_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, k: int, seq: int, existed: bool, before: company_budget.Usage, before_cost: int, needs: &n [byte]) -> [heap, exec_under, exec_detached, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
+    let step = company_manifest.step_at(hm, k);
+    let id = company_manifest.step_id(hm, step);
+    let pre = retry_step.preflight(hm, k);
+    if pre != 0 {
+        company_run_io.refuse(io, retry_step.rule_invalid());
+        company_run_io.say(io, "step: ", id);
+        company_run_io.say(io, "reason: ", retry_step.reason(pre));
+        return company_step.exit_refused();
+    }
+    if len(company_manifest.step_check(hm, step)) == 0 {
+        company_run_io.refuse(io, company_manifest.rule_name(company_manifest.Refusal::CheckMissing));
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    let repo = company_manifest.step_repo(hm, step);
+    let ri = company_manifest.repo_index(hm, repo);
+    let row = repo_row.row_of(op, tp, repo);
+    if len(company_step.op_text(op, tp, "tools")) == 0 || len(company_step.op_text(op, tp, "checker")) == 0 || len(company_step.op_text(op, tp, "agent")) == 0 {
+        company_run_io.refuse(io, company_run_io.rule_operator_invalid());
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    if ri < 0 || row < 0 {
+        company_run_io.refuse(io, rule_repo_unconfigured());
+        company_run_io.say(io, "step: ", id);
+        company_run_io.say(io, "repo: ", repo);
+        return company_step.exit_refused();
+    }
+    if repo_row.resolve(op, tp, repo, company_manifest.repo_kind_name(company_manifest.repo_kind_at(hm, ri))) != 0 {
+        company_run_io.refuse(io, rule_repo_kind_mismatch());
+        company_run_io.say(io, "step: ", id);
+        company_run_io.say(io, "repo: ", repo);
+        return company_step.exit_refused();
+    }
+    let rel = company_run_io.glue(heap, "steps/", id);
+    var stepdir = buffer.empty(heap, 1);
+    borrow rel as &rb in {
+        buffer.drop(heap, stepdir);
+        stepdir = company_cmd.under(heap, dir, buffer.bytes(rb));
+    }
+    var code = 0;
+    borrow rel as &rb in {
+        borrow stepdir as &sb in {
+            let evdir = company_run_io.glue(heap, buffer.bytes(sb), "/ev");
+            borrow evdir as &eb in {
+                if company_run_io.ev_ready(heap, fs, dir, id, k >= company_manifest.own_step_count(hm), buffer.bytes(eb)) == false {
+                    company_run_io.refuse(io, company_run_io.rule_step_dir_missing());
+                    company_run_io.say(io, "step: ", id);
+                    code = company_step.exit_refused();
+                } else {
+                    code = company_needs.take_needs(heap, fs, io, hm, dir, id, needs, true, buffer.bytes(eb));
+                    if code == 0 {
+                        code = with_needs(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, prices, step, row, seq, existed, before, before_cost, buffer.bytes(rb), buffer.bytes(eb), buffer.bytes(sb));
+                    }
+                }
+            }
+            buffer.drop(heap, evdir);
+        }
+    }
+    buffer.drop(heap, rel);
+    buffer.drop(heap, stepdir);
+    return code;
+}
+
+// The needs were checked and given: the review decides whether anything is built.
+fn with_needs[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &r, &e, &w](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, seq: int, existed: bool, before: company_budget.Usage, before_cost: int, rel: &r [byte], evdir: &e [byte], stepdir: &w [byte]) -> [heap, exec_under, exec_detached, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, step);
+    let chid = company_manifest.step_id(hm, company_manifest.step_at(hm, retry_step.change_need(hm, step)));
+    let rvid = company_manifest.step_id(hm, company_manifest.step_at(hm, retry_step.review_need(hm, step)));
+    let pname = company_step.needs_name(heap, chid, company_step.Runner::Change);
+    let rname = company_step.needs_name(heap, rvid, company_step.Runner::Review);
+    var prior = buffer.empty(heap, 1);
+    var review = buffer.empty(heap, 1);
+    var bad = 0;
+    borrow pname as &pn in {
+        let (got, why) = company_files.read_artifact(heap, fs, evdir, buffer.bytes(pn));
+        buffer.drop(heap, prior);
+        prior = got;
+        bad = why;
+    }
+    borrow rname as &rn in {
+        let (got, why) = company_files.read_artifact(heap, fs, evdir, buffer.bytes(rn));
+        buffer.drop(heap, review);
+        review = got;
+        if bad == 0 {
+            bad = why;
+        }
+    }
+    buffer.drop(heap, pname);
+    buffer.drop(heap, rname);
+    var verdict = 0;
+    if bad == 0 {
+        borrow review as &vb in {
+            verdict = retry_step.verdict_of(heap, buffer.bytes(vb));
+        }
+    }
+    var code = 0;
+    if bad != 0 || verdict == 0 {
+        company_run_io.say(io, "error: cannot read the first patch or the review given to step ", id);
+        code = company_step.exit_io();
+    } else if verdict == 1 {
+        // The review approved: nothing is built and the step is not admitted (no model is called, no attempt counted).
+        borrow prior as &pb in {
+            code = settle(heap, fs, io, jpath, id, rel, evdir, buffer.bytes(pb), 3, "", seq, existed == false);
+        }
+    } else {
+        code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.admitted(heap, seq, id, rel), existed == false);
+        if code == 0 {
+            borrow prior as &pb in {
+                borrow review as &vb in {
+                    code = build(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, prices, step, row, seq + 1, before, before_cost, rel, evdir, stepdir, buffer.bytes(pb), buffer.bytes(vb));
+                }
+            }
+        }
+    }
+    buffer.drop(heap, prior);
+    buffer.drop(heap, review);
+    return code;
+}
+
+// The retry is over without a patch of its own (`outcome` 2 stands, 3 skipped): the first patch is the step's `change.patch`, hashed and accepted with
+// the outcome and the reason. -1 to go on, else the exit status.
+fn settle[&h, &f, &i, &j, &n, &r, &e, &p, &y](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpath: &j [byte], id: &n [byte], rel: &r [byte], evdir: &e [byte], prior: &p [byte], outcome: int, why: &y [byte], seq: int, new_file: bool) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let target = company_run_io.glue(heap, evdir, "/change.patch");
+    var wrote = 1;
+    borrow target as &tb in {
+        wrote = company_run_io.write_file(fs, buffer.bytes(tb), prior);
+    }
+    buffer.drop(heap, target);
+    if wrote != 0 {
+        company_run_io.say(io, "error: cannot write the first patch as the artifact of step ", id);
+        return company_step.exit_io();
+    }
+    let (sha, hwhy) = company_run_io.hash_artifact(heap, fs, evdir, "change.patch");
+    let shown = company_run_io.glue(heap, rel, "/ev/change.patch");
+    var code = 0;
+    borrow shown as &wb in {
+        if hwhy != 0 {
+            code = company_run_io.refuse_artifact(heap, fs, io, jpath, id, buffer.bytes(wb), hwhy, seq);
+        } else {
+            borrow sha as &hb in {
+                code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.accepted_outcome(heap, seq, id, buffer.bytes(wb), buffer.bytes(hb), retry_step.outcome_word(outcome), why), new_file);
+            }
+            if code == 0 {
+                company_run_io.say(io, "accepted: ", id);
+                company_run_io.say(io, "retry: ", retry_step.outcome_word(outcome));
+                if len(why) > 0 {
+                    company_run_io.say(io, "reason: ", why);
+                }
+                code = 0 - 1;
+            }
+        }
+    }
+    buffer.drop(heap, shown);
+    buffer.drop(heap, sha);
+    return code;
+}
+
+// Admitted: the first patch and the request into the execution directory, the build, the spend, the patch bounded and recorded, the check.
+fn build[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &r, &e, &w, &p, &v](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, seq: int, before: company_budget.Usage, before_cost: int, rel: &r [byte], evdir: &e [byte], stepdir: &w [byte], prior: &p [byte], review: &v [byte]) -> [heap, exec_under, exec_detached, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, step);
+    let workers = company_step.op_text(op, tp, "workers");
+    var next = seq;
+    if write_inputs(heap, fs, hm, step, evdir, prior, review) != 0 {
+        company_run_io.say(io, "error: cannot write the request of step ", id);
+        return company_step.exit_io();
+    }
+    let repo = company_manifest.step_repo(hm, step);
+    let rev = repo_row.field_text(op, tp, row, "compiler_rev");
+    let bt = company_step.op_ms(op, tp, "build_timeout_ms", step_run.build_spec().timeout);
+    let (ran, worker_code) = repo_call.run_step(heap, fs, exec, clock, io, bt, stepdir, workers, repo, retry_step.kind_name(), company_manifest.provider_of(hm), company_manifest.model_of(hm), rev, op, tp, json.get(op, tp, row, "pins"), json.get(op, tp, row, "script_tests"), json.get(op, tp, row, "derive"), company_step.op_int(op, tp, "attempts", 0), company_step.op_int(op, tp, "agent_seconds", 0), repo_row.field_text(op, tp, row, "checkout"), company_step.op_text(op, tp, "tools"), company_step.op_text(op, tp, "checker"), company_step.op_text(op, tp, "agent"), evdir, repo_row.vcs_kind(op, tp, row));
+    // What the build spent is recorded whatever its ending.
+    let (spent_code, after_seq) = company_run_io.record_spend(heap, fs, io, jpath, id, evdir, prices, before, before_cost, next);
+    if spent_code != 0 {
+        return spent_code;
+    }
+    next = after_seq;
+    if ran != 0 {
+        var tag = worker_code;
+        if len(tag) == 0 {
+            tag = rule_step_failed();
+        }
+        return settle(heap, fs, io, jpath, id, rel, evdir, prior, 2, tag, next, false);
+    }
+    let (patch, why) = company_files.read_artifact(heap, fs, evdir, "change.patch");
+    if why != 0 {
+        buffer.drop(heap, patch);
+        return settle(heap, fs, io, jpath, id, rel, evdir, prior, 2, company_step.rule_artifact_invalid(), next, false);
+    }
+    var verdict = patch_check.Verdict { code: 1, files: 0, added: 0 };
+    borrow patch as &pb in {
+        verdict = patch_check.check_with(buffer.bytes(pb), op, tp, json.get(op, tp, row, "publish_allow"), json.get(op, tp, row, "publish_deny"), repo_row.field_int(op, tp, row, "max_patch_files"), repo_row.field_int(op, tp, row, "max_patch_lines"), repo_row.derive_writes(op, tp, row));
+    }
+    if verdict.code != 0 {
+        buffer.drop(heap, patch);
+        return settle(heap, fs, io, jpath, id, rel, evdir, prior, 2, patch_check.rule_name(verdict.code), next, false);
+    }
+    let (good, base, tree) = revisions(heap, fs, evdir);
+    if good == false {
+        buffer.drop(heap, patch);
+        buffer.drop(heap, base);
+        buffer.drop(heap, tree);
+        return settle(heap, fs, io, jpath, id, rel, evdir, prior, 2, company_step.rule_artifact_invalid(), next, false);
+    }
+    var code = 0;
+    var sha = buffer.empty(heap, 1);
+    borrow patch as &pb in {
+        buffer.drop(heap, sha);
+        sha = company_run_io.hex_of(heap, buffer.bytes(pb));
+    }
+    borrow base as &bb in {
+        borrow tree as &tb in {
+            borrow sha as &hb in {
+                code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.change_files(heap, next, id, repo, buffer.bytes(bb), buffer.bytes(tb), buffer.bytes(hb), verdict.files, verdict.added), false);
+            }
+        }
+    }
+    buffer.drop(heap, sha);
+    buffer.drop(heap, base);
+    buffer.drop(heap, tree);
+    buffer.drop(heap, patch);
+    if code != 0 {
+        return code;
+    }
+    next = next + 1;
+    return judged(heap, fs, exec, clock, io, dir, workers, jpath, id, company_manifest.step_check(hm, step), rel, evdir, prior, next, company_step.op_ms(op, tp, "check_timeout_ms", check_timeout_default()));
+}
+
+// The step's check on the whole patch: passed is `retried`; failed or unavailable is `stands`. An artifact that changed while the check ran is held.
+fn judged[&h, &f, &x, &c, &i, &d, &o, &j, &n, &k, &r, &e, &p](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, dir: &d [byte], workers: &o [byte], jpath: &j [byte], id: &n [byte], check: &k [byte], rel: &r [byte], evdir: &e [byte], prior: &p [byte], seq: int, timeout: int) -> [heap, exec_under, exec_detached, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let artifact = company_cmd.under(heap, evdir, "change.patch");
+    let shown = company_run_io.glue(heap, rel, "/ev/change.patch");
+    var code = 0;
+    borrow artifact as &ab in {
+        borrow shown as &wb in {
+            let (first, why, verdict, score, total, note) = company_check_run.judge(heap, fs, exec, clock, dir, workers, check, buffer.bytes(ab), evdir, "change.patch", timeout);
+            if why != 0 {
+                code = company_run_io.refuse_artifact(heap, fs, io, jpath, id, buffer.bytes(wb), why, seq);
+            } else if retry_step.outcome_of(true, true, verdict) == 1 {
+                borrow first as &fb in {
+                    code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.accepted_outcome(heap, seq, id, buffer.bytes(wb), buffer.bytes(fb), retry_step.outcome_retried(), ""), false);
+                }
+                if code == 0 {
+                    company_run_io.say(io, "accepted: ", id);
+                    company_run_io.say(io, "retry: ", retry_step.outcome_retried());
+                    code = 0 - 1;
+                }
+            } else {
+                var tag = "check-unavailable";
+                if verdict == 1 {
+                    tag = "check-failed";
+                }
+                code = settle(heap, fs, io, jpath, id, rel, evdir, prior, 2, tag, seq, false);
+            }
+            buffer.drop(heap, first);
+        }
+    }
+    buffer.drop(heap, artifact);
+    buffer.drop(heap, shown);
+    return code;
+}
+
+// `prior.patch` (the first patch) and `change.txt` (the change's request, decoded as its own step writes it, then the frame and the review's items).
+fn write_inputs[&h, &f, &m, &e, &p, &v](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, step: company_manifest.Step, evdir: &e [byte], prior: &p [byte], review: &v [byte]) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
+    let ppath = company_run_io.glue(heap, evdir, "/prior.patch");
+    var rc = 0;
+    borrow ppath as &pp in {
+        rc = company_run_io.write_file(fs, buffer.bytes(pp), prior);
+    }
+    buffer.drop(heap, ppath);
+    if rc != 0 {
+        return rc;
+    }
+    let change = company_manifest.step_at(hm, retry_step.change_need(hm, step));
+    if company_run_io.write_decoded(heap, fs, hm, change, evdir, "/change.txt") != 0 {
+        return 1;
+    }
+    let (request, why) = company_files.read_artifact(heap, fs, evdir, "change.txt");
+    if why != 0 {
+        buffer.drop(heap, request);
+        return 1;
+    }
+    var text = buffer.empty(heap, 1);
+    borrow request as &qb in {
+        buffer.drop(heap, text);
+        text = retry_step.input_text(heap, buffer.bytes(qb), review);
+    }
+    buffer.drop(heap, request);
+    let cpath = company_run_io.glue(heap, evdir, "/change.txt");
+    borrow cpath as &cp in {
+        borrow text as &tb in {
+            rc = company_run_io.write_file(fs, buffer.bytes(cp), buffer.bytes(tb));
+        }
+    }
+    buffer.drop(heap, cpath);
+    buffer.drop(heap, text);
+    return rc;
+}
+
+// The base commit and tree the change worker reported in `report.json`, both revisions of the same kind; (false, ...) when it did not.
+fn revisions[&h, &f, &e](heap: &!h Heap, fs: &f Fs(""), evdir: &e [byte]) -> [heap, fs_read(""), dir_read, file_read] (bool, buffer.Buffer, buffer.Buffer) {
+    let (report, rwhy) = company_files.read_artifact(heap, fs, evdir, "report.json");
+    var base = buffer.empty(heap, 1);
+    var tree = buffer.empty(heap, 1);
+    var good = false;
+    if rwhy == 0 {
+        borrow report as &rpb in {
+            let src = buffer.bytes(rpb);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            borrow mut tape as &!tw in {
+                let rtp = contents(tw);
+                if json.parse(src, rtp) > 0 && json.is_object(rtp, 0) {
+                    let bn = json.get(src, rtp, 0, "base");
+                    let tn = json.get(src, rtp, 0, "tree");
+                    if json.is_string(rtp, bn) && json.is_string(rtp, tn) && repo_vcs.revision_kind(json.string_view(src, rtp, bn)) >= 0 && repo_vcs.revision_kind(json.string_view(src, rtp, bn)) == repo_vcs.revision_kind(json.string_view(src, rtp, tn)) {
+                        buffer.drop(heap, base);
+                        buffer.drop(heap, tree);
+                        base = buffer.append(heap, buffer.empty(heap, 41), json.string_view(src, rtp, bn));
+                        tree = buffer.append(heap, buffer.empty(heap, 41), json.string_view(src, rtp, tn));
+                        good = true;
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+    }
+    buffer.drop(heap, report);
+    return (good, base, tree);
+}

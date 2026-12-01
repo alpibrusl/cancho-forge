@@ -1,0 +1,371 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.company_manifest;
+import forge.company_state;
+import forge.retry_step;
+
+// Unit tests for src/retry_step.cho (docs/review-retry.md sections 3 and 4): what is decided before a retry step runs, the builder's input, the outcome a
+// journal recorded, the patch a publish takes and the pull request's section. Run with `cancho test`. The runner's half (src/company_retry_step.cho) is
+// run end to end by tests/conformance/company_retry.sh.
+
+fn change() -> [] &static [byte] {
+    return "{\"id\":\"chg\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[],\"input\":\"x\",\"check\":\"a.sh\",\"repo\":\"diff\",\"change_kind\":\"bug\"}";
+}
+
+fn review() -> [] &static [byte] {
+    return ",{\"id\":\"rv\",\"role\":\"reviewer\",\"task_type\":\"repo.review\",\"needs\":[\"chg\"],\"input\":\"x\"}";
+}
+
+// A retry step `fix` of repository `repo` that needs `needs` (a JSON array's inside).
+fn retry_of[&h, &n, &r](heap: &!h Heap, needs: &n [byte], repo: &r [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 256), ",{\"id\":\"fix\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[");
+    b = buffer.append(heap, b, needs);
+    b = buffer.append(heap, b, "],\"input\":\"x\",\"check\":\"a.sh\",\"repo\":\"");
+    b = buffer.append(heap, b, repo);
+    return buffer.append(heap, b, "\",\"change_kind\":\"retry\"}");
+}
+
+// The manifest of steps `steps`; what `ask` answers of it (the preflight of step `last` and whether that step is a retry, as 10 * preflight + is_retry),
+// or -1 when the manifest is refused.
+fn preflight_of[&h, &s](heap: &!h Heap, steps: &s [byte], last: int) -> [heap] int {
+    var text = buffer.append(heap, buffer.empty(heap, 1024), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},");
+    text = buffer.append(heap, text, "\"budget\":{\"input\":1000,\"output\":500,\"cache_write\":10,\"cache_read\":20,\"max_cost\":900,\"price_table\":\"prices.json\"},");
+    text = buffer.append(heap, text, "\"human_gates\":[],\"roles\":[\"builder\",\"qa\",\"reviewer\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"},{\"id\":\"other\",\"kind\":\"library\"}],\"steps\":[");
+    text = buffer.append(heap, text, steps);
+    text = buffer.append(heap, text, "]}");
+    var code = 0 - 1;
+    borrow text as &tb in {
+        match company_manifest.parse(heap, buffer.bytes(tb)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    code = 10 * retry_step.preflight(mr, last);
+                    if retry_step.is_retry(mr, company_manifest.step_at(mr, last)) {
+                        code = code + 1;
+                    }
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                code = 0 - 1;
+            }
+        }
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// chg, rv, then `rest`.
+fn with_rest[&h](heap: &!h Heap, rest: buffer.Buffer) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 512), change()), review());
+    borrow rest as &rb in {
+        b = buffer.append(heap, b, buffer.bytes(rb));
+    }
+    buffer.drop(heap, rest);
+    return b;
+}
+
+fn test_a_retry_that_needs_a_change_and_its_review_of_the_same_repository_can_run[&h](heap: &!h Heap) -> [heap] int {
+    let all = with_rest(heap, retry_of(heap, "\"chg\",\"rv\"", "diff"));
+    borrow all as &ab in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(ab), 2), 1);
+        // the change is not a retry (and has not the needs of one); the order of the needs does not matter
+        test.assert_eq(preflight_of(heap, buffer.bytes(ab), 0), 10);
+    }
+    buffer.drop(heap, all);
+    let swapped = with_rest(heap, retry_of(heap, "\"rv\",\"chg\"", "diff"));
+    borrow swapped as &sb in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(sb), 2), 1);
+    }
+    buffer.drop(heap, swapped);
+    return 0;
+}
+
+fn test_a_retry_with_one_need_or_three_is_refused_1[&h](heap: &!h Heap) -> [heap] int {
+    let one = with_rest(heap, retry_of(heap, "\"chg\"", "diff"));
+    borrow one as &ob in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(ob), 2), 11);
+    }
+    buffer.drop(heap, one);
+    var b = buffer.append(heap, buffer.empty(heap, 512), ",{\"id\":\"q\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[\"chg\"],\"input\":\"x\"}");
+    let r = retry_of(heap, "\"chg\",\"rv\",\"q\"", "diff");
+    borrow r as &rb in {
+        b = buffer.append(heap, b, buffer.bytes(rb));
+    }
+    buffer.drop(heap, r);
+    let three = with_rest(heap, b);
+    borrow three as &tb in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(tb), 3), 11);
+    }
+    buffer.drop(heap, three);
+    return 0;
+}
+
+fn test_a_retry_whose_needs_hold_no_change_is_refused_2[&h](heap: &!h Heap) -> [heap] int {
+    // the review and a gate: no repo.change step
+    var b = buffer.append(heap, buffer.empty(heap, 512), ",{\"id\":\"q\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[\"chg\"],\"input\":\"x\"}");
+    let r = retry_of(heap, "\"rv\",\"q\"", "diff");
+    borrow r as &rb in {
+        b = buffer.append(heap, b, buffer.bytes(rb));
+    }
+    buffer.drop(heap, r);
+    let all = with_rest(heap, b);
+    borrow all as &ab in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(ab), 3), 21);
+    }
+    buffer.drop(heap, all);
+    // another retry is not the change a retry starts from: a retry of a retry is refused
+    var c = retry_of(heap, "\"chg\",\"rv\"", "diff");
+    c = buffer.append(heap, c, ",{\"id\":\"fix2\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[\"fix\",\"rv\"],\"input\":\"x\",\"check\":\"a.sh\",\"repo\":\"diff\",\"change_kind\":\"retry\"}");
+    let twice = with_rest(heap, c);
+    borrow twice as &tb in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(tb), 3), 21);
+    }
+    buffer.drop(heap, twice);
+    return 0;
+}
+
+fn test_a_retry_whose_needs_hold_no_review_is_refused_3[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 512), ",{\"id\":\"q\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[\"chg\"],\"input\":\"x\"}");
+    let r = retry_of(heap, "\"chg\",\"q\"", "diff");
+    borrow r as &rb in {
+        b = buffer.append(heap, b, buffer.bytes(rb));
+    }
+    buffer.drop(heap, r);
+    let all = with_rest(heap, b);
+    borrow all as &ab in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(ab), 3), 31);
+    }
+    buffer.drop(heap, all);
+    return 0;
+}
+
+fn test_a_retry_whose_review_reviews_another_change_is_refused_4[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 512), ",{\"id\":\"chg2\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[],\"input\":\"y\",\"check\":\"a.sh\",\"repo\":\"diff\"}");
+    b = buffer.append(heap, b, ",{\"id\":\"rv2\",\"role\":\"reviewer\",\"task_type\":\"repo.review\",\"needs\":[\"chg2\"],\"input\":\"x\"}");
+    let r = retry_of(heap, "\"chg\",\"rv2\"", "diff");
+    borrow r as &rb in {
+        b = buffer.append(heap, b, buffer.bytes(rb));
+    }
+    buffer.drop(heap, r);
+    let all = with_rest(heap, b);
+    borrow all as &ab in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(ab), 4), 41);
+    }
+    buffer.drop(heap, all);
+    return 0;
+}
+
+fn test_a_retry_of_another_repository_than_its_change_is_refused_5[&h](heap: &!h Heap) -> [heap] int {
+    let all = with_rest(heap, retry_of(heap, "\"chg\",\"rv\"", "other"));
+    borrow all as &ab in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(ab), 2), 51);
+    }
+    buffer.drop(heap, all);
+    return 0;
+}
+
+fn test_retry_is_a_change_kind_the_manifest_takes_and_others_are_still_refused[&h](heap: &!h Heap) -> [heap] int {
+    let bad = with_rest(heap, buffer.append(heap, buffer.empty(heap, 256), ",{\"id\":\"fix\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[\"chg\",\"rv\"],\"input\":\"x\",\"check\":\"a.sh\",\"repo\":\"diff\",\"change_kind\":\"again\"}"));
+    borrow bad as &bb in {
+        test.assert_eq(preflight_of(heap, buffer.bytes(bb), 2), 0 - 1);
+    }
+    buffer.drop(heap, bad);
+    return 0;
+}
+
+fn test_every_refusal_has_a_reason_and_the_tag_is_the_documented_word() -> [] int {
+    test.assert(bytes.equal(retry_step.rule_invalid(), "retry-step-invalid"));
+    test.assert(bytes.equal(retry_step.kind_name(), "retry"));
+    var c = 1;
+    while c <= 5 {
+        test.assert(len(retry_step.reason(c)) > 0);
+        c = c + 1;
+    }
+    test.assert_eq(len(retry_step.reason(0)), 0);
+    return 0;
+}
+
+// ---- the builder's input ------------------------------------------------------------------------------------------------------
+
+fn concerns() -> [] &static [byte] {
+    return "{\"verdict\":\"concerns\",\"model\":\"m1\",\"reply_sha256\":\"00\",\"reply\":{\"verdict\":\"concerns\",\"items\":[{\"file\":\"src/a.cho\",\"line\":3,\"claim\":\"the new line is never read\"},{\"file\":\"README.md\",\"line\":0,\"claim\":\"no test covers it\"}]}}";
+}
+
+fn test_the_input_is_the_request_the_frame_and_the_items_as_file_line_claim[&h](heap: &!h Heap) -> [heap] int {
+    let t = retry_step.input_text(heap, "good concerns\n", concerns());
+    var want = buffer.append(heap, buffer.empty(heap, 512), "good concerns\n\n");
+    want = buffer.append(heap, want, retry_step.frame());
+    want = buffer.append(heap, want, "\n\nsrc/a.cho:3: the new line is never read\nREADME.md:0: no test covers it\n");
+    borrow t as &tb in {
+        borrow want as &wb in {
+            test.assert(bytes.equal(buffer.bytes(tb), buffer.bytes(wb)));
+        }
+    }
+    buffer.drop(heap, t);
+    buffer.drop(heap, want);
+    test.assert(bytes.find(retry_step.frame(), "A point can be wrong.") > 0);
+    test.assert(bytes.find(retry_step.frame(), "Leave the code as it is for the others.") > 0);
+    return 0;
+}
+
+fn test_the_verdict_of_a_review_json_is_read_and_anything_else_is_none[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(retry_step.verdict_of(heap, concerns()), 2);
+    test.assert_eq(retry_step.verdict_of(heap, "{\"verdict\":\"approve\",\"model\":\"m1\",\"reply_sha256\":\"00\",\"reply\":{\"verdict\":\"approve\",\"items\":[]}}"), 1);
+    test.assert_eq(retry_step.verdict_of(heap, "{\"verdict\":\"approve\"}"), 0);
+    test.assert_eq(retry_step.verdict_of(heap, "not json"), 0);
+    test.assert_eq(retry_step.verdict_of(heap, ""), 0);
+    let none = retry_step.items_text(heap, "{\"reply\":7}");
+    borrow none as &nb in {
+        test.assert_eq(buffer.size(nb), 0);
+    }
+    buffer.drop(heap, none);
+    return 0;
+}
+
+// ---- the outcome ------------------------------------------------------------------------------------------------------------
+
+fn test_a_retry_is_retried_only_when_built_bounded_and_passed_and_stands_otherwise() -> [] int {
+    test.assert_eq(retry_step.outcome_of(true, true, 0), 1);
+    test.assert_eq(retry_step.outcome_of(false, true, 0), 2);
+    test.assert_eq(retry_step.outcome_of(true, false, 0), 2);
+    test.assert_eq(retry_step.outcome_of(true, true, 1), 2);
+    test.assert_eq(retry_step.outcome_of(true, true, 2), 2);
+    test.assert(bytes.equal(retry_step.outcome_word(1), "retried"));
+    test.assert(bytes.equal(retry_step.outcome_word(2), "stands"));
+    test.assert(bytes.equal(retry_step.outcome_word(3), "skipped"));
+    test.assert_eq(retry_step.outcome_code("skipped"), 3);
+    test.assert_eq(retry_step.outcome_code("approve"), 0);
+    return 0;
+}
+
+fn add[&h](heap: &!h Heap, j: buffer.Buffer, line: buffer.Buffer) -> [heap] buffer.Buffer {
+    var o = j;
+    borrow line as &lb in {
+        o = buffer.append(heap, o, buffer.bytes(lb));
+    }
+    buffer.drop(heap, line);
+    return o;
+}
+
+// (outcome, reason == `why`) as 10 * outcome + 1 when the reason matches.
+fn outcome_is[&h, &j, &s, &w](heap: &!h Heap, journal: &j [byte], step: &s [byte], why: &w [byte]) -> [heap] int {
+    let (code, reason) = retry_step.outcome_in(heap, journal, step);
+    var got = 10 * code;
+    borrow reason as &rb in {
+        if bytes.equal(buffer.bytes(rb), why) {
+            got = got + 1;
+        }
+    }
+    buffer.drop(heap, reason);
+    return got;
+}
+
+fn test_the_outcome_is_the_last_accepted_record_of_the_step[&h](heap: &!h Heap) -> [heap] int {
+    var j = buffer.empty(heap, 1024);
+    j = add(heap, j, company_state.accepted(heap, 1, "chg", "steps/chg/ev/change.patch", "aa"));
+    j = add(heap, j, company_state.accepted_outcome(heap, 2, "fix", "steps/fix/ev/change.patch", "aa", "stands", "check-failed"));
+    j = add(heap, j, company_state.accepted_outcome(heap, 3, "fix2", "steps/fix2/ev/change.patch", "aa", "skipped", ""));
+    borrow j as &jb in {
+        let t = buffer.bytes(jb);
+        test.assert_eq(outcome_is(heap, t, "fix", "check-failed"), 21);
+        test.assert_eq(outcome_is(heap, t, "fix2", ""), 31);
+        test.assert_eq(outcome_is(heap, t, "chg", ""), 1);
+        test.assert_eq(outcome_is(heap, t, "none", ""), 1);
+    }
+    j = add(heap, j, company_state.accepted_outcome(heap, 4, "fix", "steps/fix/ev/change.patch", "bb", "retried", ""));
+    borrow j as &jb in {
+        test.assert_eq(outcome_is(heap, buffer.bytes(jb), "fix", ""), 11);
+    }
+    buffer.drop(heap, j);
+    test.assert_eq(outcome_is(heap, "torn {\"kind\":\"company.step.accepted\"", "fix", ""), 1);
+    return 0;
+}
+
+// ---- what is published, and what the pull request says ------------------------------------------------------------------------
+
+// The step number `publish_source` answers for step `at` and `outcome`, in the manifest chg, rv, fix (the retry).
+fn source_of[&h](heap: &!h Heap, at: int, outcome: int) -> [heap] int {
+    let all = with_rest(heap, retry_of(heap, "\"chg\",\"rv\"", "diff"));
+    var got = 0 - 9;
+    borrow all as &ab in {
+        var text = buffer.append(heap, buffer.empty(heap, 1024), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},");
+        text = buffer.append(heap, text, "\"budget\":{\"input\":1000,\"output\":500,\"cache_write\":10,\"cache_read\":20,\"max_cost\":900,\"price_table\":\"prices.json\"},");
+        text = buffer.append(heap, text, "\"human_gates\":[],\"roles\":[\"builder\",\"reviewer\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"}],\"steps\":[");
+        text = buffer.append(heap, text, buffer.bytes(ab));
+        text = buffer.append(heap, text, "]}");
+        borrow text as &tb in {
+            match company_manifest.parse(heap, buffer.bytes(tb)) {
+                company_manifest.ManifestResult::Held(m) => {
+                    borrow m as &mr in {
+                        got = retry_step.publish_source(mr, at, outcome);
+                    }
+                    company_manifest.drop(heap, m);
+                }
+                company_manifest.ManifestResult::Refused(r) => {
+                    got = 0 - 9;
+                }
+            }
+        }
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, all);
+    return got;
+}
+
+fn test_publish_takes_the_retrys_patch_only_when_it_was_retried[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(source_of(heap, 2, 1), 2);
+    test.assert_eq(source_of(heap, 2, 2), 0);
+    test.assert_eq(source_of(heap, 2, 3), 0);
+    // no outcome recorded: the first patch, never an unaccepted retry's
+    test.assert_eq(source_of(heap, 2, 0), 0);
+    // any other step publishes its own
+    test.assert_eq(source_of(heap, 0, 2), 0);
+    test.assert_eq(source_of(heap, 1, 1), 1);
+    return 0;
+}
+
+fn has[&t](text: &t [byte], part: &static [byte]) -> [] bool {
+    return bytes.find(text, part) >= 0;
+}
+
+fn test_the_pull_request_section_says_the_outcome_the_reason_and_both_digests[&h](heap: &!h Heap) -> [heap] int {
+    let first = "1111111111111111111111111111111111111111111111111111111111111111";
+    let second = "2222222222222222222222222222222222222222222222222222222222222222";
+    let r = retry_step.pr_section(heap, 1, "", first, second);
+    borrow r as &rb in {
+        let t = buffer.bytes(rb);
+        test.assert(has(t, "### The retry"));
+        test.assert(has(t, "Outcome: `retried`"));
+        test.assert(has(t, "The second patch is the one published."));
+        test.assert(has(t, "- first patch sha256 `1111111111111111111111111111111111111111111111111111111111111111`"));
+        test.assert(has(t, "- retry patch sha256 `2222222222222222222222222222222222222222222222222222222222222222`"));
+    }
+    buffer.drop(heap, r);
+    let s = retry_step.pr_section(heap, 2, "check-failed", first, first);
+    borrow s as &sb in {
+        let t = buffer.bytes(sb);
+        test.assert(has(t, "Outcome: `stands`"));
+        test.assert(has(t, "(`check-failed`)"));
+        test.assert(has(t, "the first patch stands and is the one published"));
+        test.assert(has(t, "- retry patch sha256 none"));
+    }
+    buffer.drop(heap, s);
+    // a reason is a tag: anything else in it is left out of the text
+    let k = retry_step.pr_section(heap, 2, "a`b\nc <x>", first, first);
+    borrow k as &kb in {
+        test.assert(has(buffer.bytes(kb), "(`abcx`)"));
+    }
+    buffer.drop(heap, k);
+    let p = retry_step.pr_section(heap, 3, "", first, first);
+    borrow p as &pb in {
+        let t = buffer.bytes(pb);
+        test.assert(has(t, "Outcome: `skipped`"));
+        test.assert(has(t, "the review approved, so no retry was built"));
+        test.assert(has(t, "- first patch sha256 `1111"));
+    }
+    buffer.drop(heap, p);
+    return 0;
+}

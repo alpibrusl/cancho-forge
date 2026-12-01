@@ -28,11 +28,16 @@ import forge.verbs;
 //   3. copies the checkout's tracked files to `<ev>/base` (the copy the build tool is given) and to `<ev>/fresh` (a second copy that nobody
 //      touches, for the check), and reads each pin file of the copy: one that is not the operator's `compiler_rev` is `repo-pin-mismatch`
 //      and nothing is built;
+//   3b. for a retry (`kind` `retry`, docs/review-retry.md section 3): applies the first patch, `<ev>/prior.patch`, to `<ev>/base` exactly; one that
+//      does not apply is `patch-not-applicable` and nothing is built;
 //   4. runs `cancho-build --repo <ev>/base --change <ev>/change.txt --kind K ... --work <ev>/work`, in a group of its own that it kills at
 //      its deadline. The build tool works on a COPY and never sees the checkout;
 //   5. takes `<ev>/work/change.patch` (and `usage.jsonl`) out as regular files of its own (`<ev>/change.patch`), asks the checkout for its
 //      state again and compares: any difference is `repo-checkout-changed`; and applies the patch to `<ev>/fresh` with `patch --dry-run`:
 //      a patch that does not apply is `patch-not-applicable`;
+//   5a. for a retry, before the checkout is asked again: replaces `<ev>/change.patch` with the whole change against the base (`repo_task.whole_script`:
+//      the first patch and the tool's applied to a copy of `<ev>/fresh`, then `diff -ruN base tree`), so what is checked, bounded and published is
+//      the whole change, never the retry's part of it;
 //   5b. when the row declares `derive` (docs/company.md section 33) and the patch touches a path of its `when`: refuses a patch that touches a
 //      path of its `writes` (`derive-path-written`), runs the operator's command on a copy of `<ev>/fresh` with the patch applied, and appends
 //      what the command changed to the patch, refusing a command that failed (`derive-failed`), a change it made that is not a text diff
@@ -42,7 +47,7 @@ import forge.verbs;
 // The patch is a CLAIM: Forge reads it again and bounds it (`patch_check`), and its check judges it. This worker never writes the checkout:
 // every command it runs against the checkout is `git rev-parse`, `git status` or `git ls-files`.
 //
-// Authority (`cancho authority`, docs/authority-repo-change.txt): `Exec` narrowed to `/bin/sh` (git, tar, patch, cp and the build tool run
+// Authority (`cancho authority`, docs/authority-repo-change.txt): `Exec` narrowed to `/bin/sh` (git, tar, patch, cp, diff and the build tool run
 // through it), the file system for the evidence and the pin files (every path has passed `gate_task.path_ok`), a clock; no network.
 
 fn log_cap() -> [] int {
@@ -494,6 +499,19 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             }
             buffer.drop(heap, base_dir);
         }
+        // 3b. a retry starts from the base plus the first patch (docs/review-retry.md section 3)
+        if len(code) == 0 && repo_task.is_retry(kind) {
+            let ps = repo_task.prior_script(heap, ev);
+            borrow ps as &psb in {
+                let (status, out) = sh(heap, exec, clock, buffer.bytes(psb), buffer.bytes(eb), 65536, total);
+                if status != 0 {
+                    code = "patch-not-applicable";
+                    message = "the first patch of the retry does not apply to the copy of the base commit";
+                }
+                buffer.drop(heap, out);
+            }
+            buffer.drop(heap, ps);
+        }
         // 4. the build
         if len(code) == 0 {
             var remaining = total - (clock_ms(clock) - start);
@@ -578,6 +596,22 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
                 buffer.drop(heap, out);
             }
             buffer.drop(heap, cs);
+        }
+        // 5a. a retry's patch is the whole change against the base: the first patch and the tool's, together
+        if len(code) == 0 && repo_task.is_retry(kind) {
+            let ws = repo_task.whole_script(heap, ev);
+            borrow ws as &wsb in {
+                let (status, out) = sh(heap, exec, clock, buffer.bytes(wsb), buffer.bytes(eb), 65536, total);
+                if status == 3 {
+                    code = "patch-not-applicable";
+                    message = "the retry's patch does not apply after the first patch to a fresh copy of the base commit";
+                } else if status != 0 {
+                    code = "evidence-unwritable";
+                    message = "the whole patch of the retry could not be written to the execution directory";
+                }
+                buffer.drop(heap, out);
+            }
+            buffer.drop(heap, ws);
         }
         if len(code) == 0 {
             let s2 = repo_task.state_script(heap, vcs, checkout);

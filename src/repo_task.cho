@@ -28,7 +28,7 @@ pub enum Refusal {
     PathInvalid,
     // `limits.timeout_ms` is outside 2 s to a day.
     LimitsInvalid,
-    // The change kind is not `bug`, `feature`, `refactor` or `rename`.
+    // The change kind is not `bug`, `feature`, `refactor`, `rename` or `retry`.
     ChangeKindInvalid,
     // The agent command, provider or model is not text the worker will put in a command, or a build ceiling is out of range.
     OperatorInvalid,
@@ -97,9 +97,29 @@ pub fn patch_file() -> [] &static [byte] {
     return "change.patch";
 }
 
-// Is `kind` one of the four kinds of `cancho-build --kind`?
+// Is `kind` one of the four kinds of `cancho-build --kind`, or `retry` (docs/review-retry.md section 3: one more build from a review's items, built
+// with refactor's rules from the base plus the first patch, `prior.patch` in the execution directory)?
 pub fn kind_ok[&k](kind: &k [byte]) -> [] bool {
-    return bytes.equal(kind, "bug") || bytes.equal(kind, "feature") || bytes.equal(kind, "refactor") || bytes.equal(kind, "rename");
+    return bytes.equal(kind, "bug") || bytes.equal(kind, "feature") || bytes.equal(kind, "refactor") || bytes.equal(kind, "rename") || is_retry(kind);
+}
+
+// Is `kind` the retry's?
+pub fn is_retry[&k](kind: &k [byte]) -> [] bool {
+    return bytes.equal(kind, "retry");
+}
+
+// The `--kind` the build tool is given: a retry is built with refactor's rules (no test removed, the shape bounds), never its change's kind's
+// (docs/review-retry.md section 3: a bug's tests already pass on base-plus-patch, so `test-passes-on-base` would refuse every retry).
+pub fn build_kind[&k](kind: &k [byte]) -> [] &k [byte] {
+    if is_retry(kind) {
+        return "refactor";
+    }
+    return kind;
+}
+
+// The first patch a retry starts from, which Forge writes in the execution directory.
+pub fn prior_file() -> [] &static [byte] {
+    return "prior.patch";
 }
 
 fn name_char(c: int) -> [] bool {
@@ -291,7 +311,7 @@ pub fn build_script[&h, &t, &e, &k, &a, &c, &p, &m, &y](heap: &!h Heap, tools: &
     b = cat3(heap, b, " || exit 2; exec ", tools, "/");
     b = cat3(heap, b, build_task.tool_name(), " --repo ", ev);
     b = cat3(heap, b, "/base --change ", ev, "/");
-    b = cat3(heap, b, change_file(), " --kind ", kind);
+    b = cat3(heap, b, change_file(), " --kind ", build_kind(kind));
     b = cat3(heap, b, " --checker ", checker, " --work ");
     b = cat3(heap, b, ev, "/work --agent '", agent);
     b = cat3(heap, b, "' --provider ", provider, " --model ");
@@ -382,6 +402,26 @@ pub fn collect_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Bu
 pub fn usage_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
     var b = cat3(heap, buffer.append(heap, buffer.empty(heap, 256), "exec 2>&1; W="), ev, "/work; E=", ev);
     b = buffer.append(heap, b, "; [ -f \"$W/usage.jsonl\" ] && [ ! -L \"$W/usage.jsonl\" ] || exit 0; [ ! -L \"$E/usage.jsonl\" ] || exit 2; cat \"$W/usage.jsonl\" >> \"$E/usage.jsonl\" || exit 2");
+    return b;
+}
+
+// A retry's start (docs/review-retry.md section 3): the first patch, `<ev>/prior.patch`, a regular file and not a link (exit 1), applied to the copy
+// the build tool is given, `<ev>/base`, exactly (`-F 0`: no fuzz, so no backup file is left beside a file; exit 2 when it does not apply).
+pub fn prior_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.append(heap, buffer.empty(heap, 256), "exec 2>&1; E="), ev, "; P=\"$E/", prior_file());
+    b = buffer.append(heap, b, "\"; [ -f \"$P\" ] && [ ! -L \"$P\" ] || exit 1; patch -p1 -s -F 0 -d \"$E/base\" -i \"$P\" || exit 2");
+    return b;
+}
+
+// A retry's patch is the WHOLE change against the base (docs/review-retry.md section 3): the tool's `<ev>/change.patch` is against base-plus-first-patch,
+// so the first patch and it are applied, exactly, to a copy of the pristine `<ev>/fresh`, and `diff -ruN base tree` of the two copies replaces
+// `<ev>/change.patch`, in the shape `cancho-build` writes (`patch_check`). Exit 3 when either does not apply, 2 for anything else that failed.
+pub fn whole_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, cat3(heap, buffer.empty(heap, 768), "exec 2>&1; E=", ev, "; W=\"$E/whole\""), "; P=\"$E/");
+    b = buffer.append(heap, b, prior_file());
+    b = buffer.append(heap, b, "\"; rm -rf \"$W\" && mkdir -p \"$W/base\" \"$W/tree\" && cp -R \"$E/fresh/.\" \"$W/base/\" && cp -R \"$E/fresh/.\" \"$W/tree/\" || exit 2; ");
+    b = buffer.append(heap, b, "patch -p1 -s -F 0 -d \"$W/tree\" -i \"$P\" || exit 3; patch -p1 -s -F 0 -d \"$W/tree\" -i \"$E/change.patch\" || exit 3; ");
+    b = buffer.append(heap, b, "(cd \"$W\" && diff -ruN base tree > \"$E/whole.patch\"); [ $? -le 1 ] || exit 2; mv \"$E/whole.patch\" \"$E/change.patch\" || exit 2; rm -rf \"$W\"");
     return b;
 }
 

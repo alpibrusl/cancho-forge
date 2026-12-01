@@ -15,6 +15,7 @@
 #   company change      `forge company run` of a repo.change step, the change worker real, a stand-in build tool (tests/conformance/company_change.sh)
 #   repository layer    each question of src/repo_vcs.cho asked of a git and of a cancho vcs repository with the same files (tests/conformance/repo_vcs.sh)
 #   company review      `forge company run` of a repo.review step, the model reviewer's worker a stand-in (tests/conformance/company_review.sh)
+#   company retry       `forge company run` of a retry step and its publish, the build tool and the reviewer stand-ins (tests/conformance/company_retry.sh)
 #   company change add  `forge company change add` and the `admit:` gate end to end, every tag of the verb (tests/conformance/company_change_add.sh)
 #   company intake      `forge company intake` of a file of issues end to end, every skip and refusal of the verb (tests/conformance/company_intake.sh)
 #   audit mutants harness  the mutants script's verdict and scratch directory (tests/conformance/audit_mutants_harness.sh)
@@ -279,6 +280,12 @@ CANCHO="$C" sh tests/conformance/company_review.sh "$scratch/company-review" > "
 cat "$scratch/company-review.out"
 if grep -q '^FAIL ' "$scratch/company-review.out"; then fail=1; fi
 
+echo "== forge company run of a retry step, then its publish (the change and publish workers real, the build tool and the model reviewer's worker stand-ins: skipped, retried, stands on a stuck build and on a refused check, retry-step-invalid; tests/conformance/company_retry.sh)"
+mkdir "$scratch/company-retry" || exit 1
+CANCHO="$C" sh tests/conformance/company_retry.sh "$scratch/company-retry" > "$scratch/company-retry.out" || fail=1
+cat "$scratch/company-retry.out"
+if grep -q '^FAIL ' "$scratch/company-retry.out"; then fail=1; fi
+
 echo "== spike P1 (the pilot: a cancho program resolves a name over UDP with a deadline; spike/p1_check.sh)"
 mkdir "$scratch/p1" || exit 1
 CANCHO="$C" sh spike/p1_check.sh "$scratch/p1" > "$scratch/p1.out" || fail=1
@@ -447,7 +454,7 @@ fi
 
 echo "== docs: every rule tag the company code can print is in docs/company.md and docs/architecture.md"
 # An oracle from outside the program: the tags are the kebab-case string literals of the company files and the tool task (listed; workers/*.cho are left out: their literals include non-tag names).
-company_tags=$( { grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/company_budget.cho src/company_change.cho src/company_change_cmd.cho src/company_intake_cmd.cho src/company_issue.cho src/company_waiting.cho src/company_waiting_cmd.cho src/company_notify.cho src/notify_plan.cho src/company_check.cho src/company_cmd.cho src/company_derive.cho src/company_files.cho src/company_graph.cho src/company_manifest.cho src/company_needs.cho src/company_provision.cho src/company_run.cho src/company_runner.cho src/company_run_io.cho src/company_repo_steps.cho src/company_review_step.cho src/review_step.cho src/company_state.cho src/company_step.cho src/company_time.cho src/company_publish.cho src/publish_plan.cho src/step_run.cho src/tool_call.cho src/tool_task.cho src/repo_row.cho src/patch_check.cho src/repo_task.cho src/repo_call.cho src/company_authority.cho src/company_review.cho src/company_autopub.cho src/company_pr.cho src/company_pr_step.cho src/pr_plan.cho | tr -d '"'; echo "journal-corrupt event-malformed workspace-locked path-invalid" | tr ' ' '\n'; } | sort -u)
+company_tags=$( { grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/company_budget.cho src/company_change.cho src/company_change_cmd.cho src/company_intake_cmd.cho src/company_issue.cho src/company_waiting.cho src/company_waiting_cmd.cho src/company_notify.cho src/notify_plan.cho src/company_check.cho src/company_cmd.cho src/company_derive.cho src/company_files.cho src/company_graph.cho src/company_manifest.cho src/company_needs.cho src/company_provision.cho src/company_run.cho src/company_runner.cho src/company_run_io.cho src/company_repo_steps.cho src/company_review_step.cho src/review_step.cho src/company_retry_step.cho src/retry_step.cho src/company_check_run.cho src/company_state.cho src/company_step.cho src/company_time.cho src/company_publish.cho src/publish_plan.cho src/step_run.cho src/tool_call.cho src/tool_task.cho src/repo_row.cho src/patch_check.cho src/repo_task.cho src/repo_call.cho src/company_authority.cho src/company_review.cho src/company_autopub.cho src/company_pr.cho src/company_pr_step.cho src/pr_plan.cho | tr -d '"'; echo "journal-corrupt event-malformed workspace-locked path-invalid" | tr ' ' '\n'; } | sort -u)
 for t in $company_tags; do
   for d in docs/company.md docs/architecture.md; do
     if grep -qF "\`$t\`" "$d"; then :; else echo "FAIL docs: tag $t is not in $d"; fail=1; fi

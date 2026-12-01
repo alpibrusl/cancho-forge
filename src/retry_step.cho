@@ -1,0 +1,338 @@
+edition 9;
+module forge.retry_step;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.company_graph;
+import forge.company_manifest;
+import forge.company_state;
+
+// A retry step (docs/review-retry.md sections 3, 4 and 9): a `repo.change` step of `change_kind` `retry` that needs one `repo.change` step and the
+// `repo.review` step of that change, and builds once more from the review's items. This module is pure: what is decided before the step runs (its
+// needs), the text the builder is given, the outcome a journal recorded, which patch is published and what the pull request's text says of it. The
+// runner is src/company_retry_step.cho.
+//
+// The step is always accepted, with an outcome, so a publish that needs it never waits on it: `retried` (the builder made a change the check accepted,
+// as the whole change against the base: its patch is the one published), `stands` (the builder or the check refused the retry, for any reason, the
+// refusal's rule tag recorded: the first patch is the one published), `skipped` (the review said `approve`: nothing is built, the first patch is
+// the one published).
+
+pub fn rule_invalid() -> [] &static [byte] {
+    return "retry-step-invalid";
+}
+
+pub fn kind_name() -> [] &static [byte] {
+    return "retry";
+}
+
+pub fn outcome_retried() -> [] &static [byte] {
+    return "retried";
+}
+
+pub fn outcome_stands() -> [] &static [byte] {
+    return "stands";
+}
+
+pub fn outcome_skipped() -> [] &static [byte] {
+    return "skipped";
+}
+
+// Is step `s` a retry step?
+pub fn is_retry[&m](hm: &m company_manifest.Manifest, s: company_manifest.Step) -> [] bool {
+    return company_manifest.is_repo_change(s) && bytes.equal(company_manifest.step_change_kind(hm, s), kind_name());
+}
+
+fn is_review(s: company_manifest.Step) -> [] bool {
+    return bytes.equal(company_manifest.step_task_name(s), "repo.review");
+}
+
+// The index of the need of step `s` that is a `repo.change` step and not a retry, or -1.
+pub fn change_need[&m](hm: &m company_manifest.Manifest, s: company_manifest.Step) -> [] int {
+    var n = 0;
+    while n < company_manifest.step_needs_count(hm, s) {
+        let at = company_graph.index_of(hm, company_manifest.step_need(hm, s, n));
+        if at >= 0 && company_manifest.is_repo_change(company_manifest.step_at(hm, at)) && !is_retry(hm, company_manifest.step_at(hm, at)) {
+            return at;
+        }
+        n = n + 1;
+    }
+    return 0 - 1;
+}
+
+// The index of the need of step `s` that is a `repo.review` step, or -1.
+pub fn review_need[&m](hm: &m company_manifest.Manifest, s: company_manifest.Step) -> [] int {
+    var n = 0;
+    while n < company_manifest.step_needs_count(hm, s) {
+        let at = company_graph.index_of(hm, company_manifest.step_need(hm, s, n));
+        if at >= 0 && is_review(company_manifest.step_at(hm, at)) {
+            return at;
+        }
+        n = n + 1;
+    }
+    return 0 - 1;
+}
+
+// Can retry step `k` run? 0 when it can; else why it is `retry-step-invalid` (`reason`): 1 it does not need exactly two steps; 2 neither is a
+// `repo.change` step that is not a retry; 3 neither is a `repo.review` step; 4 the review does not review that change (it must need exactly it);
+// 5 the change is of another repository than the retry.
+pub fn preflight[&m](hm: &m company_manifest.Manifest, k: int) -> [] int {
+    let step = company_manifest.step_at(hm, k);
+    if company_manifest.step_needs_count(hm, step) != 2 {
+        return 1;
+    }
+    let ch = change_need(hm, step);
+    if ch < 0 {
+        return 2;
+    }
+    let rv = review_need(hm, step);
+    if rv < 0 {
+        return 3;
+    }
+    let review = company_manifest.step_at(hm, rv);
+    let change = company_manifest.step_at(hm, ch);
+    if company_manifest.step_needs_count(hm, review) != 1 || !bytes.equal(company_manifest.step_need(hm, review, 0), company_manifest.step_id(hm, change)) {
+        return 4;
+    }
+    if !bytes.equal(company_manifest.step_repo(hm, change), company_manifest.step_repo(hm, step)) {
+        return 5;
+    }
+    return 0;
+}
+
+// The `reason:` line printed under `retry-step-invalid`.
+pub fn reason(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "a retry step needs exactly two steps: the repo.change step and the repo.review step of that change";
+    }
+    if code == 2 {
+        return "a retry step needs a repo.change step that is not itself a retry";
+    }
+    if code == 3 {
+        return "a retry step needs a repo.review step";
+    }
+    if code == 4 {
+        return "the repo.review step the retry needs does not review the repo.change step it needs";
+    }
+    if code == 5 {
+        return "the repo.change step the retry needs is of another repository";
+    }
+    return "";
+}
+
+// ---- the builder's input (docs/review-retry.md section 3) --------------------------------------------------------------------
+
+// The fixed frame between the request and the review's items: the text R-5 measured (spike/r5/run.sh).
+pub fn frame() -> [] &static [byte] {
+    return "A reviewer read your change and the request and raised the points below. A point can be wrong. For each one, decide from the code and the request whether it is a real defect. Fix the real ones. Leave the code as it is for the others. Keep every test that the change added unless it tests the wrong thing.";
+}
+
+// The verdict of a `review.json` (the artifact of a `repo.review` step: `{"verdict", "model", "reply_sha256", "reply": {"verdict", "items"}}`): 1 approve,
+// 2 concerns, 0 when it is not of that shape.
+pub fn verdict_of[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    var code = 0;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 && json.is_object(tp, 0) {
+            let reply = json.get(text, tp, 0, "reply");
+            if reply >= 0 && json.is_object(tp, reply) {
+                let v = json.get(text, tp, reply, "verdict");
+                if json.string_plain(tp, v) && bytes.equal(json.string_view(text, tp, v), "approve") {
+                    code = 1;
+                }
+                if json.string_plain(tp, v) && bytes.equal(json.string_view(text, tp, v), "concerns") {
+                    code = 2;
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return code;
+}
+
+// The items of a `review.json`, one `file:line: claim` per line, each ended by a newline (none when it is not of the shape).
+pub fn items_text[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.empty(heap, 256);
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 && json.is_object(tp, 0) {
+            let reply = json.get(text, tp, 0, "reply");
+            var items = 0 - 1;
+            if reply >= 0 && json.is_object(tp, reply) {
+                items = json.get(text, tp, reply, "items");
+            }
+            if items >= 0 && json.is_array(tp, items) {
+                var k = 0;
+                while k < json.count(tp, items) {
+                    let it = json.at(tp, items, k);
+                    let file = json.get(text, tp, it, "file");
+                    let claim = json.get(text, tp, it, "claim");
+                    let line = json.get(text, tp, it, "line");
+                    if json.string_plain(tp, file) && json.string_plain(tp, claim) && json.is_int(tp, line) {
+                        o = buffer.append(heap, o, json.string_view(text, tp, file));
+                        o = buffer.push(heap, o, byte_of(58));
+                        o = buffer.push_nat(heap, o, json.to_int(text, tp, line));
+                        o = buffer.append(heap, o, ": ");
+                        o = buffer.append(heap, o, json.string_view(text, tp, claim));
+                        o = buffer.push(heap, o, byte_of(10));
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return o;
+}
+
+// The retry's request: the reviewed change's request (the same bytes as its `change.txt`), a newline, the frame, a blank line, and the review's items,
+// one `file:line: claim` per line (the shape R-5 measured).
+pub fn input_text[&h, &r, &t](heap: &!h Heap, request: &r [byte], review: &t [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.append(heap, buffer.empty(heap, len(request) + 1024), request);
+    o = buffer.push(heap, o, byte_of(10));
+    o = buffer.append(heap, o, frame());
+    o = buffer.append(heap, o, "\n\n");
+    let items = items_text(heap, review);
+    borrow items as &ib in {
+        o = buffer.append(heap, o, buffer.bytes(ib));
+    }
+    buffer.drop(heap, items);
+    return o;
+}
+
+// ---- the outcome (docs/review-retry.md section 4) ---------------------------------------------------------------------------
+
+// The outcome code of a word: 1 retried, 2 stands, 3 skipped, 0 anything else.
+pub fn outcome_code[&w](word: &w [byte]) -> [] int {
+    if bytes.equal(word, outcome_retried()) {
+        return 1;
+    }
+    if bytes.equal(word, outcome_stands()) {
+        return 2;
+    }
+    if bytes.equal(word, outcome_skipped()) {
+        return 3;
+    }
+    return 0;
+}
+
+pub fn outcome_word(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return outcome_retried();
+    }
+    if code == 2 {
+        return outcome_stands();
+    }
+    if code == 3 {
+        return outcome_skipped();
+    }
+    return "";
+}
+
+// The outcome of a retry that ran: `retried` when the builder ended with a patch (`built`) that Forge's bounds took (`bounded`) and the check passed
+// (`verdict` 0); `stands` otherwise. A review that approved never reaches this: it is `skipped` before anything runs.
+pub fn outcome_of(built: bool, bounded: bool, verdict: int) -> [] int {
+    if built && bounded && verdict == 0 {
+        return 1;
+    }
+    return 2;
+}
+
+// The outcome the journal `journal` recorded for step `step`: the last `company.step.accepted` record of it decides (1 retried, 2 stands, 3 skipped;
+// 0 when it has none, or one without an outcome), with its `reason` (empty when it has none).
+pub fn outcome_in[&h, &j, &s](heap: &!h Heap, journal: &j [byte], step: &s [byte]) -> [heap] (int, buffer.Buffer) {
+    var code = 0;
+    var why = buffer.empty(heap, 32);
+    var pos = 0;
+    while pos < len(journal) {
+        var e = pos;
+        while e < len(journal) && int_of(journal[e]) != 10 {
+            e = e + 1;
+        }
+        let line = journal[pos..e];
+        if bytes.find(line, company_state.kind_accepted()) >= 0 {
+            let tape = box_slice(heap, json.tape_len(line), 0);
+            borrow mut tape as &!tw in {
+                let tp = contents(tw);
+                if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+                    let kind = json.get(line, tp, 0, "kind");
+                    let task = json.get(line, tp, 0, "task");
+                    if json.string_plain(tp, kind) && json.string_plain(tp, task) && bytes.equal(json.string_view(line, tp, kind), company_state.kind_accepted()) && bytes.equal(json.string_view(line, tp, task), step) {
+                        let o = json.get(line, tp, 0, "outcome");
+                        let r = json.get(line, tp, 0, "reason");
+                        code = 0;
+                        if json.string_plain(tp, o) {
+                            code = outcome_code(json.string_view(line, tp, o));
+                        }
+                        buffer.drop(heap, why);
+                        why = buffer.empty(heap, 32);
+                        if json.string_plain(tp, r) {
+                            why = buffer.append(heap, why, json.string_view(line, tp, r));
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        pos = e + 1;
+    }
+    return (code, why);
+}
+
+// The step whose patch a publish of step number `at` puts in the repository: the retry's own when its outcome is `retried`; for a retry that `stands`
+// or was `skipped`, the `repo.change` step it needs (the first patch); any other step is its own.
+pub fn publish_source[&m](hm: &m company_manifest.Manifest, at: int, outcome: int) -> [] int {
+    let step = company_manifest.step_at(hm, at);
+    if !is_retry(hm, step) || outcome == 1 {
+        return at;
+    }
+    let ch = change_need(hm, step);
+    if ch < 0 {
+        return at;
+    }
+    return ch;
+}
+
+// The section of the pull request's text that says what the retry did (docs/review-retry.md section 4): the outcome, the refusal's rule tag when it
+// stands, and both patches' SHA-256: the first one's and the retry's (only when the outcome is `retried`: otherwise none was accepted). The review's
+// items are its own section (`publish_plan.pr_parts`).
+pub fn pr_section[&h, &r, &f, &s](heap: &!h Heap, outcome: int, why: &r [byte], first_sha: &f [byte], retry_sha: &s [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.append(heap, buffer.empty(heap, 512), "\n### The retry (one more build from the review's items)\n\nOutcome: `");
+    o = buffer.append(heap, o, outcome_word(outcome));
+    if outcome == 1 {
+        o = buffer.append(heap, o, "`: the builder was given the review's items and made a second patch, which the check accepted as the whole change against the base. The second patch is the one published.\n");
+    } else if outcome == 2 {
+        o = buffer.append(heap, o, "`: the retry was refused (`");
+        o = put_tag(heap, o, why);
+        o = buffer.append(heap, o, "`), so the first patch stands and is the one published.\n");
+    } else {
+        o = buffer.append(heap, o, "`: the review approved, so no retry was built. The first patch is the one published.\n");
+    }
+    o = buffer.append(heap, o, "\n- first patch sha256 `");
+    o = put_tag(heap, o, first_sha);
+    o = buffer.append(heap, o, "`\n- retry patch sha256 ");
+    if outcome == 1 {
+        o = buffer.append(heap, o, "`");
+        o = put_tag(heap, o, retry_sha);
+        o = buffer.append(heap, o, "`\n");
+    } else {
+        o = buffer.append(heap, o, "none (no retry patch was accepted)\n");
+    }
+    return o;
+}
+
+// A tag or a digest as it goes in the text: only lower-case letters, digits and `-`, anything else left out.
+fn put_tag[&h, &t](heap: &!h Heap, out: buffer.Buffer, text: &t [byte]) -> [heap] buffer.Buffer {
+    var o = out;
+    var i = 0;
+    while i < len(text) {
+        let c = int_of(text[i]);
+        if c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 {
+            o = buffer.push(heap, o, text[i]);
+        }
+        i = i + 1;
+    }
+    return o;
+}
