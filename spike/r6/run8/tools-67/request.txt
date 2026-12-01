@@ -1,0 +1,39 @@
+Make list cap a directory's sorted names, not the first names the kernel returns (issue 67, the whole of it as one slice). The change is in tools/list/list.cho, in the function `walk`.
+
+Today: `walk` reads at most skip plus most plus one names from a directory before sorting them:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+The standard library's list function keeps the first names in the order the kernel gives them and sorts only those. So a capped listing is not a prefix of the sorted listing, and the resume cursor loses some entries and repeats others. Example: 40 files f00 to f39 in many/, and list --root R --max-entries 5 many prints many/f11, many/f16, many/f18, many/f20, many/f27 where it should print many/f00 to many/f04. The header of the file promises sorted, identical-every-time output that --skip N resumes.
+
+Facts:
+- The list function of std.dirs has the signature pub fn list[&h, &d](heap: &!h Heap, dir: &d Dir, most: int) -> [heap, dir_read] Names. Its comment says it returns every name beneath the directory, at most `most`, sorted bytewise, and that memory is the names plus one name buffer while reading.
+- The file defines a function most_entries() that answers 1000000, the largest --max-entries the tool accepts.
+- The walk already stops at the requested count: it sets truncated once reported reaches the requested maximum, and the cursor is the count of entries seen. So reading all names changes which names are reported, not how the cap is reported.
+
+Exactly what to change, in tools/list/list.cho, in `walk`: replace the comment and the call quoted above with:
+
+```
+    // Every name of the directory, sorted, so that the cap and the skip take
+    // the first names of the sorted listing and not the first the kernel gave.
+    // One more than the ceiling, to know the directory was cut.
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+Nothing else in the file changes. The edition line stays as it is.
+
+What must not change: the output format of every record; the truncated and next fields and their meaning; the flags and their table; the error handling for unreadable directories; the other tools' files and manifests; the authority row of list (it still reads directories and writes output only, so its manifest and the tools.toml row do not change).
+
+The test to add: a new file tests/conformance/test_list_paging.py, imitating `tests/conformance/test_schema.py`: a unittest class whose setUp makes a harness Fixture and whose tearDown calls cleanup(). In setUp, make the directory many beneath the fixture's root and write 40 files named f00 to f39 into it.
+
+Test 1, test_max_entries_takes_the_first_names_in_sorted_order: run the list tool with --root set to the fixture root, --max-entries 5, and many as the operand. Check the status is 0 and the validation of the result is empty. Collect the path of every line whose type is entry; they must be many/f00 to many/f04, in that order. The final line (type end) must have truncated true and next equal to a skip of 5.
+
+Test 2, test_skip_resumes_the_sorted_listing: run the same with --skip 5 and --max-entries 5. The entries must be many/f05 to many/f09, with no gap and no repeat, and the status 0.
+
+Both tests fail before the change: the first prints the kernel-order names, the second the wrong set.
+
+Out of scope: a streaming listing that does not hold every name of a directory in memory. The issue names that as the cost of this fix, and a later change can make the names stream. Also out of scope: changes to the standard library's directory module, to the other tools, and to the bounded-memory claim, which list does not make.

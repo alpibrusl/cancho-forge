@@ -1,0 +1,43 @@
+Fixes cancho-tools issue 69: replace must not report changed true, or rewrite the file, when the replacement leaves the content as it was.
+
+Today: in the function `apply` in the file `tools/replace/replace.cho`, the branch that performs the replacement reads:
+
+```
+                if go {
+                    let result = atomic.replaced(heap, have, old, new);
+                    ...
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+```
+
+When the new content equals the old one (for example, old alpha and new alpha on a file holding alpha, or an old text that does not occur with expect 0), the code still goes through the write, and the success branch sets changed to true. The answer then has equal before and after hashes and an empty diff, yet says changed is true, and the file is rewritten. The write tool answers changed false in this case, and the reference documentation says that is the expected behaviour.
+
+Facts: the file already declares edition 6, so no edition change is needed. The bytes module is already imported.
+
+Exactly what to change, in the file `tools/replace/replace.cho`, in the function `apply`: in the if go block, right after the line that begins with o = Outcome, changed false, planned false, replacements found, and before the dry-run test, make this the head of the chain:
+
+```
+                    if bytes.equal(content, have) {
+                        // Nothing changes: no write, and the answer says so.
+                    } else if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+```
+
+The rest of the chain stays as it is.
+
+What must not change: the already-applied branch above it; the precondition checks (the if-sha256 check and the expect count check); the locking and the write path (the atomic replace, the parent sync); the JSON shape of the answer; the dry-run answer for a change that does happen; the exit codes; the write tool.
+
+The test to add: a new file tests/conformance/test_replace_unchanged.py, imitating tests/conformance/test_mutation.py, which uses a harness fixture for a scratch directory (its path method, and cleanup in tearDown) and a harness run of the tool with a working directory. The test starts with a file a.txt holding alpha and a newline.
+
+The first test method runs replace with the root set to the fixture's root, old alpha, new alpha, on a.txt. It checks that the exit status is 0, that the changed field inside data is false, that before_sha256 equals after_sha256, and that the file still holds alpha and a newline.
+
+The second test method runs replace with old "no such text", new x, expect 0, on a.txt, and makes the same checks.
+
+The third test method runs replace with old alpha and new beta, and checks that changed is true and the file now holds beta, so the fix does not silence real edits.
+
+The first two methods must fail before the change, because the answer reports changed true there.
+
+Out of scope: any change to the write tool; any documentation edit; the other tools; and whether a dry run of an unchanged replace should list a planned action (this change makes it list none).

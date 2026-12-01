@@ -560,3 +560,68 @@ Section 28's two inputs, as built. The person decided the next run is of this ch
 * **The binaries**, built before the run from these branches at the compiler d44389e2: Forge and its seven workers from this branch (the repo_change worker reads the operator row, so it is rebuilt too; the harness's `WORKERS=` names them), and `cancho-build` from cancho-code's `r13-builder-inputs` at 6771540 (`TOOLS=`, with the pilot's `cancho-agent`). Forge does not yet pass the builder's new `--select-from` or `--allow-unchanged` (the retry is unchanged from R-12); only the two inputs above differ.
 * If the benchmark passes, the request writer is built into Forge (the slice after this design). If it fails, the numbers are recorded and
   what failed decides the next design; there is no R-14 of this one without the person's decision.
+
+## 30. R-13, measured *(2026-12-01; `spike/r6/run8/`)*
+
+One run of section 29's benchmark, $0.83 in all **[m]** (`spike/r6/run8/results.tsv`). The judgements are the assistant's, from the judge
+outputs named; two issues need a reading of section 6 or 13, so the count is reported both ways, and the readings are the assistant's
+until a person confirms them.
+
+| issue | writer | build 1 / build 2 | hand check | |
+|---|---|---|---|---|
+| gateway 57 | try 1, after the person's choice | stuck / stuck | | not done |
+| gateway 66 | try 1 | accepted / accepted | fail / fail | **done by the issue** (as R-7, R-10 and R-11: it keeps the framing header, which the issue allows; the hand fix refuses the head instead, `gateway-66/judge.out`) |
+| gateway 67 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 68 | try 1 | stuck / stuck | | not done: **the writer's fault** (below) |
+| gateway 71 | try 1 | accepted / accepted | fail / fail | **done by behaviour** (as R-11: the hand unit test calls `accesslog.line_full` with the argument the hand change added, which the written change adds differently; the hand e2e test passes on the written change, `gateway-71/judge-e2e.out`) |
+| tools 67 | try 2 | accepted / accepted | pass / pass | done (selection 284,066 bytes; R-12: 495,508 and 722,976, refused) |
+| tools 68 | try 2 | accepted / accepted | pass / pass | done |
+| tools 69 | try 2 | accepted / accepted | pass / pass | done (selection 320,712 bytes; R-12: 440,979 and 706,351, refused) |
+| tools 70 | try 1 | accepted / accepted | pass / pass | done |
+
+**Done: 5 mechanically, 7 with the two readings. None wrong. The rule fails** on issue 57 and on one refusal that is the writer's fault
+(gateway 68). Both of section 29's inputs did what they were for: no request was refused as too large (tools 67 and 69 now fit with room),
+and no build stuck on `$CANCHO` or on how the gateway's helpers start it (gateway 71 accepted on its first attempt in one build).
+
+What failed, from the files:
+
+1. **Gateway 68: the request's own test is wrong** (`gateway-68/request.txt`, `gateway-68/build-tests.out`). The writer dictated, word
+   for word, a test that the route's 405 has no `Allow`: `bytes.find(buf[0..route], "Allow") < 0`. Its reason phrase is `Method Not
+   Allowed`, so the assertion fails and the test traps (SIGILL, the checked operation's trap), on every attempt of both builds. The source
+   change is the hand fix's. Found by running the probes of each assertion on the last attempt's tree.
+2. **The builder never saw which test failed** (`gateway-68/build-co.tail`). The test output in its feedback is cut at about 1,000 bytes
+   from the start (`[output cut]`), and the failing test was the ninth of the third suite: the model was shown 15 passing tests and no
+   `FAILED` line, four times. A builder defect, apart from the writer's: the feedback should keep the failures, not the head.
+3. **Gateway 57: the request asks for Linux** (`gateway-57/request.txt`, line 63). The writer chose to read `/proc/net/tcp` to see the
+   admin listener's address; the builds run in the macOS sandbox (`script-test.sb`), which has no `/proc` (`FileNotFoundError`). The test
+   environment file (section 29) does not say the platform, so this is the operator's gap, not the writer's: the file should say what a
+   test may not assume. The builds also failed to compile twice each (`src/gateway.cho`: a call shape and an `edition 9;` line it may not
+   write), which the next attempt fixed and the one after broke again.
+4. **Variance** is down: every accepted issue was accepted in both builds.
+
+**The live lane** (`spike/r6/run8/live/`, not scored, $0.02 **[m]**): the writer declined both open issues, and both declines are, in the
+assistant's reading, right; nothing was built, so there is no patch for a person.
+
+* **Gateway #65** (narrow the network authority), `DECLINE outside-paths`: the change is the generator (`scripts/generate.py`),
+  `generated/deploy.cho`, `authority.toml` and both manifests, all outside the builder's `src/**` and `tests/**`. It names what a person
+  must decide: whether the builder may change those, and whether one `Net` bound can carry both the listen ports and the upstreams.
+* **Gateway #37** (framing.cho to enums), `DECLINE too-large`: an enum `tag()` changes `judge` and `classify`, whose callers
+  (`src/gateway.cho`, `src/proxy.cho`) were not shown, and the material gives enum use but not a 21-variant declaration. It proposes a
+  first slice (the enum behind an unchanged `int tag(rule)`), which a person can choose.
+
+The open issues are not the benchmark's: one is an authority question that spans generated files, one a refactor across files the
+writer is not shown. The pipeline said so instead of building something; to contribute there it needs a person's choice (as issue 57 had)
+or a wider path set for the builder.
+
+## 31. What changes next *(proposed, not decided)*
+
+From section 30's files, each small and each measured on the same set before any other change:
+
+1. **The builder's feedback keeps the failures** (cancho-code): when test output is cut, keep the `FAILED` lines and the trap message,
+   not the first kilobyte. Gateway 68 was four attempts blind.
+2. **The test environment says what a test may not assume** (the operator's file): the platform is macOS's sandbox, no `/proc`; read a
+   listener's address with the helpers, not the kernel's tables.
+3. **The writer does not dictate assertions it has not run**, or the builder may change a dictated test when it fails (a choice for the
+   person: the first keeps the writer's request authoritative, the second trusts the gate).
+4. **The live lane gets a person's choice step**, as issue 57 has: #37's proposed first slice, if the person takes it, is a request the
+   pipeline can build.

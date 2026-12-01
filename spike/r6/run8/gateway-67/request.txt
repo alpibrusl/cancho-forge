@@ -1,0 +1,55 @@
+Make the 426 that `problem.response` writes for `ws.version` carry Upgrade: websocket (RFC 9110 15.5.22), in `src/problem.cho`, slice 1 of cancho-gateway issue 67, which has only this one slice.
+
+Today: in `src/problem.cho`, `response_challenge` writes the 426 `Sec-WebSocket-Version` header and no `Upgrade` header:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+A call problem.response(buf, 426, "ws.version", id) therefore writes a head with no \r\nUpgrade: websocket\r\n line. RFC 9110 section 15.5.22 requires a 426 to send an `Upgrade` header field naming the required protocol. The Sec-WebSocket-Version: 13 header must stay.
+
+Facts: out.put(out, at, s) in `gateway.out` (already imported by `src/problem.cho`) appends the bytes of `s` at `at` and answers the new offset, or -1 if they do not fit. `response_challenge` already computes the body length from fixed parts, so adding a header line does not change `Content-Length`; the body is unchanged.
+
+What to change:
+
+1. In `src/problem.cho`, in `response_challenge`, inside the existing if status == 426 { block, write the `Upgrade` line immediately before the `Sec-WebSocket-Version` line. The block becomes:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+Nothing else in `src/problem.cho` changes. No other status, rule or function gets an `Upgrade` header.
+
+2. In `tests/problem_test.cho`, add one new test function, placed at the end of the file. It imitates the existing 429 test in the same file: a region a with a 512-byte buffer, a call to `problem.response`, and `test.assert` checks on `bytes.find` of `buf[0..n]`. Add it as:
+
+```
+fn test_a_426_names_the_upgrade_it_requires() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 426, "ws.version", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0);
+    }
+    return 0;
+}
+```
+
+This test starts a 426 for rule `ws.version` with a request id, and checks that the head contains Upgrade: websocket and still contains Sec-WebSocket-Version: 13. On the current code the first check finds nothing (`bytes.find` answers -1), so the test fails before the change, and after the change both checks pass.
+
+What must not change:
+- The Sec-WebSocket-Version: 13 line and its position after the other headers.
+- The `Content-Length` value and the body bytes of every response.
+- `response`, `response_after` and `response_challenge` for every status other than 426, byte for byte.
+- All existing tests in `tests/problem_test.cho`, including the exact 404, 429 and 401 byte comparisons.
+- The `edition` line of both files (both stay at edition 5).
+- The `reason` and `body` functions.
+
+Out of scope, for later changes: the other `ws.*` rules and their responses in `src/websocket.cho`; the `upgrade_response` 101 head; any change to docs or the authority manifests.
