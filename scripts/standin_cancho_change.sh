@@ -25,6 +25,15 @@ finish() { (cd "$work" && diff -ruN base tree > change.patch); printf '[CHANGE_P
 usage() { printf '{"provider":"stand","model":"m1","task":"t","sample":0,"in":%s,"out":10,"thinking":0,"cache_write":0,"cache_read":0,"stop":"end_turn","outcome":"ok","status":200,"reply_chars":1,"program_chars":1,"ms":1}\n' "$1" >> "$work/usage.jsonl"; }
 case "$mode" in
   good|The)  # `The`: the first word of every request Forge frames for a derived step (docs/company.md section 19): it edits like `good`
+             # A retry (`--kind refactor`, the copy already holding the first patch: docs/review-retry.md, tests/conformance/company_retry.sh) adds a
+             # line `fixed`, unless the second word ends in `-stuck` (it gives up) or `-broken` (it adds a line the repository's gate refuses).
+             if [ "$kind" = refactor ]; then
+               case "$arg" in
+                 *-stuck) prepare; usage 300; printf '[CHANGE_VERDICT]\tstuck\n'; exit 1 ;;
+                 *-broken) prepare; usage 300; printf 'BROKEN\n' >> "$work/tree/src/a.cho"; finish ;;
+                 *) prepare; usage 300; printf 'fixed\n' >> "$work/tree/src/a.cho"; finish ;;
+               esac
+             fi
              prepare; printf 'edited\n' >> "$work/tree/src/a.cho"; finish ;;
   gen)       # a change that also writes a file the row's derive regenerates (generated/out.txt): derive-path-written
              prepare; printf 'edited\n' >> "$work/tree/src/a.cho"; mkdir -p "$work/tree/generated"; printf 'by the model\n' > "$work/tree/generated/out.txt"; finish ;;

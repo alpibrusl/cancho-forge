@@ -20,6 +20,7 @@ import forge.patch_check;
 import forge.publish_plan;
 import forge.repo_row;
 import forge.repo_vcs;
+import forge.retry_step;
 import forge.snapshot;
 import forge.task;
 import forge.worker;
@@ -819,12 +820,18 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
         company_cmd.refuse(io, "operator-invalid");
         return company_step.exit_refused();
     }
-    let evdir = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), step), "/ev");
+    // The patch published: the step's own, except for a retry step whose outcome is not `retried`: then the first patch, the artifact of the
+    // `repo.change` step it needs (docs/review-retry.md section 4). Either is read and checked against the digest the journal recorded for it.
+    let (outcome, outwhy) = retry_step.outcome_in(heap, journal, step);
+    buffer.drop(heap, outwhy);
+    let src_at = retry_step.publish_source(hm, at, outcome);
+    let src_step = company_manifest.step_id(hm, company_manifest.step_at(hm, src_at));
+    let evdir = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), src_step), "/ev");
     var code = company_step.exit_refused();
     borrow evdir as &ed in {
         let (patch, why) = company_files.read_artifact(heap, fs, buffer.bytes(ed), "change.patch");
-        let (rel, want) = company_state.artifact_of(st, at);
-        let expected = company_step.artifact_rel(heap, step, company_step.Runner::Change);
+        let (rel, want) = company_state.artifact_of(st, src_at);
+        let expected = company_step.artifact_rel(heap, src_step, company_step.Runner::Change);
         var rel_same = false;
         borrow expected as &eb in {
             rel_same = bytes.equal(rel, buffer.bytes(eb));
@@ -850,9 +857,9 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
                 if verdict.code != 0 {
                     company_cmd.refuse(io, patch_check.rule_name(verdict.code));
                 } else {
-                    let parts = change_parts(heap, fs, hm, st, dir, step);
+                    let parts = change_parts(heap, fs, hm, st, journal, dir, step);
                     borrow parts as &cp in {
-                        code = patch_hand_over(heap, fs, exec, clock, io, hm, st, journal, at, dir, buffer.bytes(ed), buffer.bytes(pb), want, slug, checkout, trailer, company_step.op_text(src, tp, "workers"), step, branch, adopt, repo_row.vcs_kind(src, tp, row), company_step.op_text(src, tp, "checker"), buffer.bytes(cp));
+                        code = patch_hand_over(heap, fs, exec, clock, io, hm, st, journal, at, dir, buffer.bytes(ed), buffer.bytes(pb), want, slug, checkout, trailer, company_step.op_text(src, tp, "workers"), step, src_step, branch, adopt, repo_row.vcs_kind(src, tp, row), company_step.op_text(src, tp, "checker"), buffer.bytes(cp));
                     }
                     buffer.drop(heap, parts);
                 }
@@ -865,8 +872,9 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
 }
 
 // Everything is checked on Forge's side: the files the patch touches, the base commit, the provenance and the commit message; then the worker.
-fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &u, &n, &b, &q, &r](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], at: int, dir: &d [byte], evdir: &e [byte], patch: &p [byte], sha: &w [byte], slug: &g [byte], checkout: &k [byte], trailer: &t [byte], workers: &u [byte], step: &n [byte], branch: &b [byte], adopt: bool, vcs: int, compiler: &q [byte], parts: &r [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
-    let base = change_base(heap, journal, step);
+// `src_step` is the step whose patch it is (`retry_step.publish_source`): the base commit is the one its change worker recorded.
+fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &u, &n, &o, &b, &q, &r](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], at: int, dir: &d [byte], evdir: &e [byte], patch: &p [byte], sha: &w [byte], slug: &g [byte], checkout: &k [byte], trailer: &t [byte], workers: &u [byte], step: &n [byte], src_step: &o [byte], branch: &b [byte], adopt: bool, vcs: int, compiler: &q [byte], parts: &r [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
+    let base = change_base(heap, journal, src_step);
     var code = company_step.exit_refused();
     var have = false;
     borrow base as &bb in {
@@ -968,11 +976,17 @@ fn review_of[&m, &p](hm: &m company_manifest.Manifest, step: &p [byte]) -> [] &m
     return none[0..0];
 }
 
-// The parts of the pull request's text for `step` (`publish_plan.pr_parts`), or empty for a step that belongs to no change. A request or a review
-// that cannot be read is left out: the text is a person's help, not a check.
-fn change_parts[&h, &f, &m, &s, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, dir: &d [byte], step: &p [byte]) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
+// The parts of the pull request's text for `step` (`publish_plan.pr_parts`), or empty for a step that belongs to no change and is not a retry. A request
+// or a review that cannot be read is left out: the text is a person's help, not a check. A retry step (docs/review-retry.md section 4) shows the review
+// it needs and, after it, what the retry did (`retry_step.pr_section`: its outcome, the refusal's tag, both patches' digests).
+fn change_parts[&h, &f, &m, &s, &j, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], dir: &d [byte], step: &p [byte]) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
     let change = change_of(hm, st, step);
-    if len(change) == 0 {
+    let at = company_graph.index_of(hm, step);
+    var retry = false;
+    if at >= 0 {
+        retry = retry_step.is_retry(hm, company_manifest.step_at(hm, at));
+    }
+    if len(change) == 0 && retry == false {
         return buffer.empty(heap, 1);
     }
     let cdir = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/changes");
@@ -992,7 +1006,13 @@ fn change_parts[&h, &f, &m, &s, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &m co
     buffer.drop(heap, cdir);
     buffer.drop(heap, cname);
     var lines = buffer.empty(heap, 1);
-    let rid = review_of(hm, step);
+    var rid = review_of(hm, step);
+    if retry {
+        let rv = retry_step.review_need(hm, company_manifest.step_at(hm, at));
+        if rv >= 0 {
+            rid = company_manifest.step_id(hm, company_manifest.step_at(hm, rv));
+        }
+    }
     if len(rid) > 0 {
         let rdir = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), rid), "/ev");
         borrow rdir as &rd in {
@@ -1011,10 +1031,32 @@ fn change_parts[&h, &f, &m, &s, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &m co
     borrow request as &rq in {
         borrow lines as &lb in {
             buffer.drop(heap, out);
-            out = publish_plan.pr_parts(heap, company_state.change_field(st, change, 2), company_state.change_issue(heap, st, change), change, buffer.bytes(rq), buffer.bytes(lb));
+            if len(change) > 0 {
+                out = publish_plan.pr_parts(heap, company_state.change_field(st, change, 2), company_state.change_issue(heap, st, change), change, buffer.bytes(rq), buffer.bytes(lb));
+            } else {
+                out = publish_plan.pr_parts(heap, "", "", "", "", buffer.bytes(lb));
+            }
         }
     }
     buffer.drop(heap, request);
     buffer.drop(heap, lines);
+    if retry {
+        let (outcome, why) = retry_step.outcome_in(heap, journal, step);
+        let ch = retry_step.change_need(hm, company_manifest.step_at(hm, at));
+        var first = "";
+        if ch >= 0 {
+            let (frel, fsha) = company_state.artifact_of(st, ch);
+            first = fsha;
+        }
+        let (rrel, rsha) = company_state.artifact_of(st, at);
+        borrow why as &wb in {
+            let section = retry_step.pr_section(heap, outcome, buffer.bytes(wb), first, rsha);
+            borrow section as &sb in {
+                out = buffer.append(heap, out, buffer.bytes(sb));
+            }
+            buffer.drop(heap, section);
+        }
+        buffer.drop(heap, why);
+    }
     return out;
 }

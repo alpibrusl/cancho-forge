@@ -213,3 +213,35 @@ fn test_the_task_id_and_deadlines() -> [] int {
     test.assert_eq(flag(repo_task.kind_ok("fix")), 0);
     return 0;
 }
+
+// A retry (docs/review-retry.md section 3): a kind Forge and the worker take, built with refactor's rules from the base plus the first patch, and its
+// patch made the whole change against the base.
+fn test_a_retry_is_built_as_a_refactor_from_the_first_patch_and_its_patch_is_the_whole_change[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(flag(repo_task.kind_ok("retry")), 1);
+    test.assert(repo_task.is_retry("retry") && !repo_task.is_retry("refactor"));
+    test.assert(bytes.equal(repo_task.build_kind("retry"), "refactor"));
+    test.assert(bytes.equal(repo_task.build_kind("bug"), "bug"));
+    test.assert(bytes.equal(repo_task.prior_file(), "prior.patch"));
+    let b = repo_task.build_script(heap, "/t", "/ev", "/c/cancho", "a", "retry", "p", "m", 0, 0);
+    borrow b as &bb in {
+        test.assert(bytes.find(buffer.bytes(bb), " --kind refactor ") > 0);
+        test.assert(bytes.find(buffer.bytes(bb), "retry") < 0);
+    }
+    buffer.drop(heap, b);
+    let p = repo_task.prior_script(heap, "/ev");
+    borrow p as &pb in {
+        test.assert(bytes.equal(buffer.bytes(pb), "exec 2>&1; E=/ev; P=\"$E/prior.patch\"; [ -f \"$P\" ] && [ ! -L \"$P\" ] || exit 1; patch -p1 -s -F 0 -d \"$E/base\" -i \"$P\" || exit 2"));
+    }
+    buffer.drop(heap, p);
+    let w = repo_task.whole_script(heap, "/ev");
+    borrow w as &wb in {
+        let t = buffer.bytes(wb);
+        test.assert(bytes.find(t, "exec 2>&1; E=/ev; W=\"$E/whole\"; P=\"$E/prior.patch\"; ") == 0);
+        test.assert(bytes.find(t, "cp -R \"$E/fresh/.\" \"$W/base/\"") > 0);
+        test.assert(bytes.find(t, "patch -p1 -s -F 0 -d \"$W/tree\" -i \"$P\" || exit 3; patch -p1 -s -F 0 -d \"$W/tree\" -i \"$E/change.patch\" || exit 3") > 0);
+        test.assert(bytes.find(t, "diff -ruN base tree > \"$E/whole.patch\"") > 0);
+        test.assert(bytes.find(t, "mv \"$E/whole.patch\" \"$E/change.patch\" || exit 2") > 0);
+    }
+    buffer.drop(heap, w);
+    return 0;
+}

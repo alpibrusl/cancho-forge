@@ -925,6 +925,30 @@ fn test_a_malformed_accepted_record_records_no_artifact[&h](heap: &!h Heap) -> [
     return 0;
 }
 
+// A retry step's acceptance carries its outcome (docs/review-retry.md section 4): one of the three words replays as an acceptance like any other; any
+// other word, a non-string outcome or a non-string reason is event-malformed.
+fn test_an_accepted_record_with_a_retry_outcome_replays_and_a_bad_one_is_event_malformed[&h](heap: &!h Heap) -> [heap] int {
+    var j = buffer.empty(heap, 512);
+    j = add(heap, j, company_state.accepted_outcome(heap, 1, "a", "steps/a/ev/change.patch", "aa", "retried", ""));
+    j = add(heap, j, company_state.accepted_outcome(heap, 2, "b", "steps/b/ev/change.patch", "bb", "stands", "check-failed"));
+    j = add(heap, j, company_state.accepted_outcome(heap, 3, "c", "steps/c/ev/change.patch", "cc", "skipped", ""));
+    borrow j as &jb in {
+        let t = buffer.bytes(jb);
+        test.assert_eq(probe_of(heap, t).rule, 0);
+        test.assert_eq(artifact_is(heap, t, 0, "steps/a/ev/change.patch", "aa"), 1);
+        test.assert_eq(artifact_is(heap, t, 1, "steps/b/ev/change.patch", "bb"), 1);
+        test.assert(bytes.find(t, "\"outcome\":\"stands\",\"reason\":\"check-failed\"") > 0);
+        test.assert(bytes.find(t, "\"outcome\":\"skipped\"}") > 0);
+    }
+    buffer.drop(heap, j);
+    test.assert(company_state.outcome_ok("retried") && company_state.outcome_ok("stands") && company_state.outcome_ok("skipped"));
+    test.assert(!company_state.outcome_ok("approved") && !company_state.outcome_ok(""));
+    test.assert(bytes.equal(rule_name_of(heap, "{\"v\":1,\"seq\":1,\"kind\":\"company.step.accepted\",\"task\":\"a\",\"artifact\":\"p\",\"sha256\":\"aa\",\"outcome\":\"maybe\"}\n"), "event-malformed"));
+    test.assert(bytes.equal(rule_name_of(heap, "{\"v\":1,\"seq\":1,\"kind\":\"company.step.accepted\",\"task\":\"a\",\"artifact\":\"p\",\"sha256\":\"aa\",\"outcome\":3}\n"), "event-malformed"));
+    test.assert(bytes.equal(rule_name_of(heap, "{\"v\":1,\"seq\":1,\"kind\":\"company.step.accepted\",\"task\":\"a\",\"artifact\":\"p\",\"sha256\":\"aa\",\"outcome\":\"stands\",\"reason\":7}\n"), "event-malformed"));
+    return 0;
+}
+
 fn test_a_library_record_replays_and_changes_nothing_else[&h](heap: &!h Heap) -> [heap] int {
     var j = buffer.empty(heap, 512);
     j = add(heap, j, company_state.admitted(heap, 1, "a", "t-1"));
