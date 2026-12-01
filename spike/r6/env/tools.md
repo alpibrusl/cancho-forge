@@ -11,3 +11,6 @@ What the script may assume:
   .path(name); .cleanup() in tearDown); harness.validate(result) checks an answer against the tool's schema. Read harness.py and an
   existing test of the same tool for the rest.
 * Python 3 with the standard library and jsonschema.
+
+What the script may NOT assume:
+* Linux. The sandbox is macOS's (sandbox-exec): there is no /proc (no /proc/net/tcp, no /proc/self), and no ss, netstat or ip.

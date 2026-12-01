@@ -625,3 +625,30 @@ From section 30's files, each small and each measured on the same set before any
    person: the first keeps the writer's request authoritative, the second trusts the gate).
 4. **The live lane gets a person's choice step**, as issue 57 has: #37's proposed first slice, if the person takes it, is a request the
    pipeline can build.
+
+## 32. R-14: section 31's first three, and the run *(designed and built before the run, 2026-12-01)*
+
+The person chose section 31's items 1 to 3 as the next design (2026-12-01); item 4 (a person's choice in the live lane) is not in it.
+
+1. **The builder's feedback keeps the failures** (cancho-code, `change.failures_of`, docs/repo-patch.md "What a failed run says"): a
+   failed test run longer than the feedback's room keeps the lines that say what failed, each under its set, then the end; it is no longer
+   cut from the start. Gateway 68's output, given to it, keeps `test_the_admin_405_... FAILED`, its heading and the trap.
+2. **The test environment says what a test may not assume** (`spike/r6/env/gateway.md`, `tools.md`, the operator's): the sandbox is
+   macOS's, with no `/proc`, `ss` or `netstat`; and, for the gateway, a script sees only the loopback, so the address a listener is given
+   is tested where the code chooses it. Written from the sandbox (`script-test.sh`, `script-test-loopback.sb`), not from a hand change.
+3. **A test the request writes out may be corrected** (cancho-code, the task text, docs/repo-patch.md "A test the request writes out"):
+   it is the writer's proposal and no one has run it; when it fails because it is wrong, the model corrects it to check what the request
+   means and keeps the change. The gate is unchanged. The writer's prompt is unchanged (the second of section 31's two ways, chosen
+   because it keeps the gate as the judge and does not ask the writer to run what it cannot).
+
+**R-14**, fixed here before the run:
+
+* **The benchmark**: `set.tsv`, the same nine issues and bases, two builds each, section 26's rule unchanged (an issue done when one of
+  its builds is done, wrong when any accepted build is wrong; issue 57 as section 20 says; at least six of nine done, none wrong, no refusal
+  the writer's fault). Section 30's two readings (gateway 66 by the issue, gateway 71 by behaviour) apply again where the same shapes
+  recur, and are reported both ways. A dictated test the builder corrected is not a refusal; whether the correction checks what the
+  request means is part of the judgement and is reported.
+* **The live lane** as in R-13 (`live.tsv`, not scored), for comparison.
+* **The binaries**, built before the run at the compiler d44389e2: Forge and its workers from `main` after #163 (unchanged since R-13),
+  `cancho-build` from cancho-code's `r14-feedback` at d9e5356 (on `r13-builder-inputs`), with the pilot's `cancho-agent`. Only the three inputs above differ from R-13.
+* If the benchmark passes, the request writer is built into Forge. If it fails, the numbers are recorded and the person decides.
