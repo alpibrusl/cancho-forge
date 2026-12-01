@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6 to R-12 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5, 5 to 7, 5 of 9); the request writer is not built. R-12 (section 27) was the last run section 6 allows for this design: 5 done, none wrong, two requests refused as too large and two builds stuck on a test environment the request never described. Section 28 says what changes next.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 to R-12 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5, 5 to 7, 5 of 9); the request writer is not built. R-12 (section 27) was the last run section 6 allows for this design: 5 done, none wrong, two requests refused as too large and two builds stuck on a test environment the request never described. Section 28 says what changes next; section 29 is that change, built, and R-13's rule, fixed before the run.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -533,3 +533,29 @@ writer and the builder are never given:
 
 Neither is measured. Whether the next run is of this design with those two inputs is the person's decision, named as such: section 6 does
 not allow it as R-13 of the same design.
+
+## 29. The design change, and R-13 *(designed and built before the run, 2026-12-01)*
+
+Section 28's two inputs, as built. The person decided the next run is of this changed design (2026-12-01).
+
+1. **The test environment is the operator's** (docs/company.md section 29, `script_tests.env`): a file per repository saying what a script
+   test may assume (the variables the command sets, that `cancho` is not on `PATH`, how the repository's helpers build and start what they
+   test). Forge appends it to every build's request under a heading of its own; the harness shows the same text to the writer, and adds it
+   to the selection check's request, so the check sees what the build will. The files are `spike/r6/env/gateway.md` and `tools.md`,
+   written from the pilot's `script-test.sh` and the helpers as they were at the set's bases (`tests/proxy_test.py`,
+   `tests/conformance/harness.py`); neither quotes a hand change.
+2. **Naming is not selecting, out of scope.** The builder (cancho-code, the pull request of 2026-12-01) no longer selects names that
+   appear only in a request's out-of-scope part. The writer's prompt is unchanged.
+
+**R-13**, fixed here before the run:
+
+* **The benchmark**: `set.tsv`, the same nine issues and bases as R-6 to R-12, two builds each, and section 26's rule unchanged: an issue is
+  done when one of its builds is done, wrong when any accepted build is wrong; issue 57 as section 20 says; at least six of nine done, none
+  wrong, no refusal the writer's fault. Comparable with R-12 except for the two inputs above.
+* **The live lane** (`live.tsv`, not scored): two open issues of the gateway with no hand change, #65 (narrow the network authority) and
+  #37 (framing.cho to enums), at the gateway's main of 2026-12-01. An accepted build there is judged by the audit only; its patch is kept for
+  a person, and nothing is published or proposed without the person's word. It answers a question the benchmark cannot: whether the same
+  pipeline does work no one has done yet. Eight of the nine benchmark issues are closed: their hand changes are the judge, and a run
+  that only replays them contributes nothing to the repositories.
+* If the benchmark passes, the request writer is built into Forge (the slice after this design). If it fails, the numbers are recorded and
+  what failed decides the next design; there is no R-14 of this one without the person's decision.

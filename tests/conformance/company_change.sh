@@ -278,6 +278,18 @@ check "script tests: the file is the directory, the command and the scripts show
 check "script tests: a row without them gives the tool no such option" sh -c "! grep -q 'script-tests' '$w/co-ver/steps/chg/ev/work/args.txt'"
 mkrepo ck-scr2; SCRIPTS='{"dir":"src/x","command":"sh a"}'; operator op-scr2 "$w/ck-scr2"; SCRIPTS=
 refused scr2 operator-invalid good op-scr2 "" 1
+# the row's test environment (`env`, docs/company.md section 29): the operator's file, after the request the tool is given; one that is not
+# there is refused before the build
+printf 'Script tests run with CANCHO set to the compiler; cancho is not on PATH.\n' > "$w/env-scr.md"
+mkrepo ck-env; SCRIPTS='{"dir":"tests/conformance","command":"sh $SCRIPT_PATH","env":"'"$w"'/env-scr.md"}'; operator op-env "$w/ck-env"; SCRIPTS=; mkco co-env "good"
+run "$w/co-env" "$w/op-env.json"
+check "env: the step is accepted" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out'"
+check "env: the request begins with the step's input" sh -c "[ \"\$(head -1 '$w/co-env/steps/chg/ev/change.txt')\" = good ]"
+check "env: then the heading, then the operator's text, last" sh -c "grep -q '^## The test environment ' '$w/co-env/steps/chg/ev/change.txt' && [ \"\$(tail -1 '$w/co-env/steps/chg/ev/change.txt')\" = 'Script tests run with CANCHO set to the compiler; cancho is not on PATH.' ]"
+check "env: a row without it gives the tool the input alone" sh -c "! grep -q 'The test environment' '$w/co-scr/steps/chg/ev/change.txt'"
+mkrepo ck-env2; SCRIPTS='{"dir":"tests/conformance","command":"sh $SCRIPT_PATH","env":"'"$w"'/no-such-env.md"}'; operator op-env2 "$w/ck-env2"; SCRIPTS=
+refused env2 script-env-unreadable good op-env2 "" 3
+check "env2: no build was run" sh -c "[ ! -e '$w/co-env2/steps/chg/ev/work' ]"
 mkrepo ck-nogit; : > /dev/null
 rm -rf "$w/ck-nogit/.git"; operator op-nogit "$w/ck-nogit"
 refused nogit repo-unusable good op-nogit ""

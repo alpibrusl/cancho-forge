@@ -1215,8 +1215,20 @@ A row of the operator file's `repos` may say that its repository has script test
 * `dir`: the directory of the scripts, a plain path under `tests/`.
 * `command`: how one script is run, in the root of a built copy, with `$SCRIPT_PATH` and `$SCRIPT_NAME` set. 1 to 512 printable bytes with no quote of either kind and no backslash (a command that needs more is a script of the operator's, named here).
 * `show` (optional): up to 8 scripts of `dir` the model is always shown.
+* `env` (optional; added 2026-12-01, [`request-writer.md`](request-writer.md) section 29): the absolute path of an operator's file saying
+  what a script test of this repository may assume: the variables `command` sets, which programs exist and which do not, how the
+  repository's helpers start what they test. A plain absolute path (no `.` or `..` part, no empty part, no space, 2 to 512 bytes).
 
-Any other shape is `operator-invalid`. The change worker checks the three texts again, writes them as the three lines of `<ev>/script.tests` and gives the build tool `--script-tests <ev>/script.tests`; what the tool does with it is cancho-code's `docs/repo-patch.md`, "Script tests": a change may add or replace a script, which must pass on the changed tree and, for a bug, fail on the base. A row without the key gives the tool no such option, and everything is as it was.
+Any other shape is `operator-invalid`.
+
+**The test environment goes after every request.** With `env`, Forge reads the file when a `repo.change` step of the row runs (a retry
+step too, section 35), after writing the request to `<ev>/change.txt`, and appends it there under the heading `## The test environment
+(the operator's, for every change to this repository)`: the request, a blank line, the heading, a blank line, the file. The file is read as
+an artifact is (`company_files.read_artifact`: a regular file, no link followed) and must be 1 to 8,192 bytes of text (tab, line feeds,
+printable ASCII, UTF-8's high bytes). A file that is not there, not a regular file, too large or not text is refused
+**`script-env-unreadable`** (exit 3, the `step:` and `env:` lines naming it), after admission and before any build; the operator fixes the
+file and the next run builds. Why it is the operator's and not the request's: R-12 (`request-writer.md` section 27) lost two of nine issues
+to tests that started `cancho` by a bare name the sandbox's `PATH` does not have, which neither the writer nor the builder had been told. The change worker checks the three texts again, writes them as the three lines of `<ev>/script.tests` and gives the build tool `--script-tests <ev>/script.tests`; what the tool does with it is cancho-code's `docs/repo-patch.md`, "Script tests": a change may add or replace a script, which must pass on the changed tree and, for a bug, fail on the base. A row without the key gives the tool no such option, and everything is as it was.
 
 **The command is the operator's because it runs what a model wrote.** A cancho test is held by the compiler's effects; a script is not. Forge adds no sandbox: the command is where one goes. The publish bounds are unchanged, so a script outside `publish_allow` is refused like any other path, and the step's own check should run the script again (the build tool's word that it passed is a worker's claim).
 
