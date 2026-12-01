@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6 to R-10 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. Section 22 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 to R-12 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5, 5 to 7, 5 of 9); the request writer is not built. R-12 (section 27) was the last run section 6 allows for this design: 5 done, none wrong, two requests refused as too large and two builds stuck on a test environment the request never described. Section 28 says what changes next.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -402,3 +402,134 @@ Following the named source files' references one step (`cancho ids --edges`, as 
 
 An R-11 with those four fixed, and the rule of section 20 unchanged, is the next measurement. Of the nine issues, five are done now (one by
 the issue's reading), two were hidden by the harness, and the other two (57 and 71) each need one of the fixes above.
+
+## 23. R-11: section 22 as run *(inputs committed before the run, 2026-12-01)*
+
+R-10's harness, the same nine issues, **section 20's rule unchanged**, one run. The four fixes of section 22:
+
+1. **The writer's input bound** is 600,000 bytes (`spike/r6/ask.cho`; it was 262,144). The largest prompt in the dry run is 412,575
+   bytes (tools 69), about 120,000 tokens, inside the model's context.
+2. **The derive step that held at the base**: the pilot's derive builds `dev/*.cho`, so for a base without `dev/` the scratch company has
+   no derive step. The hand change for tools 70 (chg-0008, 2026-11-28) changed `contract/` and ran no derive step either.
+3. **"The decline names the options"** (`spike/r6/choices/gateway-57.txt`): it names the loopback (or `127.0.0.1`) and one other option
+   (an admin bind setting in either spelling, authentication, an API key or JWT). R-9's and R-10's declines match it; a plain decline does
+   not.
+4. **The files the named ones import, one step**: for each named source file, its imports outside `std` that are source files of the
+   repository, most used first (how often the named file writes `module.`), whole while 150,000 bytes last, the declarations of the rest.
+   In the dry run gateway 71's first is `src/shared.cho`, the file its R-10 decline asked for.
+
+The rule (section 20) does not change.
+
+## 24. R-11, measured *(2026-12-01; `spike/r6/run6/`)*
+
+**Spent: 0.43 US dollars** (the writer 0.15 over ten calls; nine builds 0.28).
+
+| issue | writer | the builder's check | build | outcome |
+|---|---|---|---|---|
+| gateway 57 | `DECLINE outside-paths` naming the options, then, given the person's choice, `REQUEST` | fits, 245,115 | stuck (build, script test, build, script test) | not built (below) |
+| gateway 66 | `REQUEST` | fits, 353,007 | accepted, 4/4 | **wrong by the mechanical check, done by the issue** (as R-7 and R-10: it keeps the framing header, which the issue allows) |
+| gateway 67 | `REQUEST` | fits, 304,674 | accepted, 4/4 | **done** |
+| gateway 68 | `REQUEST` | fits, 375,004 | accepted, 4/4 | **done** |
+| gateway 71 | `REQUEST` | fits, 375,754 | accepted, 4/4 | **not comparable, done by behaviour**: the hand unit test calls `accesslog.line_full` with the argument the hand change added, and the written change added it differently. On the written change the hand e2e test passes (`run6/gateway-71/judge-e2e.out`: the 129-byte path cut to 128 with `path_truncated`, the 128-byte path whole), and so do its own tests |
+| tools 67 | `REQUEST` | fits, 306,627 | accepted, 4/4 | **done** |
+| tools 68 | `REQUEST` | fits, 259,535 | stuck (`script-test-failed` on every attempt) | not built (done in R-9 and R-10) |
+| tools 69 | `REQUEST` | fits, 388,847 | accepted, 4/4 | **done** (hidden by the harness in R-10) |
+| tools 70 | `REQUEST` | fits, 342,948 | accepted, 4/4 | **done** (hidden by the harness in R-10) |
+
+**Against the rule (section 20): fails**, on issue 57 alone. Done: **5** mechanically, **7** reading gateway 66 against the issue and
+gateway 71 by its behaviour test, as section 6's "not comparable" and section 13 point 4 provide; both readings were
+made by the assistant running the measurement (from the two diffs and the e2e run), not yet by a person; both are reported. Wrong: 2 mechanically, 0 so read. No refusal is the writer's
+fault. All nine requests fitted at the first try, and every issue reached the builder.
+
+**Issue 57.** The first answer declined and named the options (an `admin_bind` setting, the generator, loopback by default); given the
+person's choice, the writer wrote a request with the right slice (`set edition 9`, the ten-field `Split` with `exec` and `tty` released,
+`tcp_listen_on` with `127.0.0.1`, the plain and TLS listeners unchanged). The builder got stuck on two things the writer was not given and
+said so: `tcp_listen_on`'s argument list ("not among the facts given": it is a builtin, not a std function, so section 20's std
+signatures do not have it), and the test helper's names (its test used `gw.admin_port`; the helper `tests/proxy_test.py` calls it
+`gw.admin`, and a Python test file's imports are not followed). Its third attempt also wrote `edition 9;`, which the builder dropped, though
+the request said `set edition 9`: that is the builder's.
+
+**Tools 68** built and was done in R-9 and R-10 from a request of the same shape; here the builder's script test failed on every attempt.
+The run-to-run variance of the builder is now as large as anything the writer changes.
+
+## 25. What is left *(read, 2026-12-01)*
+
+* **The writer works on eight of nine issues**: every issue reached the builder, seven are done by the reading of section 24, five mechanically,
+  none is wrong by the issue, and no request named anything that does not exist. Issue 57's failure is two facts the harness did not show
+  (the builtins' signatures; the helper a test imitates), both mechanical, like every fix since R-7.
+* **The builder's variance is now the larger noise** (tools 68: done, done, stuck). One run per issue cannot separate a writer change from
+  it. The next measurement should run each written request's build twice, or the rule should count an issue done when the request built in
+  either of two builds, fixed before the run.
+* Section 6's rule says a second run is allowed at five or six done (mechanically, five). With 57 the only failing condition, R-12 is that
+  second run with the two facts above added and the builds doubled, the rule unchanged.
+
+## 26. R-12: the second run section 6 allows *(inputs and rule committed before the run, 2026-12-01)*
+
+R-11's harness, the same nine issues, one run. Added:
+
+1. **The builtins the editions add**: `spike/r6/builtins.txt`, the reference sections that `docs/editions.md` section 7 (edition 9, already
+   in the compiler's facts) links to for its builtins, from the cancho sources at d44389e2: `docs/native-sockets.md` section 12
+   (`tcp_listen_on(net, host, port, backlog, flags)`) and `docs/sha256-builtin.md` section 3. 15,992 bytes.
+2. **The test helpers' outlines**: for each `.py` file under `tests/` that a file in the repository's script-test directory imports by its
+   stem, its `def`, `class` and `self.x =` lines (gateway: `tests/proxy_test.py`, 7,694 bytes of outline, with `self.admin =`; tools: the
+   conformance harness and the modules the conformance tests import). Prompts in the dry run: 172,499 to 432,856 bytes.
+3. **Two builds per request**: the same written request is built twice, each by its own scratch company, and each accepted build is judged.
+
+**The rule** (section 20's, with section 25's change for the builder's variance), fixed here:
+
+* An issue is **done** when at least one of its two builds is done (accepted, and the hand check passes, or a reading of section 6 or 13
+  applies; such readings are reported both ways and named as the assistant's until a person confirms them).
+* An issue is **wrong** when any of its accepted builds is wrong by the issue.
+* Issue 57 as section 20 says; at least six of nine done; none wrong; no refusal the writer's fault.
+
+This is the second and last run section 6 allows for this design. If it fails, the numbers are recorded and the next step is a design
+change, not R-13 of the same.
+
+## 27. R-12, measured *(2026-12-01; `spike/r6/run7/`)*
+
+One run of section 26's harness, $0.83 in all **[m]** (`spike/r6/run7/results.tsv`). The judgements are the assistant's, from the judge
+outputs named; no reading of section 6 or 13 was needed this time, so no number is reported two ways.
+
+| issue | writer | build 1 / build 2 | hand check | |
+|---|---|---|---|---|
+| gateway 57 | try 1, after the person's choice | stuck / stuck | | not done |
+| gateway 66 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 67 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 68 | try 2 | accepted / accepted | pass / pass | done |
+| gateway 71 | try 2 | stuck / stuck | | not done |
+| tools 67 | try 2 | not built: `bundle-too-large` both tries | | not done |
+| tools 68 | try 2 | accepted / accepted | pass / pass | done |
+| tools 69 | try 2 | not built: `bundle-too-large` both tries | | not done |
+| tools 70 | try 2 | stuck / accepted | - / pass | done |
+
+**5 of 9 done, none wrong. The rule fails** on the count (six needed), on issue 57, and on two refusals that are the writer's fault.
+
+What failed, from the files:
+
+1. **Two refusals the writer caused** (`tools-67/select*.out`, `tools-69/select*.out`). Both requests passed the bound in R-11 and did
+   not here. Their out-of-scope paragraphs name files ("any change to `std.dirs.list`", "the `write` tool", `docs/reference.md`), and the
+   builder's selection counts every name a request makes, in or out of scope. The narrower try made it worse: the writer moved the names
+   out of backticks into prose, and the selection grew (tools 67: 495,508 to 722,976 bytes; tools 69: 440,979 to 706,351; the limit is
+   400,000). The writer is not told that naming a thing, even to exclude it, pulls it in.
+2. **Both builds of gateway 57 and 71 stuck on the test environment** (`gateway-57/build-co*.tail`, `gateway-71/build-co*.tail`). The
+   builder's new e2e tests start `cancho` and the gateway binary by bare name; the script-test sandbox's `PATH` has neither, and passes the
+   compiler as `$CANCHO` (`script-test.sh`, line 12), which the existing helper reads (`tests/proxy_test.py`, line 26: `LEX =
+   os.environ.get("CANCHO", "cancho")`). Section 26's outlines keep only `def`, `class` and `self.x =` lines, so that module-level line
+   was not shown, and neither request mentions `$CANCHO` (0 occurrences). Four attempts each, then `stuck`. Issue 57's request itself was
+   the right slice, as in R-11.
+3. **Variance** remains: tools 70 was stuck once and accepted once from the same request.
+
+## 28. What changes next *(designed, 2026-12-01)*
+
+Section 26 said a failure here means a design change, not R-13. The two causes above are not the writer's prose; they are facts the
+writer and the builder are never given:
+
+* **The contract of the test environment** (what a script test may assume: the variables the sandbox sets, which binaries exist, how the
+  existing helpers start them) belongs to the company, not to the writer's guesswork. It is a file the company keeps per repository and the
+  harness shows to both the writer and the builder.
+* **Naming is selecting.** Either the writer is told that every name it writes is pulled into the build (and out-of-scope lists name
+  behaviour, not files), or the builder's selection stops counting names in a request's out-of-scope section. The second is a cancho-code
+  change and is the more robust; the first can be tried without one.
+
+Neither is measured. Whether the next run is of this design with those two inputs is the person's decision, named as such: section 6 does
+not allow it as R-13 of the same design.

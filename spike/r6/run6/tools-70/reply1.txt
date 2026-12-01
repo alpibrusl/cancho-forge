@@ -1,0 +1,63 @@
+REQUEST
+title: limit: --max-line-bytes=N form gets no retry repair for long lines
+kind: bug
+---
+Fix the line-too-long repair in `too_long` so that `--max-line-bytes=N` (one argument, value after `=`) gets the same retry as the spaced form `--max-line-bytes N`. Issue 70, the whole of it; this is the one slice.
+
+Today: in the function `too_long` in the file `contract/limit.cho`, the retry is built only when the flag's value starts at the beginning of its argument:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+For `--max-line-bytes=100`, `cli.value_is_whole` is false (the value starts after the `=`), and the second branch needs `at < 0`, so the code falls through to `fail.repair_none` with "the longest line is longer than the ceiling this tool can hold". That reason is false: the longest line is 5006 bytes and the ceiling is 16777216. The expected repair is a retry with the argument `--max-line-bytes=5006`.
+
+Exact change, in `contract/limit.cho` only. Insert a new branch between the existing second branch and the final `else`. Before:
+
+```
+        w = fail.retry_close(heap, o);
+    } else {
+        w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+    }
+```
+
+After:
+
+```
+        w = fail.retry_close(heap, o);
+    } else if l.longest <= ceiling && at >= 0 {
+        var q = buffer.empty(heap, 40);
+        q = buffer.append(heap, q, "--max-line-bytes=");
+        borrow n as &r in {
+            q = buffer.append(heap, q, buffer.bytes(r));
+        }
+        borrow q as &qr in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(qr));
+        }
+        buffer.drop(heap, q);
+    } else {
+        w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+    }
+```
+
+This branch is reached only when the flag is given as one argument with `=` (the whole-value branch has already taken the spaced form), so the whole argument at `at` is replaced by `--max-line-bytes=N`, with N the longest line's length. Nothing else in the function changes. The `n` buffer already holds the decimal length and is dropped after the branches, as it is now.
+
+What must not change:
+- The spaced form `--max-line-bytes N` still gets its existing retry, with only the number replaced.
+- The branch for a default cap (`at < 0`), which adds the flag, is unchanged.
+- The final `repair_none` for a line longer than the ceiling is unchanged, and so is its reason text.
+- The error's rule, message, hint and detail keys are unchanged.
+- No file other than `contract/limit.cho` changes, and nothing under `generated/`. The change adds no authority: it names no path and adds no write flag.
+
+The test to add: a new file `tests/conformance/test_limit_equals_form.py`, imitating the existing `tests/conformance/test_dotdot_hint.py`, which checks one tool's JSON error and its repair through the shared conformance harness. The test creates a temporary root directory and writes into it a file `long.txt` with one line of 5006 bytes (no other line) and a file or pattern `gamma` as the pattern operand, as the example in the issue shows. It runs `seek --root <root> --max-line-bytes=100 gamma long.txt` and checks three things:
+- the error with rule `limit.line-too-long` is present;
+- its `repair` has `kind` equal to `retry`, and its `argv` equals the invocation with the single argument `--max-line-bytes=100` replaced by `--max-line-bytes=5006`;
+- the same case given as `--max-line-bytes 100` (two arguments) produces the same retry argv, which guards the spaced form.
+
+Before the change the first check fails: `repair.kind` is `none`. The test is a script test under `tests/conformance/`, so it needs no `fn test_` in a `.cho` file.
+
+Out of scope: the same `too_long` function is shared by `peek` and `tally`, so the change reaches them with no edit to their sources. The test covers `seek` only. Adding a test for `peek` and `tally`, the cap written as a longer case, and any change to the documentation are left for later changes.

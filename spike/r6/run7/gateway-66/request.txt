@@ -1,0 +1,30 @@
+Refuse, instead of relaying without framing, a response head whose `Connection` header names `Transfer-Encoding` or `Content-Length`, closing issue 66 in one slice (the refusal; keeping the header is not chosen).
+
+Today: in `src/forward.cho`, `rewrite_response` calls `copy_headers`, which skips every header that `named_by_connection` reports. The current code is:
+
+```
+var k = out.put(out, 0, src[0..first_line_end(src)]);
+k = copy_headers(src, table, table[2], out, k);
+```
+
+For the upstream head HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n, `Transfer-Encoding` is dropped and the head is written without it, while `pump_response` in `src/proxy.cho` still relays the body under chunked framing (`response.body_mode` reads the flag from the parsed table, not from the rewritten head). The client gets no framing header and raw chunk lines as content. The same happens with Content-Length: 5 and Connection: close, content-length. The request side already refuses this in `rewrite_with`, which begins with a check of the form connection_lists(src, table, count, "content-length") and returns 0 - 1.
+
+Facts: connection_lists[&s, &t, &l](src, table, count, token) is in `src/forward.cho` and reads headers from slot 16 of the table, which `response.slots` and `response.parse` share. `response.parse` accepts both heads above (it does not reject `Connection` values), so `rewrite_response` receives them.
+
+Change:
+
+In `src/forward.cho`, function `rewrite_response`, add the refusal as the first statement of its body:
+
+```
+if connection_lists(src, table, table[2], "content-length") || connection_lists(src, table, table[2], "transfer-encoding") {
+    return 0 - 1;
+}
+```
+
+Nothing else in the function changes. The caller in `src/proxy.cho` already drops the session when `rewrite_response` answers a negative number, so no other file changes.
+
+What must not change: `rewrite`, `rewrite_auth`, `rewrite_upgrade`, `rewrite_with` and `copy_headers` keep their behaviour; the response head for every upstream that does not name a framing header is byte-identical to today; `response.cho`, `proxy.cho` and the request-side refusal are untouched.
+
+Test to add: in `tests/forward_test.cho`, two new functions `test_a_response_whose_connection_names_transfer_encoding_is_refused` and `test_a_response_whose_connection_names_content_length_is_refused`, imitating the existing `test_the_response_head_loses_hop_by_hop_headers_and_closes` in that file (a region a block with response.slots(16) table, a 1024-byte out buffer, `response.parse` asserted greater than 0, then `forward.rewrite_response`). The first starts the head HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n and asserts that `rewrite_response` answers 0 - 1. The second starts HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\n and asserts the same. On the current code both assertions fail, because the call answers a length.
+
+Out of scope: keeping the framing header in the response instead of refusing (the other option the issue allows); any change to the request-side rules or to `pump_response`.

@@ -1,0 +1,35 @@
+REQUEST
+title: forward: keep Transfer-Encoding and Content-Length in the response head
+kind: bug
+---
+Fix issue 66 (the first slice: the response head keeps its framing headers when the upstream's Connection header names them) in `src/forward.cho`, and add two failing tests to `tests/forward_test.cho`.
+
+Today: `copy_headers` in `src/forward.cho` drops every header that the upstream's Connection header names:
+
+```
+if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+`rewrite_response` calls `copy_headers` for the upstream's response head. When Connection names Transfer-Encoding or Content-Length, the framing header is dropped, but the body bytes are still relayed as the upstream framed them. The client gets a head with no framing header, and for a chunked body the raw chunk framing as content. For example, the upstream head `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n` currently yields a head without `Transfer-Encoding: chunked`.
+
+Facts: `response.parse` already accepts such a head (its Connection handling only sets the close and keep-alive flags), so the response's framing is read from the upstream's own headers, and `rewrite_response` only writes the head. The request side (`rewrite_with`) is unaffected: it refuses a Connection that names a framing header and does not call `copy_headers`.
+
+Change, in `src/forward.cho`, function `copy_headers` only. Replace the condition quoted above with:
+
+```
+if !hop_by_hop(name_of(src, table, i)) && (!named_by_connection(src, table, count, i) || is(name_of(src, table, i), "transfer-encoding") || is(name_of(src, table, i), "content-length")) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+The framing headers are kept whatever Connection says; every other header named by Connection is still dropped. No other line changes.
+
+What must not change: `rewrite_response`, `rewrite_with`, `response.parse` and the other header rules (hop-by-hop removal, X-Request-Id replacement, the `Via` and `Connection: close` lines the head ends with). Every existing test in `tests/forward_test.cho` must keep passing; in particular `test_headers_named_by_connection_are_dropped` (request side) and `test_the_response_head_loses_hop_by_hop_headers_and_closes` still hold, because X-Drop is not a framing header.
+
+Tests to add, in `tests/forward_test.cho`. Imitate `test_the_response_head_loses_hop_by_hop_headers_and_closes` in the same file: a region with `response.slots(16)` table and a 1024-byte output, `response.parse` on the head, then `forward.rewrite_response(resp[0..head], table, out, "i-7")`, and `bytes.equal` on `out[0..n]`. Two functions, each named `test_...`:
+
+1. `test_a_chunked_response_keeps_transfer_encoding_when_connection_names_it`: starts with the head `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n` and checks that the output is `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n`.
+
+2. `test_a_response_keeps_content_length_when_connection_names_it`: starts with the response `HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello`, parses its head, and checks that the output is `HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n`.
+
+Both fail on the current code, since the framing header is missing from the output.
+
+Out of scope: the other option the issue allows (refusing such a head with a negative return); the request-side behaviour, which already refuses; any change to `response.parse`; any change to the body relay in `src/proxy.cho`; and tests for other hop-by-hop or framing edge cases beyond the two named headers.

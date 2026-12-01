@@ -1,0 +1,77 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-12-01 01:12:00
++++ tree/contract/limit.cho	2026-12-01 01:12:56
+@@ -65,6 +65,16 @@
+             i = i + 1;
+         }
+         w = fail.retry_close(heap, o);
++    } else if l.longest <= ceiling && at >= 0 {
++        var q = buffer.empty(heap, 40);
++        q = buffer.append(heap, q, "--max-line-bytes=");
++        borrow n as &r in {
++            q = buffer.append(heap, q, buffer.bytes(r));
++        }
++        borrow q as &qr in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(qr));
++        }
++        buffer.drop(heap, q);
+     } else {
+         w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+     }
+diff -ruN base/tests/conformance/test_limit_equals_form.py tree/tests/conformance/test_limit_equals_form.py
+--- base/tests/conformance/test_limit_equals_form.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_limit_equals_form.py	2026-12-01 01:12:56
+@@ -0,0 +1,53 @@
++"""`--max-line-bytes=N` (one argument, value after `=`) gets the same line-too-long retry as the spaced form.
++
++Before the fix the equals form fell through to `repair.kind: none` with a reason that is false: the longest line fits under
++the ceiling. The retry must replace the whole argument with `--max-line-bytes=<longest>`, and the spaced form must keep its
++retry with only the number replaced.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++LONG = 5006
++
++
++class LimitEqualsForm(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="limit-eq-")
++        self.root = os.path.join(self.dir, "root")
++        os.makedirs(self.root)
++        with open(os.path.join(self.root, "long.txt"), "wb") as f:
++            f.write(b"g" * LONG + b"\n")
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def repair_for(self, *flag):
++        r = run("seek", "--root", self.root, *flag, "gamma", "long.txt")
++        errs = [e for e in r.errors() if e["rule"] == "limit.line-too-long"]
++        self.assertEqual(len(errs), 1, r)
++        return errs[0]["repair"]
++
++    def test_equals_form_gets_a_retry_with_the_argument_replaced(self):
++        rep = self.repair_for("--max-line-bytes=100")
++        self.assertEqual(rep["kind"], "retry", rep)
++        self.assertEqual(
++            rep["argv"][1:],
++            ["--root", self.root, "--max-line-bytes=%d" % LONG, "gamma", "long.txt"],
++        )
++
++    def test_spaced_form_keeps_its_retry(self):
++        rep = self.repair_for("--max-line-bytes", "100")
++        self.assertEqual(rep["kind"], "retry", rep)
++        self.assertEqual(
++            rep["argv"][1:],
++            ["--root", self.root, "--max-line-bytes", str(LONG), "gamma", "long.txt"],
++        )
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,54 @@
+REQUEST
+title: problem: add Upgrade header to the 426 response for ws.version
+kind: bug
+---
+This fixes issue 67 in one slice: the 426 head that `problem.response` writes must carry `Upgrade: websocket`, as RFC 9110 section 15.5.22 requires.
+
+Today: in `response_challenge` in `src/problem.cho` the 426 branch writes only the Sec-WebSocket-Version header:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+So a 426 for the rule ws.version has no Upgrade field, and a client is not told which protocol it must switch to. The RFC requires one in every 426. The fix is to write the field in the same branch, before Sec-WebSocket-Version.
+
+Facts: `problem.response` calls `response_after`, which calls `response_challenge`, so the one edit in `response_challenge` covers every 426. Nothing else in the file needs to change. The `out.put` helper answers `0 - 1` on overflow and the existing code does not check it here, so keep the same style.
+
+Exactly what to change:
+
+1. In `src/problem.cho`, in the function `response_challenge`, replace the 426 branch with:
+
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: the protocol the client must switch to.
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+The header order is then Content-Length, optional Retry-After, optional WWW-Authenticate, Upgrade, Sec-WebSocket-Version, X-Request-Id, Connection. Do not change the body, the status line, or any other status.
+
+2. In `tests/problem_test.cho`, add this function after `test_the_route_ceilings_429_is_the_same_response_with_its_own_rule`. Edition stays 5. No new file is created.
+
+```
+fn test_a_426_names_the_upgrade_it_requires() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 426, "ws.version", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0);
+    }
+    return 0;
+}
+```
+
+The test imitates the existing tests in tests/problem_test.cho, such as the one that checks a 401 challenge with `bytes.find`. It starts a 426 response for rule "ws.version" with a 512-byte buffer. It checks that the head contains "\r\nUpgrade: websocket\r\n" and still contains "\r\nSec-WebSocket-Version: 13\r\n". Before the change the first `find` returns -1, so the test fails.
+
+What must not change: the edition line of each file; the output of every other status (400 to 505 except 426); the body and its Content-Length; the order of the existing headers; `response_challenge`'s signature; every existing test in `tests/problem_test.cho`, including the one that checks exact 401, 404 and 429 bytes.
+
+Out of scope: nothing else in issue 67. It is one change and has no later slice.
