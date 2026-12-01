@@ -1,0 +1,82 @@
+diff -ruN base/tests/conformance/test_list_paging.py tree/tests/conformance/test_list_paging.py
+--- base/tests/conformance/test_list_paging.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_list_paging.py	2026-12-01 01:02:44
+@@ -0,0 +1,52 @@
++"""`list --max-entries N --skip M` pages the sorted listing (cancho-tools issue 67).
++
++The cap on names read used to be taken before the sort, so a capped listing kept the first names the kernel returned, not
++the first names in sorted order. With 40 files f00..f39 and --max-entries 5, the entries must be f00..f04, and --skip 5
++must resume at f05.
++"""
++
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++
++class ListPaging(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="list-paging-")
++        self.root = self.dir
++        many = self.root + "/many"
++        import os
++        os.makedirs(many)
++        for i in range(40):
++            with open(os.path.join(many, "f%02d" % i), "w"):
++                pass
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def entries_and_end(self, r):
++        records = r.lines()
++        entries = [x["path"] for x in records if x.get("type") == "entry"]
++        ends = [x for x in records if x.get("type") == "end"]
++        self.assertEqual(len(ends), 1, r)
++        return entries, ends[0]
++
++    def test_first_page_is_the_first_names_in_sorted_order(self):
++        r = run("list", "--root", self.root, "--max-entries", "5", "many", cwd=self.root)
++        self.assertEqual(r.status, 0, r)
++        entries, end = self.entries_and_end(r)
++        self.assertEqual(entries, ["many/f%02d" % i for i in range(5)])
++        self.assertTrue(end["truncated"], end)
++        self.assertEqual(end["next"], {"skip": 5}, end)
++
++    def test_next_page_resumes_at_the_cursor(self):
++        r = run("list", "--root", self.root, "--max-entries", "5", "--skip", "5", "many", cwd=self.root)
++        self.assertEqual(r.status, 0, r)
++        entries, end = self.entries_and_end(r)
++        self.assertEqual(entries, ["many/f%02d" % i for i in range(5, 10)])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/list/list.cho tree/tools/list/list.cho
+--- base/tools/list/list.cho	2026-12-01 01:00:40
++++ tree/tools/list/list.cho	2026-12-01 01:02:44
+@@ -168,9 +168,10 @@
+ fn walk[&h, &i, &d, &p](heap: &!h Heap, io: &!i Io, plan: Plan, dir: &d Dir, prefix: &p [byte], depth: int, errs: fail.Errors, state: Walk) -> [heap, dir_read, io_write] (fail.Errors, Walk) {
+     var e = errs;
+     var w = state;
+-    // Never more names than the run could still report, plus one to know it
+-    // was cut.
+-    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
++    // Every name beneath the directory, sorted, so the listing is the same
++    // whatever --max-entries and --skip say: a cap taken before the sort
++    // would keep the wrong names.
++    let names = dirs.list(heap, dir, names_cap());
+     borrow names as &n in {
+         if dirs.failed(n) != 0 {
+             e = fail.io_error(heap, e, dirs.failed(n), false, prefix);
+@@ -388,4 +389,8 @@
+     release(fs);
+     release(io);
+     return status;
++}
++
++fn names_cap() -> [] int {
++    return 1000000000;
+ }

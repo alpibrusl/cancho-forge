@@ -1,0 +1,48 @@
+REQUEST
+title: accesslog: mark a path cut at 128 bytes with path_truncated
+kind: bug
+---
+This is the `path_truncated` part of issue 71 (`repository: alpibrusl/cancho-gateway`, issue 71): a request path longer than 128 bytes is cut, but the access-log line never says so. This slice makes the flag reach the log. The end-to-end check against the built gateway is left for a later change.
+
+Today: in `head_ready` in `src/proxy.cho`, the path is stored with
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+`meta_put` keeps only the first 128 bytes and writes that length into the record's path-length byte. `log_end` in `src/shared.cho` then passes `meta_get(core, k, 124, 3)`, which is at most 128 bytes, to `accesslog.line_full`. In `src/accesslog.cho`, `line_full` writes the flag only when `used < len(path)`. Since `len(path)` is never more than 128, the test is never true for a longer path, and the key `path_truncated` is never written. The bug is in the caller: the information that the path was cut is discarded before the log sees it. The unit test of `line_full` passes because it passes a path longer than 128 directly.
+
+Facts the builder cannot see alone:
+- Client slot fields 40 to 47 are cleared by `session_begin` in `src/shared.cho` when a client is accepted. The shown code uses fields 40 to 43 only, so field 44 is free for this flag. Use field 44 and no other.
+- `shared.meta_put` and `shared.meta_get` are the only accessors of the path record. Do not change the meta layout.
+
+Exactly what to change:
+
+1. In `src/accesslog.cho`, add a new public function `line_cut` with the same parameters as `line_full`, plus one more parameter at the end, `cut: bool`. Its body is the body of `line_full`, unchanged, except that the single path-truncation test becomes:
+
+```
+    if cut || used < len(path) {
+        k = out.put(out, k, ",\"path_truncated\":true");
+    }
+```
+
+Then make `line_full` keep its signature and return `line_cut(...)` with the same arguments and `false` for `cut`. Its callers and its existing unit tests must see no change.
+
+2. In `src/proxy.cho`, in `head_ready`, directly after the existing `shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));` line, add:
+
+```
+    st[p + 44] = 0;
+    if len(http.path(view, tb)) > 128 {
+        st[p + 44] = 1;
+    }
+```
+
+3. In `src/shared.cho`, in `log_end`, change the call `accesslog.line_full(...)` to `accesslog.line_cut(...)`, and add `st[p + 44] == 1` as its last argument, after `ws_close`. Nothing else in `log_end` changes.
+
+What must not change: the 128-byte cap on the stored path; the 256-byte output cap; the key order of the line; the escaping; the 768-byte line bound (`max_line`); every other meta field; the authority report, since no new effect is added; and `line_full`'s signature.
+
+The test to add: `tests/accesslog_test.cho` already holds the unit tests of the access log, and the new test imitates them. Add one test function, `fn test_path_cut_is_marked()`, to that file. It needs `std.bytes` for `find`. It builds a buffer of `accesslog.max_line()` bytes and calls `accesslog.line_cut` with method, route and upstream names of any value, a status of 200, outcome 0, and a path of 128 bytes of the letter a with `cut` set to true. It checks that the line contains `,"path_truncated":true`. It then calls the same with `cut` set to false and checks that the line does not contain it. Before the change `line_cut` does not exist, so the test fails; after it, both checks hold.
+
+Out of scope: the end-to-end test that sends a 129-byte path to the built gateway and checks `path` (the first 128 bytes) and `path_truncated`; the existing end-to-end test that only checks the length of a 400-byte path, which should be extended in a later change; and any change to the documented 256-byte escaped-path cap.
+
+DECLINE is not used here because no listed reason applies.

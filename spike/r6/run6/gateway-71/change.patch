@@ -1,0 +1,91 @@
+diff -ruN base/src/accesslog.cho tree/src/accesslog.cho
+--- base/src/accesslog.cho	2026-12-01 00:50:41
++++ tree/src/accesslog.cho	2026-12-01 00:51:46
+@@ -56,14 +56,27 @@
+ // `line_as`, for a tunnel that saw a Close frame (docs/websocket-frames.md section 8): a positive `ws_close`, the code of the first Close of the tunnel, adds `"ws_close":<code>` as the very
+ // last key; zero adds nothing, so every other line is the line it was.
+ pub fn line_full[&o, &i, &m, &p, &r, &u, &l, &y](out: &!o [byte], t: int, id: &i [byte], method: &m [byte], path: &p [byte], route: &r [byte], upstream: &u [byte], status: int, rule: &l [byte], outcome: int, ms: int, upstream_ms: int, bytes_in: int, bytes_out: int, secure: bool, upgrade: bool, identity: &y [byte], ws_close: int) -> [] int {
++    return line_cut(out, t, id, method, path, route, upstream, status, rule, outcome, ms, upstream_ms, bytes_in, bytes_out, secure, upgrade, identity, ws_close, false);
++}
++
++// The line that announces `dropped` lines lost to a full queue.
++pub fn dropped_line[&o](out: &!o [byte], t: int, dropped: int) -> [] int {
+     var k = out.put(out, 0, "{\"t\":");
+     k = out.put_int(out, k, t);
++    k = out.put(out, k, ",\"log_dropped\":");
++    k = out.put_int(out, k, dropped);
++    return out.put(out, k, "}\n");
++}
++
++pub fn line_cut[&o, &i, &m, &p, &r, &u, &l, &y](out: &!o [byte], t: int, id: &i [byte], method: &m [byte], path: &p [byte], route: &r [byte], upstream: &u [byte], status: int, rule: &l [byte], outcome: int, ms: int, upstream_ms: int, bytes_in: int, bytes_out: int, secure: bool, upgrade: bool, identity: &y [byte], ws_close: int, cut: bool) -> [] int {
++    var k = out.put(out, 0, "{\"t\":");
++    k = out.put_int(out, k, t);
+     k = put_field(out, k, "id", id, 64, 64);
+     k = put_field(out, k, "method", method, 16, 24);
+     k = out.put(out, k, ",\"path\":\"");
+     let (end, used) = out.put_json(out, k, path, 128, 256);
+     k = out.put(out, end, "\"");
+-    if used < len(path) {
++    if cut || used < len(path) {
+         k = out.put(out, k, ",\"path_truncated\":true");
+     }
+     k = put_field(out, k, "route", route, 32, 32);
+@@ -91,13 +104,4 @@
+     }
+     k = out.put(out, k, "}\n");
+     return k;
+-}
+-
+-// The line that announces `dropped` lines lost to a full queue.
+-pub fn dropped_line[&o](out: &!o [byte], t: int, dropped: int) -> [] int {
+-    var k = out.put(out, 0, "{\"t\":");
+-    k = out.put_int(out, k, t);
+-    k = out.put(out, k, ",\"log_dropped\":");
+-    k = out.put_int(out, k, dropped);
+-    return out.put(out, k, "}\n");
+ }
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-12-01 00:50:41
++++ tree/src/proxy.cho	2026-12-01 00:51:46
+@@ -435,6 +435,10 @@
+     // The head is good: keep what the access log will say about it (the head's buffer is reused as the request goes on).
+     shared.meta_put(core, k, 108, 16, 2, http.method(view, tb));
+     shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
++    st[p + 44] = 0;
++    if len(http.path(view, tb)) > 128 {
++        st[p + 44] = 1;
++    }
+     let sel = route.select(http.header(view, tb, "host"), http.method(view, tb), http.path(view, tb));
+     if sel < 0 {
+         slots.refuse(tab, core, k, route.status(0 - sel), route.tag(0 - sel), now);
+diff -ruN base/src/shared.cho tree/src/shared.cho
+--- base/src/shared.cho	2026-12-01 00:50:41
++++ tree/src/shared.cho	2026-12-01 00:51:46
+@@ -344,7 +344,7 @@
+     }
+     var n = 0 - 1;
+     if logq_size() - at >= accesslog.max_line() {
+-        n = accesslog.line_full(q[at..at + accesslog.max_line()], ids[2] + st[p + 24], meta_get(core, k, 4, 0), meta_get(core, k, 108, 2), meta_get(core, k, 124, 3), route_name, upstream_name, st[p + 29], meta_get(core, k, 68, 1), outcome, now - st[p + 24], upstream_ms, st[p + 28], st[p + 27], st[p + tlsio.f_mode()] != 0, st[p + ws_mode()] == 2, identity, ws_close);
++        n = accesslog.line_cut(q[at..at + accesslog.max_line()], ids[2] + st[p + 24], meta_get(core, k, 4, 0), meta_get(core, k, 108, 2), meta_get(core, k, 124, 3), route_name, upstream_name, st[p + 29], meta_get(core, k, 68, 1), outcome, now - st[p + 24], upstream_ms, st[p + 28], st[p + 27], st[p + tlsio.f_mode()] != 0, st[p + ws_mode()] == 2, identity, ws_close, st[p + 44] == 1);
+     }
+     if n < 0 {
+         ids[5] = ids[5] + 1;
+diff -ruN base/tests/accesslog_test.cho tree/tests/accesslog_test.cho
+--- base/tests/accesslog_test.cho	2026-12-01 00:50:41
++++ tree/tests/accesslog_test.cho	2026-12-01 00:51:46
+@@ -297,3 +297,15 @@
+     }
+     return 0;
+ }
++
++fn test_path_cut_is_marked() -> [] int {
++    region a {
++        let buf = alloc_slice[a](accesslog.max_line(), byte_of(0));
++        let path = alloc_slice[a](128, byte_of(97));
++        let n = accesslog.line_cut(buf, 1, "i", "GET", path, "r", "u", 200, "", 0, 1, 1, 0, 0, false, false, "", 0, true);
++        test.assert(contains(buf[0..n], ",\"path_truncated\":true"));
++        let m = accesslog.line_cut(buf, 1, "i", "GET", path, "r", "u", 200, "", 0, 1, 1, 0, 0, false, false, "", 0, false);
++        test.assert(!contains(buf[0..m], ",\"path_truncated\":true"));
++    }
++    return 0;
++}

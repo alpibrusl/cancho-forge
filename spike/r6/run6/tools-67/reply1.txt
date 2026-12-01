@@ -1,0 +1,49 @@
+REQUEST
+title: list: page the sorted listing by reading each directory whole
+kind: bug
+---
+This changes `list` so that `--max-entries` and `--skip` page the sorted listing, fixing cancho-tools issue 67 (slice 1 of 1: the cap on names read before sorting; no other part of the issue is touched).
+
+Today: in `tools/list/list.cho`, `walk` reads names with the cap it was given:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+`std.dirs.list` keeps the first names the kernel returns up to that cap and sorts only those. So a capped listing is not a prefix of the sorted listing. With 40 files `f00` to `f39` and `--max-entries 5`, the output is `f11, f16, f18, f20, f27` instead of `f00` to `f04`, and paging with `next.skip` loses and repeats entries. The header of the file promises sorted, stable output that `--skip N` resumes, and this breaks both.
+
+Facts: `std.dirs.list` takes a cap that bounds how many names are read; it is not a preallocation. The walk already handles a directory with more names than the cap (`dirs.truncated`), so a larger cap needs no new logic.
+
+Exactly what to change, in `tools/list/list.cho` (edition stays 6, `set edition 6`):
+
+1. Add a function beside `most_entries`:
+
+```
+fn names_cap() -> [] int {
+    return 1000000000;
+}
+```
+
+2. In `walk`, replace the cap in the `dirs.list` call:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+with
+
+```
+    let names = dirs.list(heap, dir, names_cap());
+```
+
+and update the comment above it from "Never more names than the run could still report, plus one to know it was cut." to "Every name beneath the directory, sorted, so the listing is the same whatever --max-entries and --skip say: a cap taken before the sort would keep the wrong names."
+
+Nothing else in the file changes. The only other effect is that `walk` holds every name of one directory in memory while it is listed.
+
+What must not change: the flags, their table and defaults; the record format of entries and the end record; `next: {"skip": N}` semantics; `--depth`; the rules and exit codes; the `describe` tables; `guarantees` (`bounded_memory` stays false); `contract/**` and `generated/**` are not touched; no new source file.
+
+The test to add: `tests/conformance/test_list_paging.py`, imitating `tests/conformance/test_determinism.py`. It imports `harness` and uses its `run`, `binary` and `Fixture` helpers as the other conformance tests do. It creates a scratch directory under `tmp_path`, makes `many/` with files `f00` to `f39` (empty files), and runs `list --root <root> --max-entries 5 many` with the root as the working directory. It checks that the entry records, in order, are `many/f00` to `many/f04`, and that the end record has `truncated: true` and `next` equal to `{"skip": 5}`. It then runs `list --root <root> --max-entries 5 --skip 5 many` and checks that the entries are `many/f05` to `many/f09`. Both checks fail on the current code, which prints the kernel-order names.
+
+Out of scope: the rest of issue 67, including any change to `std.dirs.list` itself (it lives in the compiler's standard library, outside the paths the builder may change), any bound on memory for very large directories, and any change to how `--skip` values past the cap are handled.
+
+---

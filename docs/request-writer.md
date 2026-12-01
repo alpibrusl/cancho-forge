@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6 to R-10 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. Section 22 says what is left; R-11 (section 23) runs it.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 to R-11 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5, 5 to 7 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. R-11 (section 24): every issue reached the builder, 5 done (7 by the issue and behaviour readings), none wrong by the issue; it fails on issue 57 only. Section 25 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -419,3 +419,46 @@ R-10's harness, the same nine issues, **section 20's rule unchanged**, one run. 
    In the dry run gateway 71's first is `src/shared.cho`, the file its R-10 decline asked for.
 
 The rule (section 20) does not change.
+
+## 24. R-11, measured *(2026-12-01; `spike/r6/run6/`)*
+
+**Spent: 0.43 US dollars** (the writer 0.15 over ten calls; nine builds 0.28).
+
+| issue | writer | the builder's check | build | outcome |
+|---|---|---|---|---|
+| gateway 57 | `DECLINE outside-paths` naming the options, then, given the person's choice, `REQUEST` | fits, 245,115 | stuck (build, script test, build, script test) | not built (below) |
+| gateway 66 | `REQUEST` | fits, 353,007 | accepted, 4/4 | **wrong by the mechanical check, done by the issue** (as R-7 and R-10: it keeps the framing header, which the issue allows) |
+| gateway 67 | `REQUEST` | fits, 304,674 | accepted, 4/4 | **done** |
+| gateway 68 | `REQUEST` | fits, 375,004 | accepted, 4/4 | **done** |
+| gateway 71 | `REQUEST` | fits, 375,754 | accepted, 4/4 | **not comparable, done by behaviour**: the hand unit test calls `accesslog.line_full` with the argument the hand change added, and the written change added it differently. On the written change the hand e2e test passes (`run6/gateway-71/judge-e2e.out`: the 129-byte path cut to 128 with `path_truncated`, the 128-byte path whole), and so do its own tests |
+| tools 67 | `REQUEST` | fits, 306,627 | accepted, 4/4 | **done** |
+| tools 68 | `REQUEST` | fits, 259,535 | stuck (`script-test-failed` on every attempt) | not built (done in R-9 and R-10) |
+| tools 69 | `REQUEST` | fits, 388,847 | accepted, 4/4 | **done** (hidden by the harness in R-10) |
+| tools 70 | `REQUEST` | fits, 342,948 | accepted, 4/4 | **done** (hidden by the harness in R-10) |
+
+**Against the rule (section 20): fails**, on issue 57 alone. Done: **5** mechanically, **7** reading gateway 66 against the issue and
+gateway 71 by its behaviour test, as section 6's "not comparable" and section 13 point 4 provide; both readings were
+made by the assistant running the measurement (from the two diffs and the e2e run), not yet by a person; both are reported. Wrong: 2 mechanically, 0 so read. No refusal is the writer's
+fault. All nine requests fitted at the first try, and every issue reached the builder.
+
+**Issue 57.** The first answer declined and named the options (an `admin_bind` setting, the generator, loopback by default); given the
+person's choice, the writer wrote a request with the right slice (`set edition 9`, the ten-field `Split` with `exec` and `tty` released,
+`tcp_listen_on` with `127.0.0.1`, the plain and TLS listeners unchanged). The builder got stuck on two things the writer was not given and
+said so: `tcp_listen_on`'s argument list ("not among the facts given": it is a builtin, not a std function, so section 20's std
+signatures do not have it), and the test helper's names (its test used `gw.admin_port`; the helper `tests/proxy_test.py` calls it
+`gw.admin`, and a Python test file's imports are not followed). Its third attempt also wrote `edition 9;`, which the builder dropped, though
+the request said `set edition 9`: that is the builder's.
+
+**Tools 68** built and was done in R-9 and R-10 from a request of the same shape; here the builder's script test failed on every attempt.
+The run-to-run variance of the builder is now as large as anything the writer changes.
+
+## 25. What is left *(read, 2026-12-01)*
+
+* **The writer works on eight of nine issues**: every issue reached the builder, seven are done by the reading of section 24, five mechanically,
+  none is wrong by the issue, and no request named anything that does not exist. Issue 57's failure is two facts the harness did not show
+  (the builtins' signatures; the helper a test imitates), both mechanical, like every fix since R-7.
+* **The builder's variance is now the larger noise** (tools 68: done, done, stuck). One run per issue cannot separate a writer change from
+  it. The next measurement should run each written request's build twice, or the rule should count an issue done when the request built in
+  either of two builds, fixed before the run.
+* Section 6's rule says a second run is allowed at five or six done (mechanically, five). With 57 the only failing condition, R-12 is that
+  second run with the two facts above added and the builds doubled, the rule unchanged.

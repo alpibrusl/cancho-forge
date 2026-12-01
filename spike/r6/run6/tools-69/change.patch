@@ -1,0 +1,72 @@
+diff -ruN base/tests/conformance/test_replace_unchanged.py tree/tests/conformance/test_replace_unchanged.py
+--- base/tests/conformance/test_replace_unchanged.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_replace_unchanged.py	2026-12-01 01:10:05
+@@ -0,0 +1,56 @@
++"""`replace` leaves a file alone when the replacement changes nothing (issue 69, first slice).
++
++When the new content equals the file's content, `replace` must not write the file and must answer
++`changed: false`. Two runs cover the two ways that happens:
++
++* `--old alpha --new alpha` on a file holding `alpha`: the text is found once and the result is the same;
++* `--old "no such text" --new x --expect 0`: nothing is found, `--expect 0` is met, and the result is the same.
++
++For each run the exit status is 0, `data.changed` is false, `before_sha256` equals `after_sha256`, and the
++file's inode and modification time are unchanged (a rewrite goes through a renamed temporary, so the
++inode changes).
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++MTIME_NS = 1_000_000_000_000_000_000
++
++
++class ReplaceUnchanged(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="replace-unchanged-")
++        self.path = os.path.join(self.dir, "f.txt")
++        with open(self.path, "wb") as f:
++            f.write(b"alpha\n")
++        os.utime(self.path, ns=(MTIME_NS, MTIME_NS))
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def check_unchanged(self, *args):
++        before = os.stat(self.path)
++        r = run("replace", "--root", self.dir, *args, "f.txt")
++        self.assertEqual(r.status, 0, r)
++        d = r.doc()["data"]
++        self.assertIs(d["changed"], False, r)
++        self.assertEqual(d["before_sha256"], d["after_sha256"], r)
++        after = os.stat(self.path)
++        self.assertEqual(after.st_ino, before.st_ino, "the file was rewritten: %r" % r)
++        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns, "the file was rewritten: %r" % r)
++        with open(self.path, "rb") as f:
++            self.assertEqual(f.read(), b"alpha\n")
++
++    def test_replacing_text_with_itself_leaves_the_file_alone(self):
++        self.check_unchanged("--old", "alpha", "--new", "alpha")
++
++    def test_an_absent_text_with_expect_zero_leaves_the_file_alone(self):
++        self.check_unchanged("--old", "no such text", "--new", "x", "--expect", "0")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/replace/replace.cho tree/tools/replace/replace.cho
+--- base/tools/replace/replace.cho	2026-12-01 01:08:10
++++ tree/tools/replace/replace.cho	2026-12-01 01:10:05
+@@ -169,6 +169,8 @@
+                     o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                     if cli.has(parsed, table, "dry-run") {
+                         o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
++                    } else if bytes.equal(have, content) {
++                        // The file already holds the result: nothing to write (issue 69).
+                     } else {
+                         var failed_errno = 0;
+                         var step = 0;

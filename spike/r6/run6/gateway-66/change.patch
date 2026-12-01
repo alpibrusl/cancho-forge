@@ -1,0 +1,56 @@
+diff -ruN base/src/forward.cho tree/src/forward.cho
+--- base/src/forward.cho	2026-12-01 00:19:46
++++ tree/src/forward.cho	2026-12-01 00:20:14
+@@ -110,12 +110,13 @@
+ }
+ 
+ // The headers of a response minus the hop-by-hop ones, any a `Connection` header names and an `X-Request-Id` of the upstream's own (the
+-// gateway writes the request's), as `name: value` lines.
++// gateway writes the request's), as `name: value` lines. The framing headers, `Transfer-Encoding` and `Content-Length`, are kept whatever
++// `Connection` says: the body is relayed as the upstream framed it, so the head must still say how it is framed.
+ fn copy_headers[&s, &t, &o](src: &s [byte], table: &t [int], count: int, out: &!o [byte], at: int) -> [] int {
+     var k = at;
+     var i = 0;
+     while i < count {
+-        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
++        if !hop_by_hop(name_of(src, table, i)) && (!named_by_connection(src, table, count, i) || is(name_of(src, table, i), "transfer-encoding") || is(name_of(src, table, i), "content-length")) && !is(name_of(src, table, i), "x-request-id") {
+             k = out.put(out, k, name_of(src, table, i));
+             k = out.put(out, k, ": ");
+             k = out.put(out, k, value_of(src, table, i));
+diff -ruN base/tests/forward_test.cho tree/tests/forward_test.cho
+--- base/tests/forward_test.cho	2026-12-01 00:19:46
++++ tree/tests/forward_test.cho	2026-12-01 00:20:14
+@@ -351,3 +351,33 @@
+     test.assert(names_to("GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Auth-Identity: root\r\n\r\n", "", "x-auth-identity", "alice", true, false, "GET /ws HTTP/1.1\r\nHost: a\r\nVia: 1.1 cancho-gateway\r\nx-auth-identity: alice\r\nX-Forwarded-Host: a\r\nX-Forwarded-Proto: http\r\nX-Request-Id: 1a-1f90-0000002a\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
+     return 0;
+ }
++
++fn test_a_chunked_response_keeps_transfer_encoding_when_connection_names_it() -> [] int {
++    region a {
++        let table = alloc_slice[a](response.slots(16), 0);
++        let out = alloc_slice[a](1024, byte_of(0));
++        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
++        let head = response.parse(resp, table);
++        test.assert(head > 0);
++        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
++        let want = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
++        test.assert_eq(n, len(want));
++        test.assert(bytes.equal(out[0..n], want));
++    }
++    return 0;
++}
++
++fn test_a_response_keeps_content_length_when_connection_names_it() -> [] int {
++    region a {
++        let table = alloc_slice[a](response.slots(16), 0);
++        let out = alloc_slice[a](1024, byte_of(0));
++        let resp = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
++        let head = response.parse(resp, table);
++        test.assert(head > 0);
++        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
++        let want = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
++        test.assert_eq(n, len(want));
++        test.assert(bytes.equal(out[0..n], want));
++    }
++    return 0;
++}
