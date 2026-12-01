@@ -462,3 +462,25 @@ The run-to-run variance of the builder is now as large as anything the writer ch
   either of two builds, fixed before the run.
 * Section 6's rule says a second run is allowed at five or six done (mechanically, five). With 57 the only failing condition, R-12 is that
   second run with the two facts above added and the builds doubled, the rule unchanged.
+
+## 26. R-12: the second run section 6 allows *(inputs and rule committed before the run, 2026-12-01)*
+
+R-11's harness, the same nine issues, one run. Added:
+
+1. **The builtins the editions add**: `spike/r6/builtins.txt`, the reference sections that `docs/editions.md` section 7 (edition 9, already
+   in the compiler's facts) links to for its builtins, from the cancho sources at d44389e2: `docs/native-sockets.md` section 12
+   (`tcp_listen_on(net, host, port, backlog, flags)`) and `docs/sha256-builtin.md` section 3. 15,992 bytes.
+2. **The test helpers' outlines**: for each `.py` file under `tests/` that a file in the repository's script-test directory imports by its
+   stem, its `def`, `class` and `self.x =` lines (gateway: `tests/proxy_test.py`, 7,694 bytes of outline, with `self.admin =`; tools: the
+   conformance harness and the modules the conformance tests import). Prompts in the dry run: 172,499 to 432,856 bytes.
+3. **Two builds per request**: the same written request is built twice, each by its own scratch company, and each accepted build is judged.
+
+**The rule** (section 20's, with section 25's change for the builder's variance), fixed here:
+
+* An issue is **done** when at least one of its two builds is done (accepted, and the hand check passes, or a reading of section 6 or 13
+  applies; such readings are reported both ways and named as the assistant's until a person confirms them).
+* An issue is **wrong** when any of its accepted builds is wrong by the issue.
+* Issue 57 as section 20 says; at least six of nine done; none wrong; no refusal the writer's fault.
+
+This is the second and last run section 6 allows for this design. If it fails, the numbers are recorded and the next step is a design
+change, not R-13 of the same.
