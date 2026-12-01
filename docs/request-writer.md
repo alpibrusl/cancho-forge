@@ -1,6 +1,6 @@
 # The request writer: from an issue to a request the builder can do
 
-> **Status: design (2026-11-30). R-6 to R-11 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5, 5 to 7 of 9); the request writer is not built. R-10 (section 21) also fails: 4 done (5 by the issue), two issues hidden by harness faults. R-11 (section 24): every issue reached the builder, 5 done (7 by the issue and behaviour readings), none wrong by the issue; it fails on issue 57 only. Section 25 says what is left.** Tags: **[m]** measured (a file or a run, named), **[r]** read
+> **Status: design (2026-11-30). R-6 to R-12 all FAIL the rule (done: 1, 1 to 2, 0, 4, 4 to 5, 5 to 7, 5 of 9); the request writer is not built. R-12 (section 27) was the last run section 6 allows for this design: 5 done, none wrong, two requests refused as too large and two builds stuck on a test environment the request never described. Section 28 says what changes next.** Tags: **[m]** measured (a file or a run, named), **[r]** read
 > (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place, with the commit that corrected it.
 > Part of epic #135, before the code. Issue #137 (a spec writer: acceptance tests from a request) is the slice after this one (section 8).
 
@@ -484,3 +484,52 @@ R-11's harness, the same nine issues, one run. Added:
 
 This is the second and last run section 6 allows for this design. If it fails, the numbers are recorded and the next step is a design
 change, not R-13 of the same.
+
+## 27. R-12, measured *(2026-12-01; `spike/r6/run7/`)*
+
+One run of section 26's harness, $0.83 in all **[m]** (`spike/r6/run7/results.tsv`). The judgements are the assistant's, from the judge
+outputs named; no reading of section 6 or 13 was needed this time, so no number is reported two ways.
+
+| issue | writer | build 1 / build 2 | hand check | |
+|---|---|---|---|---|
+| gateway 57 | try 1, after the person's choice | stuck / stuck | | not done |
+| gateway 66 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 67 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 68 | try 2 | accepted / accepted | pass / pass | done |
+| gateway 71 | try 2 | stuck / stuck | | not done |
+| tools 67 | try 2 | not built: `bundle-too-large` both tries | | not done |
+| tools 68 | try 2 | accepted / accepted | pass / pass | done |
+| tools 69 | try 2 | not built: `bundle-too-large` both tries | | not done |
+| tools 70 | try 2 | stuck / accepted | - / pass | done |
+
+**5 of 9 done, none wrong. The rule fails** on the count (six needed), on issue 57, and on two refusals that are the writer's fault.
+
+What failed, from the files:
+
+1. **Two refusals the writer caused** (`tools-67/select*.out`, `tools-69/select*.out`). Both requests passed the bound in R-11 and did
+   not here. Their out-of-scope paragraphs name files ("any change to `std.dirs.list`", "the `write` tool", `docs/reference.md`), and the
+   builder's selection counts every name a request makes, in or out of scope. The narrower try made it worse: the writer moved the names
+   out of backticks into prose, and the selection grew (tools 67: 495,508 to 722,976 bytes; tools 69: 440,979 to 706,351; the limit is
+   400,000). The writer is not told that naming a thing, even to exclude it, pulls it in.
+2. **Both builds of gateway 57 and 71 stuck on the test environment** (`gateway-57/build-co*.tail`, `gateway-71/build-co*.tail`). The
+   builder's new e2e tests start `cancho` and the gateway binary by bare name; the script-test sandbox's `PATH` has neither, and passes the
+   compiler as `$CANCHO` (`script-test.sh`, line 12), which the existing helper reads (`tests/proxy_test.py`, line 26: `LEX =
+   os.environ.get("CANCHO", "cancho")`). Section 26's outlines keep only `def`, `class` and `self.x =` lines, so that module-level line
+   was not shown, and neither request mentions `$CANCHO` (0 occurrences). Four attempts each, then `stuck`. Issue 57's request itself was
+   the right slice, as in R-11.
+3. **Variance** remains: tools 70 was stuck once and accepted once from the same request.
+
+## 28. What changes next *(designed, 2026-12-01)*
+
+Section 26 said a failure here means a design change, not R-13. The two causes above are not the writer's prose; they are facts the
+writer and the builder are never given:
+
+* **The contract of the test environment** (what a script test may assume: the variables the sandbox sets, which binaries exist, how the
+  existing helpers start them) belongs to the company, not to the writer's guesswork. It is a file the company keeps per repository and the
+  harness shows to both the writer and the builder.
+* **Naming is selecting.** Either the writer is told that every name it writes is pulled into the build (and out-of-scope lists name
+  behaviour, not files), or the builder's selection stops counting names in a request's out-of-scope section. The second is a cancho-code
+  change and is the more robust; the first can be tried without one.
+
+Neither is measured. Whether the next run is of this design with those two inputs is the person's decision, named as such: section 6 does
+not allow it as R-13 of the same design.

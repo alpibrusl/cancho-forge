@@ -1,0 +1,44 @@
+Make the access log write path_truncated for a path longer than 128 bytes, as docs/observability.md section 2 says. The fix is one capacity in the function `head_ready`, in the file src/proxy.cho: the request record keeps 128 bytes of the path, so the log never sees a longer one. This is one slice: the fix is the capacity of the path in the request record. The rest of the issue is listed under "Out of scope".
+
+Today: in src/proxy.cho, `head_ready` stores the request path with a capacity of 128 bytes:
+
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+The function keeps only the first `cap` bytes of its value and stores the number it kept as the length. So the path the access log later reads is at most 128 bytes long, and the log's test that the path was cut can never be true for a path cut here. The key path_truncated is therefore never written, although the request was longer than 128 bytes. The unit test of the line builder passes because it passes a longer path directly. The end-to-end test in tests/proxy_test.py sends a 400-byte path but checks only the length of the line.
+
+Facts the builder cannot find alone:
+- The access-log record of a client is one block of 288 bytes per slot. Byte 3 of the block is the path's length. The path is kept at 124, up to 128 bytes. The upgrade's accept value is kept at 252, 28 bytes, to 280.
+- In the same function, the path is written before the accept value of a WebSocket upgrade is written. So for an upgrade, byte 252 is overwritten after the path. The access log reads only the path's first 128 bytes for output, and reads the 129th byte only to decide whether the key is due. A WebSocket upgrade with a longer path therefore still gets the correct key and the correct 128 bytes.
+- The log writes the path cut at 128 input bytes, and it writes path_truncated when the path it was given is longer than that. So a stored path of 129 bytes makes the existing log code write the key. No change to the log is needed.
+
+Exactly what to change:
+
+In src/proxy.cho, in `head_ready`, change the path's capacity from 128 to 129 and say why in a comment. Before:
+
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+After:
+
+```
+    // 129 bytes, not 128: the log cuts the path at 128 and writes path_truncated only when the path is longer, so the byte past the cut says it was.
+    shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+```
+
+Nothing else in the code changes. A path of 129 bytes or more yields its first 128 bytes and "path_truncated":true. A path of exactly 128 bytes yields no such key.
+
+What must not change:
+- The access-log line format, its key order and its escaping.
+- The 128-byte input cut and the 256-byte output cut.
+- Every offset of the request record, including the upgrade's accept value at 252.
+- The WebSocket handshake.
+
+The test to add: a new file tests/e2e/path_truncated.py, which imitates tests/proxy_test.py. It starts the built gateway as that file does, with its route for /echo/ to its upstream, and captures the gateway's standard output. It sends a request for /echo/ followed by 123 a characters, with a Host header, and expects status 200. It then reads the one access-log line for that request and checks that its path is /echo/ followed by 122 a characters (128 bytes in all) and that the line has "path_truncated":true. It then sends a request for /echo/ followed by 121 a characters (a path of exactly 128 bytes) and checks that the line has no path_truncated key and the full path. Before the change the first check fails, because the key is absent.
+
+Out of scope, for later changes:
+- Strengthening the end-to-end test in tests/proxy_test.py so it checks the path and the key and not only the length.
+- Changing the 128-byte cut or the escaping limit in docs/observability.md; that file is not in the builder's allowed paths.
+- A longer access-log path, if a deployment wants more than 128 bytes.

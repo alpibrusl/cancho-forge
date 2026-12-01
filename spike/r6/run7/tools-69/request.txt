@@ -1,0 +1,42 @@
+Fix replace answering changed: true and rewriting the file when the new content equals the old one. This is issue 69 of cancho-tools, its one slice: the unchanged-content case. The already-applied case and the wording and examples beyond this slice are left for later.
+
+Today: in the function apply, in tools/replace/replace.cho, the branch that runs when the old text occurs as often as expected sets go to true, computes the replacement, and then writes it unless this is a dry run:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+When the new text equals the old text, or the old text is absent and the expected count is 0, the content equals the file's current bytes. The write still happens, and on success the answer says changed: true. The file is replaced by an identical copy under a new inode. The write tool already answers changed: false for identical content, and the reference document says so. The two examples from the issue are: on a file holding alpha, replace with old alpha and new alpha; and replace with old "no such text", new x, expect 0. Both answer changed: true with equal hashes and an empty diff.
+
+Facts: the current bytes are the buffer bytes taken from the enclosing borrow of the current content, so they are in scope where the change goes. The byte comparison function is in the std.bytes module, which the file already imports. The answer object is already set to changed: false just above, so a branch that writes nothing needs no other change.
+
+Change, in the function apply in tools/replace/replace.cho, the else that follows the dry-run branch. Before:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+After:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else if bytes.equal(content, have) {
+                        // Nothing changes: the file is not written, and says so.
+                    } else {
+                        var failed_errno = 0;
+```
+
+Nothing else in that file changes. The hashes and the diff in the answer are still computed as before.
+
+What must not change: the already-applied branch and its changed: false answer; the refusals for the expected hash and for the count mismatch, with their rules; the write path, its locking, temporary file and replacement calls, when the content really differs; the diff and planned-actions shape; the dry-run exit status 9. Nothing under contract/, tools/write/, generated/, manifests/, schemas/ or tools.toml is edited. The generated and manifest files are written by scripts, not by hand.
+
+The test to add: a new file in tests/conformance, named test_replace_unchanged.py, imitating the Apply class of the mutation test module in tests/conformance (its setUp makes a Fixture, tearDown cleans it, and a helper runs the tool). The test uses the harness run function to call the replace tool with the root option set to the fixture's root, and a path operand naming a file created beneath that root, holding the bytes alpha followed by a newline. It has two cases. Case one passes old alpha and new alpha, and expects exit status 0 and the data field's changed value to be false. Case two passes old "no such text", new x and expect 0, and expects exit status 0 and changed false. In both cases it checks that the before and after hashes are equal and that the file's bytes are unchanged. Both also check with os.stat that the inode number is the same as before the call, since a rewrite by rename would change it. Before the change both cases fail, because changed is true.
+
+Out of scope: the rest of issue 69's wording and examples, as later changes; the write tool, which already answers changed false; any change to the reference document; regenerating the manifest or the schemas.

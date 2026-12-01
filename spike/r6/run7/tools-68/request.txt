@@ -1,0 +1,52 @@
+Make peek with the count-lines flag report the same eof and next cursor as the same call without the flag. This is the first slice of issue 68. The total_lines count is already correct and stays as it is.
+
+Today: in the function `read_lines` in `tools/peek/peek.cho`, the cursor is set only by the look-ahead branch, which is skipped when the count is requested:
+
+```
+            if to >= 0 && n >= to && !count_all {
+                going = false;
+```
+
+With the count-lines flag (count_all) the loop keeps reading to the end of the file, never sets next, and the done branch then marks the whole read as finished:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+```
+
+So peek with --lines 2:3 and the count-lines flag on a five-line file gives eof true and next null, where it should give eof false and next line 4. With a budget, --lines 1:5 --max-bytes 3 and the count-lines flag gives truncated true and next line 4 together with eof true, where eof must be false because the read stopped early. The cause is the same: the done branch sets eof to true whatever the cursor says.
+
+Exactly what to change, all in `tools/peek/peek.cho`, in `read_lines`:
+
+(a) In the done branch of the while loop, the eof value changes from true to "s.next < 0". Before:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+```
+
+After:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+```
+
+(b) In the else branch, directly after the closing brace of the chain that starts with the budget test and ends with the wanted-line case, and before the look-ahead test "if to >= 0 && n >= to && !count_all", insert this block. It sets the cursor to the first line past the range when counting, unless a budget stop already set one:
+
+```
+            if count_all && to >= 0 && n == to + 1 && s.next < 0 {
+                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            }
+```
+
+Nothing else in the file changes. The look-ahead branch, the budget branch and every non-counting path keep their current behaviour. The done branch differs only when next is set, and without the flag next is set only together with eof false.
+
+What must not change: the non-counting output for every range and budget; the lines, from, to, binary, mode and total_lines fields; the flag table and the edition line; every file other than tools/peek/peek.cho and the new test.
+
+The test to add: a new file at tests/conformance/test_peek_count_lines.py, a unittest module with a class in the style of `tests/conformance/test_confinement.py`, using the helper functions run and Fixture from the harness. It starts by writing a file with the five lines a, b, c, d, e (each followed by a newline) into a temporary directory. The first test runs peek with --lines 2:3 and --count-lines on that path, requires exit status 0, and checks the document's data: eof is false, next is {"line": 4} and total_lines is 5. The second test runs peek with --lines 1:5, --max-bytes 3 and --count-lines, and checks truncated is true, eof is false, and next is {"line": 4}. Both fail before the change, because eof is true.
+
+Out of scope: nothing else in issue 68. The issue is one slice, and there is no later change for it.

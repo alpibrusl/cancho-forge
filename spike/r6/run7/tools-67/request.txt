@@ -1,0 +1,57 @@
+Make the function walk in tools/list/list.cho read every name of a directory before the cap applies, so the first N entries of a capped run are the first N of the sorted listing, and a skip of N resumes where the previous run stopped. This is the first slice of issue 67 (list: --max-entries and --skip do not page the sorted listing).
+
+Today: in the function walk of tools/list/list.cho the code is
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+and its comment says "Never more names than the run could still report, plus one to know it was cut." The library keeps the first names the kernel returns, up to that cap, and sorts only those. A capped listing is therefore not a prefix of the sorted listing, so paging with the next skip cursor drops some entries and repeats others. The file's header promises the opposite: "Sorted, and the same every time", and "--skip N resumes". Example: a directory many/ holding f00 to f39, run as list --root R --max-entries 5 many. Expected many/f00 to many/f04. Actual many/f11, many/f16, many/f18, many/f20, many/f27.
+
+Facts the builder cannot find alone:
+- The library function list in std.dirs has this signature: pub fn list[&h, &d](heap: &!h Heap, dir: &d Dir, most: int) -> [heap, dir_read] Names. Its comment says it returns every name beneath the directory, at most most, sorted bytewise, and that its memory is the names plus one name buffer while reading.
+- The library function truncated in std.dirs answers whether the listing had more names than most. The walk function already uses it, and its use does not change.
+- The functions count, name, kind and failed in std.dirs are already used by walk. Their use does not change.
+
+Exactly what to change, all in tools/list/list.cho:
+
+1. Add this function directly after the function flag_table:
+
+```
+fn most_names() -> [] int {
+    return 1099511627776;
+}
+```
+
+2. In walk, replace this line:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+with this line:
+
+```
+    let names = dirs.list(heap, dir, most_names());
+```
+
+3. Replace the comment above that line with a comment saying that every name is read and sorted before the cap applies, so the cap and the cursor count names of the sorted listing.
+
+Nothing else in the file changes. The skip and cap logic in walk already counts over the sorted names, so it needs no edit.
+
+What must not change:
+- The record format, the next cursor format, the flag table, the exit codes, and the header's promises.
+- Every other tool's source, and the contract, generated, manifests, schemas and tools.toml files.
+- The standard library, which is outside the allowed paths.
+- The authority row of list: it still reads only dir_read, fs_read(""), io_write, err_write, args and heap.
+
+The test to add is a new file, tests/conformance/test_list_paging.py. It imitates `tests/conformance/test_confinement.py`: a unittest.TestCase subclass that uses harness.Fixture() in setUp and cleanup() in tearDown.
+- Setup: create a directory many/ beneath fx.root and write 40 empty files named f00 to f39 in it.
+- Test one runs harness.run("list", "--root", str(fx.root), "--max-entries", "5", "many"). It checks that the path values of the entry records are exactly many/f00 through many/f04, in that order, and that harness.validate(result) returns an empty list.
+- Test two checks the cursor. The last line's next value is {"skip": 5}. Running list with --root, --max-entries 5, --skip 5 and many gives exactly many/f05 through many/f09.
+- Before the change, test one fails, because the listing is not the sorted prefix. After the change, both tests pass.
+
+Out of scope, as later changes:
+- A directory with more names than the fixed cap in most_names is still truncated. A bound that is not a large fixed number needs its own decision.
+- Keeping memory flat for a very large directory, by streaming or by sorting in chunks instead of holding every name. The issue accepts the memory cost for now.
+- Any change to the standard library's list function or to any other tool.

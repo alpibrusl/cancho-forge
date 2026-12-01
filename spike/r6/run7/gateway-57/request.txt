@@ -1,0 +1,70 @@
+Stop the admin listener binding every interface, by binding it to the loopback address 127.0.0.1 only, for issue 57 (admin port: loopback by default, or authenticated). This is the first slice: a fixed loopback bind, with no setting, no authentication and no generator change.
+
+Today: in `src/gateway.cho`, the function `admin_listening` answers the admin listener with the call that binds every interface:
+
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+
+`tcp_listen` binds the wildcard address, so anyone who can reach the machine can read `/metrics`, `/healthz` and `/readyz`, which leak route names and counters. The file is at edition 6, which has no address-taking listen call.
+
+Facts:
+- Edition 9 adds tcp_listen_on(net, host, port, backlog, flags), the same as `tcp_listen` with a host given as a string literal holding an IPv4 address. It answers the same `Listening` under the same `net_in` label, and it is a name a file at edition 9 may use.
+- At edition 9, split(world) answers ten fields: io, ffi, fs, heap, args, net, clock, signals, exec, tty. The rule for a program that does not use exec and tty is to release them.
+- The plain listener and the TLS listener stay on `tcp_listen`. Only the admin listener changes.
+
+Change these in `src/gateway.cho`:
+
+1. The edition line. Replace
+```
+edition 6;
+```
+with
+```
+set edition 9
+```
+
+2. In `admin_listening`, replace
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+with
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+Keep the signature and the row [net_in("")] as they are. The net passed in is Net(""), so the bound is empty and the row does not change.
+
+3. In `main`, the split line gains the two new fields, and they are released with the others. Replace
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+with
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+This covers both the version branch and the serving path, because both come after these lines.
+
+Nothing else in `src/gateway.cho` changes.
+
+What must not change:
+- `plain_listening` and `tls_listening`, which keep `tcp_listen` and bind every interface.
+- The `serve`, `proxy.run` and `main` control flow, apart from the three edits above.
+- The deployment fields in `generated/deploy.cho`, which the builder may not touch, and `scripts/generate.py`.
+- Every other file's edition, and every existing test.
+- The admin response bodies and their keys in `src/metrics.cho`.
+
+The test to add is a script test at `tests/e2e/admin_loopback_test.py`, a new file under tests/. It imitates `tests/admin_test.py`, and it uses the same harness approach as the `Gateway` helper in `tests/proxy_test.py` with its admin option on. It starts a gateway whose deployment has an admin port, then:
+1. Runs ss -ltn and finds the listening socket on the admin port. It asserts the local address is `127.0.0.1:PORT`. If `ss` is not present, the test fails rather than skipping.
+2. Requests `/healthz` on the admin port over loopback and asserts status 200.
+
+Before the change, step 1 finds `0.0.0.0:PORT` and the test fails. After it, both steps pass. The test uses only loopback connections, so it runs inside the script sandbox.
+
+Out of scope, as later changes:
+- An `admin_bind` deployment setting that lets an operator choose the admin address.
+- Authentication on the admin port, using the API-key or JWT policy routes already have.
+- The generator's notice in its output when the admin port is exposed without authentication, and the matching `generated/deploy.cho` changes.
+- Documentation of the admin port in `README.md`, `docs/observability.md` and `cancho-industrial`'s known limits.
