@@ -557,5 +557,6 @@ Section 28's two inputs, as built. The person decided the next run is of this ch
   a person, and nothing is published or proposed without the person's word. It answers a question the benchmark cannot: whether the same
   pipeline does work no one has done yet. Eight of the nine benchmark issues are closed: their hand changes are the judge, and a run
   that only replays them contributes nothing to the repositories.
+* **The binaries**, built before the run from these branches at the compiler d44389e2: Forge and its seven workers from this branch (the repo_change worker reads the operator row, so it is rebuilt too; the harness's `WORKERS=` names them), and `cancho-build` from cancho-code's `r13-builder-inputs` at 6771540 (`TOOLS=`, with the pilot's `cancho-agent`). Forge does not yet pass the builder's new `--select-from` or `--allow-unchanged` (the retry is unchanged from R-12); only the two inputs above differ.
 * If the benchmark passes, the request writer is built into Forge (the slice after this design). If it fails, the numbers are recorded and
   what failed decides the next design; there is no R-14 of this one without the person's decision.

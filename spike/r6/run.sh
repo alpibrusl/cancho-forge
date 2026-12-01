@@ -7,7 +7,7 @@
 # R-13 (docs/request-writer.md section 29): SET=<file> names the issues (default set.tsv; a row whose hand is `-` has no hand check: the
 # live lane, judged by the audit only and then by a person); TOOLS=<dir> is the builder the scratch companies use (the operator file's
 # `tools`, default the pilot's); env/<repo>.md, when there, is the repository's test environment, shown to the writer and given to the
-# builder after the request (the operator file's `script_tests.env`)
+# builder after the request (the operator file's `script_tests.env`); WORKERS=<dir> is the workers directory (the operator file's `workers`), for a Forge whose workers changed
 set -u
 ask=${1:?ask}; key=${2:?key}; pilot=${3:?pilot}; forge=${4:?forge}; ceiling=${5:?ceiling}; out=${6:?out}; sel=${7:?cancho-build with --select-only}
 stdsrc=${8:?a cancho checkout}; stdrev=d44389e2   # R-10: the standard library's sources at the pinned compiler
@@ -195,6 +195,7 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
   # R-13: the test environment as the operator file's script_tests.env, and the builder under test
   if [ -f "$here/env/$repo.md" ]; then jq -c --arg r "$repo" --arg e "$here/env/$repo.md" 'if .repos[$r].script_tests then .repos[$r].script_tests.env = $e else . end' "$d/operator.json" > "$d/operator.json.t" && mv "$d/operator.json.t" "$d/operator.json"; fi
   if [ -n "${TOOLS:-}" ]; then jq -c --arg t "$TOOLS" '.tools = $t' "$d/operator.json" > "$d/operator.json.t" && mv "$d/operator.json.t" "$d/operator.json"; fi
+  if [ -n "${WORKERS:-}" ]; then jq -c --arg w "$WORKERS" '.workers = $w' "$d/operator.json" > "$d/operator.json.t" && mv "$d/operator.json.t" "$d/operator.json"; fi
   # R-11 (section 23): the derive step is the one that held at the base; the pilot's builds dev/*.cho, so a base without dev/ had none
   if [ ! -d "$d/checkout/dev" ]; then jq -c --arg r "$repo" 'del(.repos[$r].derive)' "$d/operator.json" > "$d/operator.json.t" && mv "$d/operator.json.t" "$d/operator.json"; fi
   # R-12 (section 26): the same request built twice, each by its own scratch company (co/ and co2/), each judged (judge.out, judge2.out)
