@@ -687,7 +687,7 @@ What each of section 32's inputs did, from the files:
    (`run9/gateway-57/judge.out`); no attempt read `/proc`.
 3. **A dictated test may be corrected: not used.** Gateway 68's request dictates the same wrong assertion as R-13 (`bytes.find(..,
    "Allow") < 0` against a head whose reason phrase is `Method Not Allowed`). In eight attempts across both builds the model kept the test
-   word for word (`run9/gateway-68/last-attempt-problem_test.cho`), though the task said it may correct it. Seeing that a test trapped,
+   word for word (`run9/gateway-68/last-attempt-problem_test.cho.txt`), though the task said it may correct it. Seeing that a test trapped,
    without the assertion, Haiku did not find the fault. No dictated test was corrected anywhere in the run, so there is no correction to
    judge.
 
