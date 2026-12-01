@@ -1,0 +1,58 @@
+Slice 1 of issue 69 (alpibrusl/cancho-tools): the replace tool must answer changed false and leave the file untouched when the replacement changes nothing. The other outcomes stay as they are.
+
+Today: in the function apply in tools/replace/replace.cho, the branch that runs when go is true computes the replacement and then writes it even when it equals the file's current content:
+
+```cancho
+                let result = atomic.replaced(heap, have, old, new);
+                borrow result as &r in {
+                    let content = buffer.bytes(r);
+                    buffer.drop(heap, next);
+                    next = atomic.sha256_hex(heap, content);
+                    let (lines, cut) = diff.hunks(heap, have, content, cli.nat(args, parsed, table, "max-diff-lines"));
+                    buffer.drop(heap, listed);
+                    listed = lines;
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+When the old and new text are the same, or when the old text occurs zero times and the expect count is 0, the content equals the current content. The code still replaces the file and then reports changed true. The write tool answers changed false in this case, and the reference says so for content the file already holds.
+
+Fix: in apply, write only when the content differs from the file's current content. Edit tools/replace/replace.cho as follows.
+
+Before:
+```cancho
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+After:
+```cancho
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else if !bytes.equal(content, have) {
+                        var failed_errno = 0;
+```
+
+Nothing else in that branch changes. When the content is unchanged, the outcome stays changed false with the replacement count found, the before and after hashes are equal, the diff is empty, and no temporary file is created. The exit code and the text line come from the existing code. The bytes field stays the length of the content.
+
+What must not change:
+- The if-sha256 guard, the count check that refuses a wrong count, and the already-applied branch, which runs before this code.
+- The dry-run path, which keeps its planned outcome.
+- The write path when the content differs: the temporary, the sync, the rename, the directory sync, and changed true.
+- The JSON shape of the replace document, the flag table, the rules list, the tools.toml ceiling, and the authority manifest. No new label or capability is needed.
+- The write tool, contract/atomic.cho, and every other tool.
+
+The test to add: tests/conformance/test_replace_unchanged.py, a new file under tests/. It imitates tests/conformance/test_write_create.py, which uses harness.Fixture() in setUp, fx.cleanup() in tearDown, and harness.run on the built replace binary with --root set to the fixture's root.
+
+The test has two cases, both on a file alpha.txt containing the text alpha:
+1. Record the file's inode with os.stat. Run replace with --root ROOT, --old alpha, --new alpha, on alpha.txt. Check that the exit status is 0, that data.changed is false, that before_sha256 equals after_sha256, that diff is empty, and that the file's bytes and inode are unchanged.
+2. On the same file, run replace with --root ROOT, --old "no such text", --new x, --expect 0, on alpha.txt. Check the same things.
+
+Before the fix both cases fail on changed being true. After the fix both pass.
+
+Out of scope: the rest of issue 69. It names the write tool's side of the same contract, which already answers changed false and is not part of this slice. Also out of scope: any change to the planned actions of a dry run on an unchanged file, and any new test of the diff shape.

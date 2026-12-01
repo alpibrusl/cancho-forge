@@ -1,0 +1,38 @@
+Add the Upgrade: websocket header to every 426 head that `response_challenge` writes, so the ws.version refusal (issue 67) names the protocol it requires. Slice 1 of 1.
+
+Today: in `src/problem.cho`, `response_challenge` writes the 426 head's extra header like this:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+It writes Sec-WebSocket-Version: 13 and no `Upgrade` header. RFC 9110 section 15.5.22 says a 426 response MUST carry an `Upgrade` header field naming the protocol required, so a client that reads only the status and the `Upgrade` header gets no answer. The status == 426 branch is the only place a 426 head gets extra headers, so the fix belongs there.
+
+Facts: out.put(out, at, s) appends the bytes of `s` at offset `at` and answers the new offset, or 0 - 1 if they do not fit. The `Content-Length` is computed from the body alone (`length` in `response_challenge`), so adding a head line does not change it.
+
+Exactly what to change:
+
+File `src/problem.cho`, in `response_challenge`, replace the 426 branch with:
+
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: a 426 names the protocol the client must switch to.
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+Nothing else in the file changes. The `Upgrade` line goes before `Sec-WebSocket-Version`, and both are followed by the existing `X-Request-Id` line.
+
+What must not change:
+- The Sec-WebSocket-Version: 13 line, its text and its place.
+- The output for every status other than 426: the `Retry-After`, `WWW-Authenticate`, `X-Request-Id`, `Connection` lines and the body are unchanged, so the exact-bytes tests in `tests/problem_test.cho` keep their expected values.
+- `reason`, `body`, `response`, `response_after` and the signature of `response_challenge`.
+
+The test to add: file `tests/problem_test.cho`, a new function `test_a_426_names_the_upgrade_it_requires` appended at the end of the file, imitating the existing function `test_a_429_names_when_to_come_back_and_no_other_response_does` in the same file. It opens region a, allocates `buf` of 512 bytes with alloc_slice[a](512, byte_of(0)), and calls problem.response(buf, 426, "ws.version", "1a-1f90-0000002a") to get `n`. It asserts that n > 0, that bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0, and that bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0. On the current code the first find answers -1, so the test fails before the change and passes after it.
+
+Out of scope: nothing else in issue 67. The issue asks only for the 426 that `ws.version` produces, and no other status is named.

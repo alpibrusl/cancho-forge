@@ -1,0 +1,26 @@
+Issue 37 of cancho-gateway, slice 1: in `well_formed_version` in src/framing.cho, replace the byte-by-byte comparison of the five bytes "HTTP/" with a call to bytes.equal from std.bytes. The enum migration of the tag function and the rule codes is left for later slices.
+
+Today: in src/framing.cho, `well_formed_version` ends with this return, which compares the five bytes "HTTP/" one int_of at a time:
+
+```
+    let v = src[end - 8..end];
+    return int_of(v[0]) == 'H' && int_of(v[1]) == 'T' && int_of(v[2]) == 'T' && int_of(v[3]) == 'P' && int_of(v[4]) == '/' && bytes.is_digit(int_of(v[5])) && int_of(v[6]) == '.' && bytes.is_digit(int_of(v[7]));
+```
+
+It is correct, but it spells out a byte-slice comparison that the library already provides. The file already imports std.bytes, and bytes.equal[&a, &b](x: &a [byte], y: &b [byte]) -> [] bool compares two byte slices.
+
+Facts: bytes.equal is in std.bytes and takes two slices of any borrows. v[0..5] is the first five bytes of the slice v, the same subslice form that src[end - 8..end] already uses.
+
+Exactly what to change: in src/framing.cho only, in well_formed_version, replace the return line above with:
+
+```
+    return bytes.equal(v[0..5], "HTTP/") && bytes.is_digit(int_of(v[5])) && int_of(v[6]) == '.' && bytes.is_digit(int_of(v[7]));
+```
+
+Keep the let v = src[end - 8..end]; line above it. Keep the function's signature, its counting of spaces and its loops unchanged. No other file changes. The edition stays edition 5;.
+
+What must not change: the result of the function for every input; the refusal tags and statuses, and every other function in src/framing.cho, which are untouched; the authority manifests under manifests/, whose diff must be empty (bytes.equal is pure, so the function's row stays empty); and the rule count and the head limit.
+
+Test: no new test is needed, since this is a refactor and must keep every test. The existing suites must stay green: the script tests/smuggling/run.py (its head cases, including the version cases, and its prefix and fuzz gates), and the existing framing tests. The build must pass.
+
+Out of scope, for later changes: turning the tag function and the rule codes into an enum with an exhaustive match (the issue's main point; it touches every caller of tag, judge and classify, and those files are not in this change); making rule values impossible to construct from an int; and any change to the wire tags or the authority manifests.

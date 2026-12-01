@@ -1,0 +1,39 @@
+Fix issue 67 in tools/list/list.cho (one slice: the paging of a sorted listing; the whole issue is this slice).
+
+Today: in tools/list/list.cho, function `walk` reads the names of one directory with a cap that depends on the page:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+std.dirs.list keeps the first names the kernel returns, up to the cap, and sorts only those. So a capped listing is not a prefix of the sorted listing, and paging with `next.skip` loses entries and repeats others. Example: a directory with 40 files f00 to f39, run with --max-entries 5, should print many/f00 to many/f04 and got many/f11, many/f16, many/f18, many/f20, many/f27. The header of the file promises a sorted, repeatable listing that --skip resumes, and that promise is broken here.
+
+Change: read every name of the directory, so the sort happens over all of them and the cap applies after it. In tools/list/list.cho, replace the two lines above with:
+
+```
+    // Every name of the directory, sorted, before the cap applies: the
+    // listing is then a prefix of the sorted order, and --skip resumes it.
+    let names = dirs.list(heap, dir, most_entries());
+```
+
+Leave the rest of `walk` as it is. The loop already counts `plan.skip` and `plan.most` against the sorted names, and dirs.truncated(n) still reports a directory with more names than the cap. This holds all names of one directory in memory at once; that is the accepted cost.
+
+What must not change:
+- The flags, their table (`flag_table`), the defaults, and the `most_entries` ceiling of 1000000.
+- The output: the NDJSON record shape, the text format, the `next` cursor and `truncated` values, and the error records.
+- tool(), `describe`, and the `guarantees` string, which still says deterministic and idempotent and does not claim bounded memory.
+- Every other function in the file, and the edition (leave edition 6; as it is).
+- tools.toml, manifests/, schemas/, and every file outside tools/list/ and tests/.
+
+The test to add: a new file tests/conformance/test_list_paging.py. It imitates tests/conformance/test_confinement.py: a unittest.TestCase class that uses harness.Fixture() in setUp and fx.cleanup() in tearDown, and harness.run("list", ...) to call the tool. Name the class ListPaging and the test `test_a_capped_page_is_the_sorted_order_cut`.
+
+It starts a Fixture, creates the directory fx.root / "many", and writes 40 empty files named f00 to f39 into it. Then it runs harness.run("list", "--root", str(fx.root), "--max-entries", "5", "many") and collects the `path` of each line whose type is "entry". It checks that the paths are exactly many/f00 to many/f04, in order.
+
+It then pages through the whole directory: it runs with --max-entries 5 and --skip 0, 5, 10, and so on up to 35, and checks that the concatenated paths equal the 40 names in sorted order, each exactly once. It also checks that the page starting at skip 35 is not truncated. Against the current code the first assertion fails, so the test fails before the change.
+
+Out of scope, as later changes:
+- A directory with more than 1000000 entries. With the cap at most_entries(), a listing of such a directory is still a prefix of its kernel order, not of its sorted order. That needs a streaming or on-disk sort, or a higher ceiling with a stated memory bound.
+- Any change to the memory guarantee or to the describe text about memory.
+- Changes to std.dirs itself, which the builder may not edit.

@@ -1,0 +1,62 @@
+Issue 57, first slice: the admin listener binds loopback only, at a fixed address with no setting. The plain and TLS listeners are unchanged. The `admin_bind` setting, authentication on the admin port, and the generator's "says so" output are later changes.
+
+Today: in `src/gateway.cho`, `admin_listening` binds every interface:
+
+```
+fn admin_listening[&n](net: &n Net("")) -> [net_in("")] Listening {
+    if deploy.admin_port() == 0 {
+        return Listening::Failed(0);
+    }
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+}
+```
+
+`tcp_listen` binds INADDR_ANY, so `/metrics`, `/healthz` and `/readyz` answer on every interface. The issue says they leak route names and counters.
+
+Facts: tcp_listen_on(net, host, port, backlog, flags) is the edition 9 builtin that binds one IPv4 address named by a string literal. It is absent before edition 9, so this file must move to edition 9. At edition 9, split(world) answers ten fields, so `main` must release the two new ones.
+
+Change these in `src/gateway.cho`:
+
+1. Replace the edition line:
+
+```
+edition 6;
+```
+with:
+```
+edition 9;
+```
+
+2. In `admin_listening`, replace the `tcp_listen` line:
+
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+with:
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+
+Leave the signature, the row [net_in("")], and the Failed(0) branch as they are.
+
+3. In `main`, replace the split line:
+
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+with:
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+
+No other line of `main` changes.
+
+What must not change: `plain_listening` and `tls_listening` keep `tcp_listen` and every address they bind; deploy.admin_port() and the generator stay as they are; `src/admin.cho`, `src/adminloop.cho`, `src/proxy.cho` and `src/shared.cho` are not edited; `generated/` and `manifests/` are not edited; the `serve` and `run` signatures stay as they are.
+
+The test to add: `tests/admin_bind_test.py`, a script test imitating `tests/admin_test.py`. It starts a gateway with an admin port through the helper (P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(), admin=True)), and checks that the admin port answers a GET /healthz request on 127.0.0.1 with status 200. It then checks that the gateway's access log and output are unchanged, and it exits 1 if any case fails. This case passes both before and after the change, so the test does not by itself prove the bind address. The builder must make it fail before the change by also checking that the admin port is refused on the machine's non-loopback address, found by a UDP socket connect that sends nothing. The sandbox allows only loopback, so the builder must treat a refused non-loopback connect as the expected result and print the case as SKIPPED where no such address exists.
+
+Out of scope: an `admin_bind` setting in the deployment file and generator; authentication or API-key/JWT policy on the admin port; the generator's output that says the admin port is exposed unauthenticated; the README and the `cancho-industrial` known-limits text; the cancho compiler's listen API beyond `tcp_listen_on`.

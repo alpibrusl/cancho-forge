@@ -1,0 +1,65 @@
+Fix issue 68, one slice: with --count-lines, the cursor (next) and eof are wrong. Change the function `read_lines` in tools/peek/peek.cho, and add a conformance test in tests/conformance/test_peek_count_lines.py that imitates tests/conformance/test_schema.py.
+
+Today: in the function `read_lines` in tools/peek/peek.cho, next is set only by the bounded-range stop. That stop is skipped when count_all is true, so with --count-lines the loop reads to the end of the file. The end branch then sets eof true unconditionally. So --lines 2:3 --count-lines on a five-line file answers eof true and next null, where eof false and next {"line": 4} are expected, the same cursor as without the flag. With --lines 1:5 --max-bytes 3 --count-lines, truncated is true and next is 4, but eof is also true, which is wrong: the range was cut short, not finished.
+
+Edits, all in tools/peek/peek.cho, in the function read_lines.
+
+Edit 1. Add a flag beside the existing past flag. Before:
+```
+    var past = false;
+```
+After:
+```
+    var past = false;
+    var watch = false;
+```
+
+Edit 2. In the branch for the end of the file, eof is true only when no line follows the range. Change the first occurrence only, the one directly after } else if status == lines.done() {. Before:
+```
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+```
+After:
+```
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+```
+Do not change the second eof: true, inside the lookahead branch (if more == lines.done()).
+
+Edit 3. When a line is read and the previous line was the last line of the range under --count-lines, this line is the cursor. Insert the following before the line let wanted = n >= from && (to < 0 || n <= to) && !past;:
+```
+            if watch {
+                watch = false;
+                if !s.truncated {
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                }
+            }
+```
+
+Edit 4. Arm the watch on the last line of the range when counting. Before:
+```
+            } else if past && !count_all {
+                going = false;
+            }
+```
+After:
+```
+            } else if to >= 0 && n == to && count_all {
+                watch = true;
+            } else if past && !count_all {
+                going = false;
+            }
+```
+
+Behaviour that must come out: with --count-lines and a bounded range that ends before the file's last line, next is the first line after the range, eof is false, and total_lines is the full count. With --count-lines and a range that reaches the file's last line, next is null and eof is true. With a budget stop, truncated is true, next is the first line not returned, and eof is false.
+
+What must not change: every answer without --count-lines, byte for byte (the stop branch, the lookahead and the past handling are not touched); the text format; the flag table; the file contract/lines.cho; every other tool; the schema peek.v1.
+
+The test to add: tests/conformance/test_peek_count_lines.py, imitating tests/conformance/test_schema.py. It imports harness, uses harness.Fixture() in setUp and cleanup() in tearDown, runs harness.run("peek", ..., cwd=...) and reads the one-line document with .doc(). The answer's fields are under "data". The working directory is fx.root. Write a file five.txt holding a newline-separated a, b, c, d, e with a final newline, using fx.path("five.txt").write_bytes(...). Two tests:
+
+1. peek --lines 2:3 --count-lines five.txt must give eof false, next equal to {"line": 4}, total_lines 5, and truncated false.
+2. peek --lines 1:5 --max-bytes 3 --count-lines five.txt must give truncated true, next equal to {"line": 4}, eof false, and total_lines 5.
+
+Both fail on the current code.
+
+Out of scope: the rest of issue 68 is complete with this slice, since the report names only the cursor and eof. Later changes: a conformance test that --count-lines agrees with the no-flag cursor for every range shape in the shared corpus, and any change to how total_lines is counted.

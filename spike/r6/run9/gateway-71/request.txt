@@ -1,0 +1,57 @@
+1. Store one byte more of the request path in the client's meta record, so the access log can see that a path is longer than 128 bytes and write `path_truncated`, in `src/proxy.cho` in `head_ready`. The rest of issue 71 is out of scope (see 7).
+
+2. Today: `head_ready` in `src/proxy.cho` stores at most 128 bytes of the path:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+`meta_put` keeps only the first `cap` bytes, so the log's meta_get(core, k, 124, 3) never returns more than 128 bytes. `accesslog.line_full` cuts at 128 input bytes and writes `"path_truncated":true` only when used < len(path). A 129-byte path therefore arrives as 128 bytes, used == len(path), and the key is never written. The unit test of the line passes only because it calls `line_full` with a 129-byte path directly. The record layout in `src/shared.cho` leaves no room for the one extra byte, because the WebSocket accept value starts at 252, inside the path's new end:
+
+```
+pub fn ws_accept_at() -> [] int {
+    return 252;
+}
+```
+
+The path field is at 124 and is 129 bytes long after the change, so it ends at 253. The accept value needs to start at 256 instead. Its 28 bytes then run 256 to 284, inside meta_size() (288).
+
+3. Facts: `meta_put` writes the length as a byte, so a cap of 129 is safe. `k_accept` in `src/wstunnel.cho` computes its offset from ws_accept_at(), so moving the constant moves every reader of the accept value.
+
+4. Exactly what to change:
+
+In `src/shared.cho`, `ws_accept_at` returns 256 instead of 252:
+
+```
+pub fn ws_accept_at() -> [] int {
+    return 256;
+}
+```
+
+Its comment changes "252 bytes of the request's record" to "256 bytes of the request's record".
+
+In `src/proxy.cho`, `head_ready` stores 129 bytes of the path:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+becomes
+
+```
+shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+```
+
+Add a comment above that line: the 129th byte is only there to show the access log that the path is longer than its 128-byte cut. In the header comment of `src/proxy.cho` that describes the client's meta record, change "the path up to `?` (128 at 124)" to "(129 at 124)".
+
+Add the test file `tests/e2e/accesslog_path_truncated.py`.
+
+5. What must not change: `accesslog.line_full` and `accesslog.line_as`, their signatures and their output for paths of 128 bytes or fewer. The 256-byte output cap and the 784-byte line bound. The `ws_accept_at` value must still lie inside meta_size(). The authority manifests and the set of capabilities. No file outside `src/` and `tests/` changes, and no set edition line changes.
+
+6. The test: `tests/e2e/accesslog_path_truncated.py`, imitating the end-to-end cases of `tests/proxy_test.py`, using the helpers the environment gives: `P.Upstream`, `P.Gateway` with `admin` off, `P.request`, gw.log_lines(), gw.stop(), and the main() shape with the `ok` accumulator. It starts one gateway and makes two requests, each on a fresh connection:
+   - GET /echo/ followed by 123 `a` bytes, then a space and `HTTP/1.1` with a `Host` header. The case passes if the answer's status line is 200 and the access-log line for that request has `"path":"/echo/` followed by 122 `a` bytes (128 bytes in all) and `"path_truncated":true`.
+   - GET /echo/ followed by 122 `a` bytes (a 128-byte path). The case passes if the answer is 200 and the log line has the same 128-byte path with no `path_truncated` key.
+   
+   Before the change the first case fails (the key is absent) and the second passes. The script prints one line per case and exits 1 if either fails.
+
+7. Out of scope: the other half of the issue, a gate that checks the path's length and its `path_truncated` key in the end-to-end suite `tests/proxy_test.py`, which was not changed here. Also out of scope: the 256-byte output cap on escaped paths, which the access log already handles and which this change does not touch.
