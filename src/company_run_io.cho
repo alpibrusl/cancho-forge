@@ -222,6 +222,54 @@ pub fn record_spend[&h, &f, &i, &j, &n, &e](heap: &!h Heap, fs: &f Fs(""), io: &
     return (code, next);
 }
 
+pub fn rule_script_env_unreadable() -> [] &static [byte] {
+    return "script-env-unreadable";
+}
+
+// `<evdir>/change.txt` with the environment at `path` appended; 0, or 1 when the file is not there, not a regular file (a link is not
+// followed), over the cap, or not text. No path (""): nothing to do.
+pub fn append_env[&h, &f, &p, &e](heap: &!h Heap, fs: &f Fs(""), path: &p [byte], evdir: &e [byte]) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
+    if len(path) == 0 {
+        return 0;
+    }
+    var cut = len(path) - 1;
+    while cut > 0 && int_of(path[cut]) != 47 {
+        cut = cut - 1;
+    }
+    var dir = path[0..cut];
+    if cut == 0 {
+        dir = path[0..1];
+    }
+    let (text, why) = company_files.read_artifact(heap, fs, dir, path[cut + 1..len(path)]);
+    var rc = 1;
+    borrow text as &tb in {
+        if why == 0 && repo_row.env_text_ok(buffer.bytes(tb)) {
+            let (request, rwhy) = company_files.read_artifact(heap, fs, evdir, "change.txt");
+            if rwhy == 0 {
+                var whole = buffer.empty(heap, 1);
+                borrow request as &qb in {
+                    buffer.drop(heap, whole);
+                    whole = repo_row.with_env(heap, buffer.bytes(qb), buffer.bytes(tb));
+                }
+                let cpath = glue(heap, evdir, "/change.txt");
+                borrow cpath as &cp in {
+                    borrow whole as &wb in {
+                        rc = write_file(fs, buffer.bytes(cp), buffer.bytes(wb));
+                    }
+                }
+                buffer.drop(heap, cpath);
+                buffer.drop(heap, whole);
+            }
+            buffer.drop(heap, request);
+        }
+    }
+    buffer.drop(heap, text);
+    if rc != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // The step's `input`, decoded, written to `<dir><name>` (`name` begins with `/`; a `repo.change` step's request text is `change.txt` in
 // its execution directory).
 pub fn write_decoded[&h, &f, &m, &w, &z](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, step: company_manifest.Step, stepdir: &w [byte], name: &z [byte]) -> [heap, fs_write(""), file_write] int {

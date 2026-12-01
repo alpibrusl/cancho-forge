@@ -1,0 +1,45 @@
+Issue 68, the whole of it, in the peek tool (tools/peek/peek.cho): with the count-lines flag, the function `read_lines` runs to the end of the file and then reports eof true even when the requested range stopped early, so the cursor (the next field) is lost. The end-of-file branch must decide eof and next the way the non-counting path already does.
+
+Today: in `read_lines`, the flag count_all skips the code that sets the cursor when the range ends (the test to >= 0 && n >= to && !count_all), so with the flag the loop runs until lines.done(). The done branch then sets eof true unconditionally and leaves next as it was:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+        } else {
+```
+
+Result: peek --lines 2:3 --count-lines on a five-line file answers eof true with next null, where the same call without the flag answers eof false with next {"line": 4}. With --lines 1:5 --max-bytes 3 --count-lines the answer says truncated true and next {"line": 4} together with eof true, which contradicts itself. The bug is the unconditional eof true. The counting itself is right and stays.
+
+Exactly what to change: in the peek tool's source file (tools/peek/peek.cho), in the function `read_lines`, replace the done branch above with the following. Nothing else in the function changes.
+
+```
+        } else if status == lines.done() {
+            var total_now = 0;
+            borrow r as &rr in {
+                total_now = lines.number(rr);
+            }
+            // Counting reads to the end, so the range's own end is decided here.
+            // A line past the range end means the cursor is the range end plus one
+            // and the file is not at its end; a budget stop keeps the cursor it has.
+            var eof_now = true;
+            var next_now = s.next;
+            if !s.truncated && to >= 0 && total_now > to {
+                eof_now = false;
+                next_now = to + 1;
+            }
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: eof_now, truncated: s.truncated, next: next_now, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+        } else {
+```
+
+Nothing else in the peek tool's source file changes. Do not write an edition line in its section; the edition stays as it is.
+
+What must not change: the answer of every peek call without the count-lines flag (the non-counting branch, including the peek that sets next and eof when the range ends); the budget logic (the past flag, truncated, and next set to the first line not returned); the total_lines value with the count-lines flag; the flag table; the bytes path; and every other file under tools, contract and generated.
+
+The test to add: a new file at tests/conformance/test_count_lines.py, imitating `tests/conformance/test_operands.py` (a unittest class that uses harness, creates harness.Fixture() in setUp, calls cleanup() in tearDown, and runs harness.run("peek", ...) with cwd set to the fixture's root). It writes the bytes a, newline, b, newline, c, newline, d, newline, e, newline to a file named five.txt in the fixture root, then runs two checks, reading each answer with .doc()["data"]:
+1. peek --lines 2:3 --count-lines five.txt answers exit status 0, eof false, next equal to {"line": 4}, total_lines equal to 5, and truncated false.
+2. peek --lines 1:5 --max-bytes 3 --count-lines five.txt answers truncated true, eof false, next equal to {"line": 4}, and total_lines equal to 5.
+Each check also runs harness.validate(result) and asserts that it returns an empty list. Both checks fail on the current code, where eof is true.
+
+Out of scope: nothing else from issue 68 is in this change. The matching checks for lines without the count-lines flag, the text format, the bytes path, and any other peek flag are later changes, if they are needed at all.

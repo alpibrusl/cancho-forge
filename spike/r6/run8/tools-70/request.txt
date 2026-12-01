@@ -1,0 +1,44 @@
+Fix the repair of limit.line-too-long so that `--max-line-bytes=N` (one argument) gets the same retry as --max-line-bytes N (two arguments), slice 1 of issue 70 (the issue's only defect).
+
+Today: in the file contract/limit.cho, the function too_long decides the repair with these branches:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+When the flag is written `--max-line-bytes=100`, the flag is given (at >= 0) but its value does not start its argument, so cli.value_is_whole is false. Neither branch matches, and the final else answers `repair_none` with "the longest line is longer than the ceiling this tool can hold". That reason is false: the longest line (5006 bytes) is under the ceiling (16777216). Example: seek --root R --max-line-bytes=100 gamma long.txt, longest line 5006 bytes, expected a retry with --max-line-bytes=5006, got repair none.
+
+Facts from the code shown: cli.value_index returns the argument index of the flag's value, which for the `=` form is the same argument as the flag itself. fail.retry_replacing(heap, w, args, at, replacement) replaces argument `at` with `replacement` and writes the whole retry. buffer.append, buffer.empty, buffer.bytes and buffer.drop are already used in this file.
+
+What to change: contract/limit.cho only. In too_long, insert a branch between the existing first branch and the at < 0 branch, so the chain reads:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at >= 0 {
+        var same = buffer.append(heap, buffer.empty(heap, 40), "--max-line-bytes=");
+        borrow n as &r in {
+            same = buffer.append(heap, same, buffer.bytes(r));
+        }
+        borrow same as &s in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(s));
+        }
+        buffer.drop(heap, same);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+The rest of the function stays as it is. The at < 0 branch and the final else are unchanged.
+
+What must not change: the spaced form --max-line-bytes N still gets the retry it gets today, with only the number replaced; the at < 0 branch (flag absent, the retry adds it) keeps its behaviour; the final else keeps its reason for a line longer than the ceiling; the `detail` object and the path, lines, first_line, longest and limit keys keep their order and content; no repair widens authority (no --root, write flag or --create is added); the public signatures in contract/limit.cho do not change; no other file changes.
+
+The test to add: a new file tests/conformance/test_line_limit_equals.py, imitating tests/conformance/test_io_hints.py for its structure (a unittest class using harness). It uses harness.Fixture() for a scratch root with a file long.txt whose one line is 5006 bytes, followed by a newline, and a file that does not hold a line over 5006. It runs build/seek with the arguments `--root`, the root directory, `--max-line-bytes=100`, `gamma`, `long.txt`, through harness.run. It checks that the result's first rule is limit.line-too-long, that the repair kind is retry, and that the repair's argv equals the same invocation with `--max-line-bytes=100` replaced by `--max-line-bytes=5006`. It also checks that harness.validate passes. It fails before the change because the repair is none.
+
+Out of scope, for later changes: the same ceiling wording for other tools' flags; the `-m` short forms, which these tools do not take; the other seeds of the issue's read-through, which the issue does not list; any change to the ceiling or to lines.cho.
+
+=== (reply above is the only output) ===

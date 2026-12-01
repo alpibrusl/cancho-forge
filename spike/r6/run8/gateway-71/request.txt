@@ -1,0 +1,63 @@
+Fix issue 71 in full: the access log never writes `path_truncated` for a path longer than 128 bytes, because the request head keeps only 128 bytes of the path and the log cannot tell that the path was longer.
+
+Today: in `src/proxy.cho`, `head_ready` stores the path with a cap of 128 bytes:
+
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+So `accesslog.line_full` always receives a path of at most 128 bytes. Its check if used < len(path) can therefore never be true for a long path, and the key is absent. `docs/observability.md` section 2 requires that a path cut at 128 input bytes, or at 256 escaped output bytes, is followed by `"path_truncated":true`. The unit test of the line builder passes only because it calls the function directly with the full path. The end-to-end test sends a 400-byte path and checks only its length.
+
+The fix is to record the full path length in client slot field 44, which no shown code uses (`session_begin` in `src/shared.cho` already clears fields 40 to 47), and pass it to the line builder. `line_full` keeps its signature and its output for every existing caller.
+
+Edits:
+
+1. `src/proxy.cho`, in `head_ready`, directly after the line that stores the path:
+
+Before:
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+After:
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+    // The full length of the path, which the access log needs to say it was cut (docs/observability.md section 2).
+    st[p + 44] = len(http.path(view, tb));
+```
+
+2. `src/accesslog.cho`: add a new function `line_cut` with the same parameters as `line_full`, plus a final parameter path_total: int. Its body is the body of `line_full` with one change: if used < len(path) becomes if used < path_total. Then make `line_full` delegate to it:
+
+```
+pub fn line_full[&o, &i, &m, &p, &r, &u, &l, &y](out: &!o [byte], t: int, id: &i [byte], method: &m [byte], path: &p [byte], route: &r [byte], upstream: &u [byte], status: int, rule: &l [byte], outcome: int, ms: int, upstream_ms: int, bytes_in: int, bytes_out: int, secure: bool, upgrade: bool, identity: &y [byte], ws_close: int) -> [] int {
+    return line_cut(out, t, id, method, path, route, upstream, status, rule, outcome, ms, upstream_ms, bytes_in, bytes_out, secure, upgrade, identity, ws_close, len(path));
+}
+```
+
+`line_full` keeps its doc comment. Its body moves into `line_cut`, whose doc comment says: `path_total` is the length of the whole path, of which `path` is the first 128 bytes or fewer, and `path_truncated` is written when the output used fewer bytes than `path_total`.
+
+3. `src/shared.cho`, in `log_end`: the call to `accesslog.line_full` becomes a call to `accesslog.line_cut`, with st[p + 44] appended as its last argument. Nothing else in `log_end` changes.
+
+Before (the end of the call):
+```
+identity, ws_close);
+```
+After:
+```
+identity, ws_close, st[p + 44]);
+```
+and the name is accesslog.line_cut( instead of accesslog.line_full(.
+
+What must not change:
+- The signature and output of `line_full` for every caller other than `log_end`.
+- The path cut at 128 input bytes and at 256 escaped output bytes.
+- The 768-byte line bound (`max_line`).
+- The meta layout (the path stays at 124 with its length at 3) and the stride of 48.
+- Every other field of the client slot.
+- The edition line of each file: `src/proxy.cho` edition 6, `src/shared.cho` edition 5, `src/accesslog.cho` edition 5.
+
+The test to add:
+- Path: `tests/e2e/accesslog_long_path.py`.
+- Imitates: `tests/proxy_test.py`, for its import of the helper module, its `Gateway`, `Upstream` and `request` use, and its one-line-per-case output.
+- It starts one upstream and one gateway. Case 1 sends GET /echo/ followed by 123 `a`, with HTTP/1.1 and a Host header, and expects 200. It then reads the access-log line for that request and checks that `path` is `/echo/` followed by 122 `a` (128 bytes), and that the line has `path_truncated` set to true. Case 2 sends a path of exactly 128 bytes (`/echo/` followed by 122 `a`) and checks that its line has no `path_truncated` key and the full path. The test exits 1 if either case fails. Before the change, case 1 fails, because the key is absent.
+
+Out of scope: the rest of the issue, which is the existing end-to-end test that checks only the length of a 400-byte path. Strengthening it is a later change.

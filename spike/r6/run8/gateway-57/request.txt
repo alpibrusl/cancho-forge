@@ -1,0 +1,71 @@
+Bind the admin listener to the loopback address 127.0.0.1 only, so `/metrics`, `/healthz` and `/readyz` are no longer reachable from other machines. This is slice 1 of issue 57. The plain and TLS listeners keep binding every interface. An `admin_bind` setting, authentication on the admin port, generator output and documentation are later slices.
+
+Today: in `src/gateway.cho`, the file declares edition 6;, and `admin_listening` binds every interface:
+
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+
+`tcp_listen` binds INADDR_ANY, so the admin port answers on every interface of the machine, and it has no authentication. The metrics and health routes leak route names and counters to anyone who can reach the machine.
+
+Facts the builder cannot find alone:
+- Edition 9 adds tcp_listen_on(net, host, port, backlog, flags) -> [net_in(bound)] Listening. `host` must be a string literal holding a dotted-quad IPv4 address. It answers the same `Listening` as `tcp_listen`. Its row is the bound of the `Net`, so the unnarrowed Net("") in `admin_listening` keeps the row [net_in("")] as it is now.
+- At edition 9, split(world) answers ten fields: io, ffi, fs, heap, args, net, clock, signals, exec, tty. `exec` and `tty` must be released in `main` because the program does not use them.
+- The sandbox allows loopback only, so a test cannot reach the port from a non-loopback address. The test checks the listening socket's local address instead.
+
+Exactly what to change, all in `src/gateway.cho`:
+
+1. Change the edition line:
+```
+edition 6;
+```
+to
+```
+edition 9;
+```
+
+2. In `admin_listening`, replace the body's `tcp_listen` call. The function becomes:
+```
+fn admin_listening[&n](net: &n Net("")) -> [net_in("")] Listening {
+    if deploy.admin_port() == 0 {
+        return Listening::Failed(0);
+    }
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+}
+```
+Keep the comment above it. Add one sentence to it saying the admin listener binds loopback only.
+
+3. In `main`, the split must take ten fields and release the two new ones. Replace
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+with
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+No other line in `main` changes.
+
+No other file changes. The new test is a new file under tests/e2e/ (see below).
+
+What must not change:
+- `plain_listening` and `tls_listening` keep `tcp_listen` and bind every interface.
+- `serve`, `claim_signals`, `listen_failed`, `version` output and every exit status stay as they are.
+- The Failed(0) answer for a deployment with no admin port stays.
+- `generated/deploy.cho`, `scripts/generate.py`, the deployment files and the documentation do not change.
+- No other `src/` file changes edition.
+
+The test to add: `tests/e2e/admin_loopback_test.py`. It imitates `tests/e2e/path_truncated_test.py`, using the import and main() shape the environment describes.
+- It starts a gateway with up = P.Upstream(P.free_port()) and gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(), admin=True).
+- Case 1: it reads `/proc/net/tcp`. Each line has the fields sl local_address rem_address st ..., where `local_address` is `HEXIP:HEXPORT`. It finds the line whose port field equals "%04X" % gw.admin and whose state field is `0A` (LISTEN). The case passes only if the address field is `0100007F`, which is 127.0.0.1 in little-endian hex. Before the change the address is `00000000`, so the case fails.
+- Case 2: it opens a TCP connection to `127.0.0.1` on `gw.admin` and checks that it succeeds. This case passes before and after the change, and guards against a change that stops the listener altogether.
+- It prints one line per case, calls gw.stop() and sets up.stop = True in a `finally`, and exits 1 if any case failed.
+
+Out of scope, for later changes:
+- The `admin_bind` deployment setting, and the generator that writes it and warns when an admin port is exposed unauthenticated (`scripts/generate.py`, `generated/deploy.cho`).
+- Authentication on the admin port (the API-key or JWT policy a route can have).
+- Documentation of the admin listener's bind address in `README.md` and `docs/observability.md`.
+- Any change to `plain_listening` or `tls_listening`.

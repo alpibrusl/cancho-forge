@@ -1,0 +1,64 @@
+Stop `rewrite_response` from dropping `Transfer-Encoding` or `Content-Length` when the upstream's `Connection` header names them (cancho-gateway issue 66, the whole issue as one change: the response head keeps its framing headers, and the request side is unchanged).
+
+Today: `copy_headers` in src/forward.cho is the only code that copies the upstream's headers into the response head. Its loop has this condition:
+
+```
+        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+`named_by_connection` is true for any header a `Connection` value lists. So for the upstream head HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n, the `Transfer-Encoding` line is dropped, and `rewrite_response` then relays the chunked body bytes as they were framed. The client gets no framing header. The same happens to Content-Length: 5 with Connection: close, content-length. The body is still relayed exactly as the upstream framed it, so the head must keep the header that frames it. The request side already refuses a `Connection` that names a framing header (`rewrite_with`); that refusal stays as it is.
+
+Edit src/forward.cho, in `copy_headers` only. Replace this line:
+
+```
+        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+with:
+
+```
+        let name = name_of(src, table, i);
+        if !hop_by_hop(name) && (!named_by_connection(src, table, count, i) || is(name, "transfer-encoding") || is(name, "content-length")) && !is(name, "x-request-id") {
+```
+
+The body of the `if` is unchanged. Update the comment above `copy_headers` only to say that `Transfer-Encoding` and `Content-Length` are kept whatever a `Connection` header names, because they frame the body the gateway relays.
+
+Edit tests/forward_test.cho: append these two test functions at the end of the file. They imitate `test_the_response_head_loses_hop_by_hop_headers_and_closes`, which uses response.slots(16), `response.parse`, and `forward.rewrite_response` on a head sliced to `head`.
+
+```
+fn test_a_response_head_keeps_transfer_encoding_when_connection_names_it() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
+        let head = response.parse(resp, table);
+        test.assert(head > 0);
+        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
+        let want = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
+        test.assert_eq(n, len(want));
+        test.assert(bytes.equal(out[0..n], want));
+    }
+    return 0;
+}
+
+fn test_a_response_head_keeps_content_length_when_connection_names_it() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
+        let head = response.parse(resp, table);
+        test.assert(head > 0);
+        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
+        let want = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
+        test.assert_eq(n, len(want));
+        test.assert(bytes.equal(out[0..n], want));
+    }
+    return 0;
+}
+```
+
+Both tests fail on the current code, because the framing line is missing from the output, and pass after the edit.
+
+What must not change: the request-side refusal in `rewrite_with` and `connection_lists`; the `hop_by_hop` list; the rule that every other header a `Connection` header names is dropped (the existing `test_headers_named_by_connection_are_dropped` must still pass); `rewrite_response`'s own `Via`, `X-Request-Id` and Connection: close lines; the return values (length, or 0 - 1 when the head does not fit); the edition of src/forward.cho, which stays 5; and every other file.
+
+Out of scope: refusing such a head instead of keeping the header (the issue allows either, and this change takes the keep option); any change to the request side; the `Connection` handling of the upgrade path in `rewrite_upgrade`; any new test script in tests/e2e/.

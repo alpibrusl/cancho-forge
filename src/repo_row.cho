@@ -1,6 +1,7 @@
 edition 9;
 module forge.repo_row;
 
+import std.buffer;
 import std.bytes;
 import std.json;
 import forge.authority_task;
@@ -476,7 +477,7 @@ fn pins_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
 // ---- script tests (docs/company.md section 29; cancho-code docs/repo-patch.md, "Script tests") ------------------------------------------
 //
 //   "script_tests": { "dir": "tests/conformance", "command": "python3 -m unittest discover -s tests/conformance -p $SCRIPT_NAME",
-//                     "show": ["tests/conformance/harness.py"] }
+//                     "show": ["tests/conformance/harness.py"], "env": "/abs/path/of/the/operator's/notes.md" }
 //
 // A repository whose programs are proven by scripts: a change may add or replace a script of `dir`, and the gate runs it with `command`
 // on the changed tree (it must pass) and, for a bug, on the base (it must fail). The command is the OPERATOR's: it is run by the shell
@@ -549,8 +550,95 @@ pub fn script_shown_ok[&p, &d](show: &p [byte], dir: &d [byte]) -> [] bool {
     return ok && (len(show) == 0 || int_of(show[len(show) - 1]) != 32);
 }
 
+// `env` (docs/company.md section 29, docs/request-writer.md section 29): the absolute path of an operator's file saying what a script test
+// of this repository may assume (the variables the command sets, which programs exist, how the repository's helpers start them). Forge
+// appends it to every build's request for the repository. A plain absolute path: no `..` or `.` part, no empty part, no space.
+pub fn script_env_ok[&p](path: &p [byte]) -> [] bool {
+    let n = len(path);
+    if n < 2 || n > 512 || int_of(path[0]) != 47 || int_of(path[n - 1]) == 47 {
+        return false;
+    }
+    var i = 0;
+    var start = 1;
+    var ok = true;
+    while i < n {
+        let c = int_of(path[i]);
+        if c < 33 || c > 126 {
+            ok = false;
+        }
+        if i > 0 && c == 47 {
+            let part = path[start..i];
+            if len(part) == 0 || bytes.equal(part, ".") || bytes.equal(part, "..") {
+                ok = false;
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    let last = path[start..n];
+    return ok && !bytes.equal(last, ".") && !bytes.equal(last, "..");
+}
+
+// The `env` of a row's script tests, or "" when it has none.
+pub fn script_env[&s, &t](src: &s [byte], tp: &t [int], row: int) -> [] &s [byte] {
+    let scripts = json.get(src, tp, row, "script_tests");
+    if scripts < 0 || !json.is_object(tp, scripts) {
+        return src[0..0];
+    }
+    let env = json.get(src, tp, scripts, "env");
+    if env < 0 || !plain(tp, env) {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, env);
+}
+
+// The script tests' environment (`script_tests.env`, docs/company.md section 29): its text is 1 to 8192 bytes of text (tab, line feeds,
+// printable ASCII, or UTF-8's high bytes), and goes after the request under a heading of its own.
+pub fn env_cap() -> [] int {
+    return 8192;
+}
+
+pub fn env_text_ok[&t](text: &t [byte]) -> [] bool {
+    let n = len(text);
+    if n < 1 || n > env_cap() {
+        return false;
+    }
+    var i = 0;
+    var ok = true;
+    while i < n {
+        let c = int_of(text[i]);
+        if c < 32 && c != 9 && c != 10 && c != 13 || c == 127 {
+            ok = false;
+        }
+        i = i + 1;
+    }
+    return ok;
+}
+
+pub fn env_heading() -> [] &static [byte] {
+    return "## The test environment (the operator's, for every change to this repository)";
+}
+
+// The request with the environment after it: the request, a blank line, the heading, a blank line, the text, ending in a newline.
+pub fn with_env[&h, &q, &t](heap: &!h Heap, request: &q [byte], text: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, len(request) + len(text) + 128), request);
+    if len(request) > 0 && int_of(request[len(request) - 1]) != 10 {
+        b = buffer.append(heap, b, "\n");
+    }
+    b = buffer.append(heap, buffer.append(heap, buffer.append(heap, b, "\n"), env_heading()), "\n\n");
+    b = buffer.append(heap, b, text);
+    if int_of(text[len(text) - 1]) != 10 {
+        b = buffer.append(heap, b, "\n");
+    }
+    return b;
+}
+
 fn script_tests_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
-    if !json.is_object(tp, node) || !keys_ok(src, tp, node, " dir command show ") {
+    if !json.is_object(tp, node) || !keys_ok(src, tp, node, " dir command show env ") {
+        return false;
+    }
+    let env = json.get(src, tp, node, "env");
+    if env >= 0 && (!plain(tp, env) || !script_env_ok(json.string_view(src, tp, env))) {
         return false;
     }
     let dir = json.get(src, tp, node, "dir");
@@ -708,7 +796,7 @@ fn row_reason[&s, &t](src: &s [byte], tp: &t [int], row: int) -> [] &static [byt
     }
     let scripts = json.get(src, tp, row, "script_tests");
     if scripts >= 0 && !script_tests_ok(src, tp, scripts) {
-        return "repos: script_tests is not {dir: a path under tests/, command: 1 to 512 printable bytes with no quote and no backslash, show?: up to 8 paths under dir}";
+        return "repos: script_tests is not {dir: a path under tests/, command: 1 to 512 printable bytes with no quote and no backslash, show?: up to 8 paths under dir, env?: an absolute path}";
     }
     let derive = json.get(src, tp, row, "derive");
     if derive >= 0 && !derive_ok(src, tp, derive) {
