@@ -1,0 +1,68 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-12-02 17:51:09
++++ tree/contract/limit.cho	2026-12-02 17:51:33
+@@ -51,6 +51,16 @@
+         borrow n as &r in {
+             w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+         }
++    } else if l.longest <= ceiling && at >= 0 {
++        var spelled = buffer.empty(heap, 32);
++        spelled = buffer.append(heap, spelled, "--max-line-bytes=");
++        borrow n as &r in {
++            spelled = buffer.append(heap, spelled, buffer.bytes(r));
++        }
++        borrow spelled as &x in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(x));
++        }
++        buffer.drop(heap, spelled);
+     } else if l.longest <= ceiling && at < 0 {
+         var o = fail.retry_open(heap, w);
+         var i = 0;
+diff -ruN base/tests/conformance/test_max_line_bytes_equals.py tree/tests/conformance/test_max_line_bytes_equals.py
+--- base/tests/conformance/test_max_line_bytes_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_max_line_bytes_equals.py	2026-12-02 17:51:33
+@@ -0,0 +1,44 @@
++"""limit.line-too-long repairs `--max-line-bytes=N` as it repairs `--max-line-bytes N` (issue 70).
++
++The spaced form already gets a retry repair that replaces the value. The `=` form used to get `repair: none`, although the
++ceiling is not the reason: the repair must be a retry whose argv carries the raised number and not the old one.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++LONG = b"g" * 5000 + b" gamma\n"
++
++
++class MaxLineBytesEquals(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.fx.path("long.txt").write_bytes(LONG + b"short\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def check_repair(self, r):
++        self.assertIn(r.status, (0, 8), r)
++        errs = r.errors()
++        self.assertEqual(len(errs), 1, r)
++        err = errs[0]
++        self.assertEqual(err["rule"], "limit.line-too-long", err)
++        repair = err["repair"]
++        self.assertNotEqual(repair["kind"], "none", err)
++        self.assertEqual(repair["kind"], "retry", err)
++        self.assertIn("--max-line-bytes=5006", repair["argv"], err)
++        self.assertNotIn("--max-line-bytes=100", repair["argv"], err)
++
++    def test_seek_repairs_the_equals_form(self):
++        r = run("seek", "--root", str(self.fx.root), "--max-line-bytes=100", "gamma", "long.txt", cwd=self.fx.root)
++        self.check_repair(r)
++
++    def test_peek_repairs_the_equals_form(self):
++        r = run("peek", "--root", str(self.fx.root), "--max-line-bytes=100", "long.txt", cwd=self.fx.root)
++        self.check_repair(r)
++
++
++if __name__ == "__main__":
++    unittest.main()

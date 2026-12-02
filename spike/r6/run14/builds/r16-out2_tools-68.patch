@@ -1,0 +1,110 @@
+diff -ruN base/tests/conformance/test_count_lines_cursor.py tree/tests/conformance/test_count_lines_cursor.py
+--- base/tests/conformance/test_count_lines_cursor.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_count_lines_cursor.py	2026-12-02 17:49:39
+@@ -0,0 +1,61 @@
++"""peek --count-lines answers the same cursor as peek without it, and counts
++to the end of the file for total_lines (cancho-tools issue 68, slice 1)."""
++
++import unittest
++
++from harness import Fixture, run
++
++CONTENT = b"a\nb\nc\nd\ne\n"
++
++SAME_WITHOUT_AND_WITH = [
++    ["--lines", "2:3"],
++    ["--lines", "1:5", "--max-bytes", "3"],
++    ["--lines", "1:"],
++]
++
++
++class CountLinesCursor(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.fx.path("five.txt").write_bytes(CONTENT)
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def peek(self, *args):
++        return run("peek", "--root", str(self.fx.root), *args, "five.txt", cwd=self.fx.dir)
++
++    def test_a_look_ahead_is_not_the_end_of_the_file(self):
++        r = self.peek("--lines", "2:3", "--count-lines")
++        self.assertEqual(r.status, 0, r.stdout[:300])
++        doc = r.doc()
++        self.assertTrue(doc["ok"])
++        data = doc["data"]
++        self.assertFalse(data["eof"])
++        self.assertEqual(data["next"], {"line": 4})
++        self.assertEqual(data["total_lines"], 5)
++
++    def test_the_cursor_is_the_same_with_and_without_the_flag(self):
++        for args in SAME_WITHOUT_AND_WITH:
++            with self.subTest(args=args):
++                plain = self.peek(*args)
++                counted = self.peek(*args, "--count-lines")
++                self.assertEqual(plain.status, 0, plain.stdout[:300])
++                self.assertEqual(counted.status, 0, counted.stdout[:300])
++                a = dict(plain.doc()["data"])
++                b = dict(counted.doc()["data"])
++                self.assertEqual(b["total_lines"], 5)
++                a.pop("total_lines", None)
++                b.pop("total_lines", None)
++                self.assertEqual(a, b)
++
++    def test_a_truncated_answer_is_not_at_the_end(self):
++        r = self.peek("--lines", "1:5", "--max-bytes", "3", "--count-lines")
++        self.assertEqual(r.status, 0, r.stdout[:300])
++        data = r.doc()["data"]
++        self.assertTrue(data["truncated"])
++        self.assertFalse(data["eof"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-02 17:49:09
++++ tree/tools/peek/peek.cho	2026-12-02 17:49:39
+@@ -143,7 +143,6 @@
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             going = false;
+         } else {
+             var n = 0;
+@@ -194,8 +193,10 @@
+                 }
+                 items = json.end_object(heap, items);
+             }
+-            if to >= 0 && n >= to && !count_all {
+-                going = false;
++            if to >= 0 && n == to {
++                if !count_all {
++                    going = false;
++                }
+                 // Whether this was the last line is known only by looking.
+                 let (after, status2) = lines.next(heap, r);
+                 r = after;
+@@ -206,10 +207,8 @@
+                     r = after2;
+                     more = status3;
+                 }
+-                if more == lines.done() {
+-                    s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+-                } else if !s.truncated {
+-                    s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++                if more != lines.done() && !s.truncated {
++                    s = Seen { size: s.size, first: s.first, last: s.last, eof: s.eof, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                 }
+             } else if past && !count_all {
+                 going = false;
+@@ -221,6 +220,7 @@
+         errno = lines.failed(rr);
+         s = Seen { size: s.size, first: s.first, last: s.last, eof: s.eof, truncated: s.truncated, next: s.next, total: lines.number(rr), long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: lines.saw_nul(rr) };
+     }
++    s = Seen { size: s.size, first: s.first, last: s.last, eof: !s.truncated && s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+     lines.drop(heap, r);
+     items = json.end_array(heap, items);
+     return (json.finish(items), plain, s, errno);

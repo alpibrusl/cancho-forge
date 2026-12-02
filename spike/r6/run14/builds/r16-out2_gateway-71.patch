@@ -1,0 +1,164 @@
+diff -ruN base/src/accesslog.cho tree/src/accesslog.cho
+--- base/src/accesslog.cho	2026-12-02 17:38:08
++++ tree/src/accesslog.cho	2026-12-02 17:38:44
+@@ -56,14 +56,28 @@
+ // `line_as`, for a tunnel that saw a Close frame (docs/websocket-frames.md section 8): a positive `ws_close`, the code of the first Close of the tunnel, adds `"ws_close":<code>` as the very
+ // last key; zero adds nothing, so every other line is the line it was.
+ pub fn line_full[&o, &i, &m, &p, &r, &u, &l, &y](out: &!o [byte], t: int, id: &i [byte], method: &m [byte], path: &p [byte], route: &r [byte], upstream: &u [byte], status: int, rule: &l [byte], outcome: int, ms: int, upstream_ms: int, bytes_in: int, bytes_out: int, secure: bool, upgrade: bool, identity: &y [byte], ws_close: int) -> [] int {
++    return line_marked(out, t, id, method, path, route, upstream, status, rule, outcome, ms, upstream_ms, bytes_in, bytes_out, secure, upgrade, identity, ws_close, false);
++}
++
++// The line that announces `dropped` lines lost to a full queue.
++pub fn dropped_line[&o](out: &!o [byte], t: int, dropped: int) -> [] int {
+     var k = out.put(out, 0, "{\"t\":");
+     k = out.put_int(out, k, t);
++    k = out.put(out, k, ",\"log_dropped\":");
++    k = out.put_int(out, k, dropped);
++    return out.put(out, k, "}\n");
++}
++
++// `line_full`, with `cut` telling whether the caller kept fewer bytes of the path than the request carried: a path longer than the bytes the caller kept is marked by cut (docs/observability.md section 2).
++pub fn line_marked[&o, &i, &m, &p, &r, &u, &l, &y](out: &!o [byte], t: int, id: &i [byte], method: &m [byte], path: &p [byte], route: &r [byte], upstream: &u [byte], status: int, rule: &l [byte], outcome: int, ms: int, upstream_ms: int, bytes_in: int, bytes_out: int, secure: bool, upgrade: bool, identity: &y [byte], ws_close: int, cut: bool) -> [] int {
++    var k = out.put(out, 0, "{\"t\":");
++    k = out.put_int(out, k, t);
+     k = put_field(out, k, "id", id, 64, 64);
+     k = put_field(out, k, "method", method, 16, 24);
+     k = out.put(out, k, ",\"path\":\"");
+     let (end, used) = out.put_json(out, k, path, 128, 256);
+     k = out.put(out, end, "\"");
+-    if used < len(path) {
++    if used < len(path) || cut {
+         k = out.put(out, k, ",\"path_truncated\":true");
+     }
+     k = put_field(out, k, "route", route, 32, 32);
+@@ -91,13 +105,4 @@
+     }
+     k = out.put(out, k, "}\n");
+     return k;
+-}
+-
+-// The line that announces `dropped` lines lost to a full queue.
+-pub fn dropped_line[&o](out: &!o [byte], t: int, dropped: int) -> [] int {
+-    var k = out.put(out, 0, "{\"t\":");
+-    k = out.put_int(out, k, t);
+-    k = out.put(out, k, ",\"log_dropped\":");
+-    k = out.put_int(out, k, dropped);
+-    return out.put(out, k, "}\n");
+ }
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-12-02 17:38:08
++++ tree/src/proxy.cho	2026-12-02 17:38:44
+@@ -435,6 +435,9 @@
+     // The head is good: keep what the access log will say about it (the head's buffer is reused as the request goes on).
+     shared.meta_put(core, k, 108, 16, 2, http.method(view, tb));
+     shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
++    if len(http.path(view, tb)) > 128 {
++        shared.flag_set(core, k, 8);
++    }
+     let sel = route.select(http.header(view, tb, "host"), http.method(view, tb), http.path(view, tb));
+     if sel < 0 {
+         slots.refuse(tab, core, k, route.status(0 - sel), route.tag(0 - sel), now);
+diff -ruN base/src/shared.cho tree/src/shared.cho
+--- base/src/shared.cho	2026-12-02 17:38:08
++++ tree/src/shared.cho	2026-12-02 17:38:44
+@@ -344,7 +344,7 @@
+     }
+     var n = 0 - 1;
+     if logq_size() - at >= accesslog.max_line() {
+-        n = accesslog.line_full(q[at..at + accesslog.max_line()], ids[2] + st[p + 24], meta_get(core, k, 4, 0), meta_get(core, k, 108, 2), meta_get(core, k, 124, 3), route_name, upstream_name, st[p + 29], meta_get(core, k, 68, 1), outcome, now - st[p + 24], upstream_ms, st[p + 28], st[p + 27], st[p + tlsio.f_mode()] != 0, st[p + ws_mode()] == 2, identity, ws_close);
++        n = accesslog.line_marked(q[at..at + accesslog.max_line()], ids[2] + st[p + 24], meta_get(core, k, 4, 0), meta_get(core, k, 108, 2), meta_get(core, k, 124, 3), route_name, upstream_name, st[p + 29], meta_get(core, k, 68, 1), outcome, now - st[p + 24], upstream_ms, st[p + 28], st[p + 27], st[p + tlsio.f_mode()] != 0, st[p + ws_mode()] == 2, identity, ws_close, flag_has(st[p + 30], 8));
+     }
+     if n < 0 {
+         ids[5] = ids[5] + 1;
+diff -ruN base/tests/accesslog_test.cho tree/tests/accesslog_test.cho
+--- base/tests/accesslog_test.cho	2026-12-02 17:38:08
++++ tree/tests/accesslog_test.cho	2026-12-02 17:38:44
+@@ -297,3 +297,17 @@
+     }
+     return 0;
+ }
++
++fn test_a_path_cut_upstream_is_marked_with_path_truncated() -> [] int {
++    region a {
++        let buf = alloc_slice[a](accesslog.max_line(), byte_of(0));
++        let path = alloc_slice[a](128, byte_of(97));
++        let n = accesslog.line_marked(buf, 1, "i", "GET", path, "r", "u", 200, "", 0, 1, 1, 0, 0, false, false, "", 0, true);
++        test.assert(n > 0);
++        test.assert(contains(buf[0..n], ",\"path_truncated\":true,\"route\""));
++        let m = accesslog.line_marked(buf, 1, "i", "GET", path, "r", "u", 200, "", 0, 1, 1, 0, 0, false, false, "", 0, false);
++        test.assert(m > 0);
++        test.assert(!contains(buf[0..m], "path_truncated"));
++    }
++    return 0;
++}
+diff -ruN base/tests/e2e/path_truncated.py tree/tests/e2e/path_truncated.py
+--- base/tests/e2e/path_truncated.py	1970-01-01 01:00:00
++++ tree/tests/e2e/path_truncated.py	2026-12-02 17:38:44
+@@ -0,0 +1,67 @@
++import json
++import pathlib
++import sys
++import tempfile
++import time
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++
++def status_of(answer):
++    if isinstance(answer, tuple):
++        answer = answer[0]
++    if isinstance(answer, bytes):
++        answer = answer.decode("latin-1")
++    parts = answer.split("\r\n")[0].split(" ")
++    if len(parts) > 1 and parts[1].isdigit():
++        return int(parts[1])
++    return -1
++
++
++def last_entry(gw):
++    found = None
++    for line in gw.log_lines():
++        if isinstance(line, bytes):
++            line = line.decode("utf-8", "replace")
++        line = line.strip()
++        if line.startswith("{"):
++            found = json.loads(line)
++    return found
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port())
++        try:
++            # Case 1: a 129-byte path. The line keeps 128 bytes and says so.
++            target = "/echo/" + "a" * 123
++            answer = P.request(gw, ("GET " + target + " HTTP/1.1\r\nHost: x\r\n\r\n").encode())
++            time.sleep(0.3)
++            entry = last_entry(gw)
++            case1 = (status_of(answer) == 200 and entry is not None
++                     and entry.get("path") == target[:128]
++                     and entry.get("path_truncated") is True)
++            print("long path marked path_truncated: " + ("ok" if case1 else "FAIL"))
++            ok = ok and case1
++
++            # Case 2: a 128-byte path. Full, and not marked.
++            target = "/echo/" + "a" * 122
++            answer = P.request(gw, ("GET " + target + " HTTP/1.1\r\nHost: x\r\n\r\n").encode())
++            time.sleep(0.3)
++            entry = last_entry(gw)
++            case2 = (status_of(answer) == 200 and entry is not None
++                     and entry.get("path") == target
++                     and "path_truncated" not in entry)
++            print("128-byte path not marked: " + ("ok" if case2 else "FAIL"))
++            ok = ok and case2
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++if __name__ == "__main__":
++    main()

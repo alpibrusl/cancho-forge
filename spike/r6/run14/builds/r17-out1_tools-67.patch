@@ -1,0 +1,58 @@
+diff -ruN base/tests/conformance/test_list_paging.py tree/tests/conformance/test_list_paging.py
+--- base/tests/conformance/test_list_paging.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_list_paging.py	2026-12-02 18:28:18
+@@ -0,0 +1,37 @@
++"""`list` sorts every name of a directory before the --max-entries cap, so a capped listing is a
++prefix of the sorted listing and --skip pages it without loss or repeats (cancho-tools issue 67)."""
++
++import unittest
++
++from harness import Fixture, run
++
++
++class ListPaging(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        d = self.fx.root / "many"
++        d.mkdir()
++        for i in range(40):
++            (d / ("f%02d" % i)).write_bytes(b"")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def entries(self, r):
++        return [rec["path"] for rec in r.lines() if rec.get("type") == "entry"]
++
++    def test_capped_listing_is_the_first_sorted_names(self):
++        r = run("list", "--root", str(self.fx.root), "--max-entries", "5", "many")
++        self.assertEqual(self.entries(r), ["many/f%02d" % i for i in range(5)])
++        end = r.lines()[-1]
++        self.assertEqual(end["type"], "end")
++        self.assertTrue(end["truncated"])
++        self.assertEqual(end["next"], {"skip": 5})
++
++    def test_skip_resumes_the_sorted_listing_without_loss_or_repeats(self):
++        r = run("list", "--root", str(self.fx.root), "--max-entries", "5", "--skip", "5", "many")
++        self.assertEqual(self.entries(r), ["many/f%02d" % i for i in range(5, 10)])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/list/list.cho tree/tools/list/list.cho
+--- base/tools/list/list.cho	2026-12-02 18:27:31
++++ tree/tools/list/list.cho	2026-12-02 18:28:18
+@@ -168,9 +168,10 @@
+ fn walk[&h, &i, &d, &p](heap: &!h Heap, io: &!i Io, plan: Plan, dir: &d Dir, prefix: &p [byte], depth: int, errs: fail.Errors, state: Walk) -> [heap, dir_read, io_write] (fail.Errors, Walk) {
+     var e = errs;
+     var w = state;
+-    // Never more names than the run could still report, plus one to know it
+-    // was cut.
+-    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
++    // Every name of the directory, sorted, so that a capped or resumed run
++    // is a prefix or a slice of the sorted listing. The cap is the ceiling
++    // on entries, plus one to know a listing was cut.
++    let names = dirs.list(heap, dir, most_entries() + 1);
+     borrow names as &n in {
+         if dirs.failed(n) != 0 {
+             e = fail.io_error(heap, e, dirs.failed(n), false, prefix);

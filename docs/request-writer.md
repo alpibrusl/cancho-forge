@@ -1070,3 +1070,36 @@ there by the hand check or, where the hand check is not comparable to what the r
 each of tools 67, 68, 69 and 70 done **at least once**; and **no** build that ends refused with `item-not-shown` or `bundle-too-large` as its last
 error. Ceiling $4. What a failure says is not decided here beyond this: a build that ended for want of shown code is the narrowing's fault; one
 that ended otherwise is compared with the issue's builds in R-14 and R-15.
+
+## 45. R-18, measured: the rule passes *(2026-12-02; `spike/r6/run14/`)*
+
+**25 of 25 accepted, 25 done, none wrong; $0.69 [m]** (no writer). 20 pass the hand check; the five of gateway 71 fail its unit test to compile,
+as R-11's did (`line_full` with an argument the hand change added), and pass the hand e2e test and their own tests (`builds/*.e2e`). The same e2e test fails
+on the unchanged base (`gateway-71-control-base.out`), so it can tell. Tools 67, 68, 69 and 70 are done 3, 8, 5 and 3 times. No build ended refused.
+
+| | builds |
+|---|---|
+| passed at the first attempt | 16 |
+| at the second | 7 |
+| at the third, the fourth | 1, 1 |
+
+Of the nine that needed more than one, five failed only on the tests they wrote, and **four had an attempt refused `item-not-shown`**, in every
+one for five or more functions of the target's file, which the change does not touch (tools 67, 69 twice, 68 once): the assistant's reading is that the model
+sent the whole file back, stubs included, rather than lacking something. All four then passed. Gateway 71, where the narrowing
+shows 41 or 42 of 57 callees, had none.
+
+**Found by the way, not by the narrowing.** In those four the second `[CHANGE_SELECTION]` line is absent, so the widened selection did not fit and the
+attempt was shown what the first was, though the refusal says "it is shown in the next attempt". The names `tool`, `built`, `main` and `body` are of many
+files, and `--touch` is by name only. The narrowing does not drop a name of `--touch`, so it cannot help there. The path existed before; whether it happened
+in earlier runs was not checked.
+
+**What this does not show.** The requests are the 25 the rules were chosen on, from six issues the builder has seen before, all with small targets
+(one function for most). One build each, so not how often a build passes. It shows that the code left by the narrowing was enough here; that it generalises
+needs issues outside this set. The binary is cancho-code ce300b8, whose local gate had passed; its CI had not run. The later commit on the branch moves
+the writing of a selection into one function, with the 25 narrowings and the 58 unchanged selections the same; it was not built with again.
+
+## 46. What changes next *(proposed, not decided)*
+
+1. **Merge cancho-code #139 and #141**, if the person agrees. #140 is independent, and weaker now: the message reaches only what is still refused.
+2. **Name the file when widening** (`--touch PATH:NAME`), so that a retry after `item-not-shown` adds the file's functions, not all of that name.
+3. **A run on issues outside this set**, writer and builder, before the pilot is told the size refusals are gone.

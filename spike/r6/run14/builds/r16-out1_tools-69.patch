@@ -1,0 +1,56 @@
+diff -ruN base/tests/conformance/test_replace_unchanged.py tree/tests/conformance/test_replace_unchanged.py
+--- base/tests/conformance/test_replace_unchanged.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_replace_unchanged.py	2026-12-02 17:36:37
+@@ -0,0 +1,39 @@
++"""`replace` answers changed: false, and writes nothing, when the content is unchanged (issue 69).
++
++Replacing text with itself, or expecting no match, leaves the content as it was. The answer must say so
++(changed false) and the file must not be rewritten. Checked by running the built binary against a file
++that holds `alpha`.
++"""
++
++import unittest
++
++from harness import Fixture, run, sha256
++
++
++class ReplaceUnchanged(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.fx.path("a.txt").write_bytes(b"alpha")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def check_unchanged(self, r):
++        self.assertEqual(r.status, 0, r)
++        data = r.doc()["data"]
++        self.assertIs(data["changed"], False, r)
++        self.assertEqual(data["before_sha256"], data["after_sha256"], r)
++        self.assertEqual(data["before_sha256"], sha256(b"alpha"), r)
++        self.assertEqual(self.fx.path("a.txt").read_bytes(), b"alpha")
++
++    def test_replacing_with_the_same_text_changes_nothing(self):
++        r = run("replace", "--root", str(self.fx.root), "--old", "alpha", "--new", "alpha", "a.txt")
++        self.check_unchanged(r)
++
++    def test_expecting_no_match_changes_nothing(self):
++        r = run("replace", "--root", str(self.fx.root), "--old", "no such text", "--new", "x", "--expect", "0", "a.txt")
++        self.check_unchanged(r)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/replace/replace.cho tree/tools/replace/replace.cho
+--- base/tools/replace/replace.cho	2026-12-02 17:35:38
++++ tree/tools/replace/replace.cho	2026-12-02 17:36:37
+@@ -169,6 +169,9 @@
+                     o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                     if cli.has(parsed, table, "dry-run") {
+                         o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
++                    } else if bytes.equal(have, content) {
++                        // Nothing to write: the content is already what the caller asked for,
++                        // so the answer stays changed false and the file is not rewritten.
+                     } else {
+                         var failed_errno = 0;
+                         var step = 0;
