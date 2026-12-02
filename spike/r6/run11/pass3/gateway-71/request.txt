@@ -1,0 +1,58 @@
+Keep 129 bytes of the request path in the access-log record, so that a path longer than 128 bytes is cut in the log and "path_truncated":true is written (docs/observability.md section 2, issue 71). This is the whole issue.
+
+Today: in the file src/proxy.cho, the function `head_ready` keeps the path in the client's meta area with a cap of 128:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+So the path the access log reads back is never longer than 128 bytes. The line builder then sees a path whose length equals its 128-byte cut, its test for truncation is false, and the key is never written for a path that is merely long. Expected: a 129-byte path logs path as its first 128 bytes and path_truncated true. Got: the key is absent. The unit test of the line builder passes only because it calls the function directly with a longer path.
+
+The fix needs one byte more than the 128 the path holds, and the meta area has no room for it: the path field runs from 124, and the WebSocket accept value starts at 252 (the constant `ws_accept_at` in src/shared.cho), so a 129-byte path would overwrite the byte at 252. Move the accept value to 256. It then ends at 284, inside meta_size() = 288, so nothing else moves. The accept value is written after the path in head_ready and is read only through the constant's offset in the tunnel code, which takes its offset from that constant.
+
+Facts the builder cannot find alone:
+- The meta-put helper keeps the first cap bytes and writes the kept length as one byte at lenpos (byte_of(n)), so 129 fits.
+- The access-log line builder cuts the path at 128 input bytes (out.put_json(out, k, path, 128, 256)) and writes path_truncated when used < len(path). Nothing there changes.
+- The meta layout is documented in the header comment of src/proxy.cho ("the path up to ? (128 at 124)") and in src/shared.cho ("252 bytes of the request's record ... then the 28-byte accept value").
+
+Exactly what to change:
+
+1. In src/shared.cho, the constant ws_accept_at returns 256, not 252:
+
+```
+pub fn ws_accept_at() -> [] int {
+    return 252;
+}
+```
+becomes
+```
+pub fn ws_accept_at() -> [] int {
+    return 256;
+}
+```
+Also change the comment above meta_size from "252 bytes of the request's record ... then the 28-byte accept value" to "256 bytes of the request's record (the path's 129 bytes at 124 are followed by three unused bytes) ... then the 28-byte accept value". Keep meta_size() at 288.
+
+2. In src/proxy.cho, head_ready keeps 129 bytes of the path:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+becomes
+```
+shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+```
+In the header comment of src/proxy.cho change "the path up to ? (128 at 124)" to "the path up to ? (129 at 124: one byte past the 128 the log writes, so that a longer one is seen as truncated)".
+
+Nothing else in the code is edited. Routing in head_ready still uses http.path(view, tb) directly and is unchanged.
+
+3. New script test tests/e2e/path_truncated.py. Imitate the template in the test environment, with P imported as it says, and the case loop of `tests/admin_test.py`. It starts one P.Upstream and one P.Gateway in a temporary directory, and runs two cases on the echo route:
+   - A 129-byte path: GET /echo/ followed by 123 a bytes, HTTP/1.1, Host: x, Connection: close. Check the answer's status line is 200. Then take the last access-log line that contains /echo/ (from gw.log_lines(), parsed with json.loads). It must have path equal to /echo/ followed by 122 a bytes (128 bytes in all), and path_truncated equal to true.
+   - A 128-byte path: /echo/ followed by 122 a bytes. Check its log line has the same 128-byte path and no path_truncated key.
+
+The script exits 0 only if both cases pass, and prints one line per case. It sends only to the loopback and uses no other module. Before the change the first case fails (the key is absent) and the second passes.
+
+4. The two existing tests are not changed.
+
+What must not change: the access-log line's keys, their order and escaping; the 128-byte input cut and the 256-byte output cut; the 768-byte line bound; routing, framing and the response for every request; the WebSocket handshake and its accept value; the length of meta_size(); metrics, admin and the authority rows.
+
+Out of scope: nothing else of issue 71 is left; this is the whole issue. Later changes may add a note on the 129th byte to docs/observability.md section 2, and may add a unit test for the meta round trip; neither is part of this change.

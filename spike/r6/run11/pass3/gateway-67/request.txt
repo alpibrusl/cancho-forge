@@ -1,0 +1,54 @@
+Fix the 426 response from problem.response so its head carries Upgrade: websocket as well as Sec-WebSocket-Version: 13, as issue 67 asks (RFC 9110 section 15.5.22). This is the first and only slice: the issue has no other part.
+
+Today: in `src/problem.cho`, the function `response_challenge` writes the 426 head like this:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+It writes Sec-WebSocket-Version: 13 and no `Upgrade` header, so the head for rule `ws.version` lacks the protocol the client must switch to. RFC 9110 section 15.5.22 requires a 426 to carry an `Upgrade` field.
+
+Facts: std.bytes.find(text, needle) answers the position of the first occurrence, or -1 when there is none. `tests/problem_test.cho` already imports `std.bytes` and `gateway.problem`, and its existing tests call `problem.response` with a region buffer.
+
+What to change:
+
+1. In `src/problem.cho`, in the status == 426 branch of `response_challenge`, write the `Upgrade` line before the `Sec-WebSocket-Version` line. Edit the branch to read:
+
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: a 426 names the protocol the client must switch to.
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+Nothing else in `src/problem.cho` changes, and the edition stays edition 5;.
+
+2. In `tests/problem_test.cho`, add this new test function at the end of the file (after `test_the_route_ceilings_429_is_the_same_response_with_its_own_rule`):
+
+```
+fn test_a_426_names_the_upgrade_and_the_version() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 426, "ws.version", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0);
+    }
+    return 0;
+}
+```
+
+What must not change:
+- The bytes of every other status, and the 426 head's Sec-WebSocket-Version: 13 line.
+- `Content-Length`: it is the body's length, and the new line is in the head, so it does not move.
+- The order of the existing headers, and every existing test in `tests/problem_test.cho`, which must still pass.
+- The `reason` table and the body.
+
+The test to add is `test_a_426_names_the_upgrade_and_the_version` in `tests/problem_test.cho`, imitating the existing `test_a_429_names_when_to_come_back_and_no_other_response_does`. It starts a 426 response for rule `ws.version` with a 512-byte region buffer, and checks that the head contains \r\nUpgrade: websocket\r\n and \r\nSec-WebSocket-Version: 13\r\n. On the current code the `Upgrade` search finds nothing and returns -1, so the test fails.
+
+Out of scope: the rest of issue 67 is nothing; this change is the whole of it. Any later change to the other 426 or 4xx responses, or to the websocket handshake code in `src/websocket.cho`, is not part of this request.

@@ -1,0 +1,55 @@
+Adds Allow: GET to the 405 that `response_challenge` writes for the rule admin.method, for issue 68, first slice: the admin listener's 405 only. The 405 of route.method and every other response stay as they are.
+
+Today: in `src/problem.cho`, `response_challenge` writes the head, and nothing in it can write an Allow header. Its status line and the optional headers are written as:
+
+```
+    if retry > 0 {
+        k = out.put(out, k, "\r\nRetry-After: ");
+        k = out.put_int(out, k, retry);
+    }
+    if status == 401 && len(challenge) > 0 {
+```
+
+So problem.response(buf, 405, "admin.method", "admin") writes a head with no `Allow` line. RFC 9110 section 15.5.6 says an origin server MUST send `Allow` in a 405. The admin listener serves only GET, so the value is fixed at `GET`. `bytes` is already imported in this file and `bytes.equal` is already used in `response_challenge`, so no import changes.
+
+Exact changes:
+
+1. In `src/problem.cho`, in the function `response_challenge`, add a block directly after the retry > 0 block and before the status == 401 block. Insert:
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+   Nothing else in `src/problem.cho` changes. The Content-Length computation is untouched, because the body does not change and the header value is written inside the head only.
+
+2. In `tests/problem_test.cho`, add one new function at the end of the file. It imitates the existing `test_a_429_names_when_to_come_back_and_no_other_response_does` in the same file (a region a with `alloc_slice`, then `test.assert`). Insert:
+
+```
+fn test_an_admin_405_names_the_one_method_it_serves() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 405, "admin.method", "admin");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0);
+        let m = problem.response(buf, 405, "route.method", "admin");
+        test.assert(m > 0);
+        test.assert(bytes.find(buf[0..m], "Allow") < 0);
+    }
+    return 0;
+}
+```
+
+   It starts a 405 for the rule admin.method and checks that its head contains \r\nAllow: GET\r\n. It also starts a 405 for the rule route.method and checks that its head has no `Allow` at all. The first assertion fails on the current code, because no Allow line is written.
+
+What must not change:
+- The signatures of `response`, `response_after`, `response_challenge` and `body`.
+- The bytes of every response with a status other than 405, and of every 405 whose rule is not admin.method. The route.method 405 must still have no Allow header.
+- The Content-Length value and the body.
+- The existing tests in `tests/problem_test.cho`, all of which must still pass.
+- `src/admin.cho` and the admin listener code, which are not edited.
+
+Out of scope, for later changes:
+- Deriving the Allow value from the routes for route.method. The issue says that value depends on the routes and is a separate change.
+- Any other rule that returns 405 in the admin path, and any other response headers the admin listener sends.

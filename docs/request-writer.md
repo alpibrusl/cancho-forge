@@ -818,17 +818,19 @@ The two refusals, measured without a model (`run10/selection-crosscheck.tsv`, `c
 * **Neither comes from the builder change.** The R-14 builder selects the same bytes from both of this run's requests (621,522 for
   gateway 57; 439,876 and 643,499 for gateway 71), and the R-15 builder still fits R-14's requests for the same issues (243,768 and
   314,776). The writer wrote different, larger requests.
-* **Gateway 57: the prose selects, not the code.** With every fenced block removed the selection is still 621,522. No single word or
-  paragraph accounts for it: removing one paragraph at a time, the largest drop is 70,641 bytes, from the list of what must not change,
+* **Gateway 57: the prose selects, not the code.** With every fenced block removed the selection is still 621,522. No paragraph accounts for it alone, nor
+  any of the words tried (`run10/leave-one-out.tsv`; not every word was): removing one paragraph at a time, the largest drop is 70,641 bytes, from the list of what must not change,
   which names `src/proxy.cho`; R-14's request for the same slice was about as long (3,309 bytes against 3,065) and selected 243,768. The
   second try was the same size as the first, so the refusal message, which lists sizes only for names between backticks, gave this
   request (it has none) nothing to narrow.
 * **Gateway 71: the narrower try was larger** (439,876 then 643,499), as in R-12 and R-14. The first try's refusal named
-  `` `src/proxy.cho` `` at 513,865 alone; the second dropped the backticks and named more in prose.
+  `` `src/proxy.cho` `` at 513,865 alone; the second dropped nearly all the backticks (*corrected: this said it "named more in prose",
+  which was not checked*).
 
 **The live lane** (`run10/live/`, not scored, $0.02 **[m]**): gateway #65 `DECLINE outside-paths`, as in R-13 and R-14; gateway #37
-`DECLINE too-large`. #37's first slice was merged as alpibrusl/cancho-gateway#74, and the writer declined the rest (the `Rule` enum,
-which crosses every caller of `framing`), in the assistant's reading rightly.
+`DECLINE too-large`. #37's base (`live.tsv`,
+e78382e) is the one R-14 ran on, before alpibrusl/cancho-gateway#74, so the slice R-14 wrote and a person merged was still there to be
+written, and this run's writer did not find it. *(Corrected: this said the slice was already merged and the decline right.)*
 
 **The builder's CI** (cancho-code#139): the gate job failed on the PR's first CI run because `scripts/test-journal.sh` builds the tool
 from its own file list, which lacked `src/testprobe.cho`. It was fixed in a test script only (`00cf027`), so the `cancho-build` this run
@@ -851,7 +853,8 @@ Section 35 says that if the benchmark fails the numbers are recorded and the per
 3. **Items 1, 2 and 4 stay in the builder** (they cost nothing when nothing fails, and they have tests), but none has been measured on a
    failure yet. The probe is measured only when a dictated cancho test traps again.
 4. **Whether the request writer is built into Forge now** (section 32's decision, conditional on a pass) is the person's: on the numbers it
-   does better than R-14 on everything except issue 57, which section 20 requires.
+   does better than R-14 on gateway 68 and tools 69, worse on issue 57, which section 20 requires, and gateway 71 is not done in either (*corrected:
+   this said better on everything except issue 57*).
 
 ## 38. R-16: the writer's variance, measured alone *(designed before the run, 2026-12-02)*
 
@@ -871,3 +874,30 @@ does not say which issues the writer reliably gets wrong. R-16 measures that wit
   what to narrow) comes next; if they sit on one or two issues, those issues' requests are read first; if there are none in 27, R-15's
   two were bad luck and R-15's rule is run again unchanged.
 * **Cost**: the writer alone, about $0.20 a pass from R-15's writer spend, $1 ceiling a pass.
+
+## 39. R-16, measured *(2026-12-02; `spike/r6/run11/`)*
+
+Section 38's three passes, 27 writes, $0.65 **[m]** (`run11/pass1..3/results.tsv`, `run11/selections.tsv`). No write stopped on the
+network. Whether a request is right was not measured, only whether its selection fits.
+
+| issue | pass 1 | pass 2 | pass 3 | fits, R-16 | R-14 / R-15 |
+|---|---|---|---|---|---|
+| gateway 57 | 245,115 | 226,626 | 242,653 | 3 of 3, stable | fit / refused |
+| gateway 66 | 355,850 | 396,652 | 353,219 | 3 of 3, stable | fit / fit |
+| gateway 67 | 253,205 | 350,973 | 288,646 | 3 of 3, stable | fit / fit |
+| gateway 68 | 354,049 | 328,428 | 346,150 | 3 of 3, stable | fit / fit |
+| gateway 71 | 448,752, then 364,236 | 431,815, then 394,045 | 487,086, then 278,106 | 3 of 3, stable | fit / refused |
+| tools 67 | 403,780, then 374,628 | 314,543 | 736,549, then 283,258 | 3 of 3, stable | fit / fit |
+| tools 68 | 435,019, then 269,601 | 431,519, then **412,431** | 520,590, then **728,219** | 1 of 3, unstable | fit / fit |
+| tools 69 | 456,510, then 359,460 | 376,297 | 440,979, then **711,056** | 2 of 3, unstable | refused / fit |
+| tools 70 | 341,459 | 423,437, then **678,961** | 375,621 | 2 of 3, unstable | fit / fit |
+
+* **Size refusals**: 4 of 27 writes (tools 68 twice, tools 69 and 70 once), in none, two and two of the nine writes of a pass.
+* **The second try**: 11 writes needed one. 7 then fit; 4 did not, and in 3 of those it was larger than the first.
+* **Issue 57** fit on every pass; its R-15 refusal did not recur. No issue is unfit, and six are stable.
+* **The pass rule and chance**: the rule allows no size refusal, and two of these three passes had one, as did R-14 and R-15. That is
+  four of five runs of the same writer, so a single run fails or passes on this condition largely by chance. Five runs are few.
+* **Section 38's decision**: its cases were refusals spread across issues, on one or two, or none. Three issues, all in tools, plus
+  R-15's two in gateway, is nearer to spread: section 37's item 2. Four of 27 is too few to call tools worse than gateway.
+
+What is proposed, for the person: section 37's item 2, aimed at the second try, since 7 of 11 already fit and 3 of the 4 failures grew.

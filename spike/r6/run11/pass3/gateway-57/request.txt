@@ -1,0 +1,66 @@
+Bind the admin listener to 127.0.0.1 only, in place of every interface, and leave the plain and TLS listeners unchanged. This is slice 1 of issue 57 (admin port: loopback by default, or authenticated). The rest of the issue is out of scope.
+
+Today: in src/gateway.cho, the admin listener is made by `admin_listening`, which binds every interface because `tcp_listen` binds INADDR_ANY:
+
+```
+fn admin_listening[&n](net: &n Net("")) -> [net_in("")] Listening {
+    if deploy.admin_port() == 0 {
+        return Listening::Failed(0);
+    }
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+}
+```
+
+The admin listener serves /metrics, /healthz and /readyz, which leak route names and counters, and it has no authentication. Exposing it on every interface is the bug. The file declares edition 6;, and `tcp_listen_on` exists only from edition 9, so the file's edition must change too.
+
+Facts: tcp_listen_on(net, host, port, backlog, flags) is `tcp_listen` with a host that is a string literal holding an IPv4 address. It answers the same `Listening`, under the same `net_in` label. With the Net("") the function already takes (unnarrowed), any host is allowed, so the row [net_in("")] and the signature of `admin_listening` do not change.
+
+Edition 9 changes the `split` shape: split(world) answers ten fields (io, ffi, fs, heap, args, net, clock, signals, exec, tty), and an edition-9 program that does not use `exec` and `tty` must release them. So `main` changes as well.
+
+What to change, all in src/gateway.cho:
+
+1. The edition line.
+   Before: edition 6;
+   After: edition 9;
+
+2. In `admin_listening`, the one call.
+   Before: return tcp_listen(net, deploy.admin_port(), 16, 0);
+   After: return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+
+3. In `main`, the destructuring and the releases. Before:
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+   After:
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+
+4. Add a test file, tests/e2e/admin_loopback_test.py. It imitates the shape of tests/e2e/path_truncated_test.py: a main() that prints one line per case, sets `ok` and exits 0 if every case passed, and 1 otherwise. It does not start the gateway. It reads src/gateway.cho as text, from a path computed relative to `__file__` (the script runs from the root of the copy), and makes these cases:
+   - the text of the function `admin_listening` (from its `fn` line to the next line that starts with `}`) contains tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+   - that same function text does not contain tcp_listen(net, deploy.admin_port();
+   - the whole file still contains tcp_listen(net, deploy.listen_port(), 1024, 0) and tcp_listen(net, deploy.tls_port(), 1024, 0), so the plain and TLS listeners are unchanged.
+
+   It fails before the change (the first case and the second case fail) and passes after it. It is a source check because a script in the sandbox sees only the loopback and cannot observe which interface a listener is bound to.
+
+5. Nothing else changes.
+
+What must not change:
+- The `listen_port` and `tls_port` listeners: still `tcp_listen` on every interface, with the same arguments.
+- `plain_listening`, `tls_listening`, `serve`, `proxy.run` and `claim_signals`, and their rows.
+- The deployment: `generated/deploy.cho`, `scripts/generate.py`, the deploy schema and the docs.
+- The admin port's behaviour otherwise: same backlog (16), same Failed(0) when there is no admin port, same handling in `main`.
+- The existing tests and their files.
+
+The test to add: tests/e2e/admin_loopback_test.py, as above. It starts and checks nothing on the network.
+
+Out of scope, for later changes:
+- An `admin_bind` deployment setting, so a deployment can choose another address (needs the generator, the deploy schema and `generated/deploy.cho`).
+- Authentication on the admin port, through the route policy used for routes.
+- A warning in the generator output when the admin port is exposed without authentication.
+- Documentation (README, `docs/observability.md`, the known-limits text in `cancho-industrial`).
+- A reachability test from a non-loopback address, which the sandbox cannot run.

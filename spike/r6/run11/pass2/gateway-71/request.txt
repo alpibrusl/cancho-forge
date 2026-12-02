@@ -1,0 +1,65 @@
+Fix issue 71 (access log: a path longer than 128 bytes is cut without path_truncated). This is one slice, and it is the whole issue.
+
+1. Today: the function `head_ready` in `src/proxy.cho` keeps the request path in the client's meta area with a cap of 128 bytes:
+
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+The helper stores min(len, 128) and writes that count to byte 3. The log builder then receives only a path of at most 128 bytes, and the test if used < len(path) in the line builder is false for a 129-byte path (used is 128, len is 128). So `path_truncated` is never written for a path that is merely long. The unit test of the line builder passes only because it passes a longer path directly.
+
+2. Facts:
+- The client's flags word is field 30 of its slot record (the stride is 48). Bits in use: 1 refused, 2 relayed whole, 4 access-log line written. Bit 8 is free.
+- The helpers flag_set(core, k, bit) and flag_has(v, bit) already exist in the shared module, and `flag_set` is already called from the proxy file.
+- The accepting code clears field 30 for every new session, so bit 8 starts clear.
+- The line builder in the access-log module (accesslog.cho) has its unit tests calling it directly, so its signature must not change.
+
+3. Exactly what to change:
+
+(a) In `src/proxy.cho`, in the function `head_ready`, directly after the existing `meta_put` call for the path, add:
+
+```
+    if len(http.path(view, tb)) > 128 {
+        shared.flag_set(core, k, 8);
+    }
+```
+
+In the header comment of `src/proxy.cho`, the entry for field 30 becomes: flags, 1 the gateway refused it, 2 its response was relayed whole, 4 its access-log line is written, 8 its path was longer than the 128 bytes kept.
+
+(b) In the access-log module (accesslog.cho), add a new function `line_marked` with the same parameters as the existing `line_full`, followed by one more parameter, cut: bool, and the same return type. Its body is the body of `line_full` with one change:
+
+```
+    if used < len(path) {
+```
+
+becomes
+
+```
+    if used < len(path) || cut {
+```
+
+Then make `line_full` a one-line function that calls `line_marked` with the same arguments and `false` for `cut`. Give `line_marked` a comment: a path longer than the bytes the caller kept is marked by cut (docs/observability.md section 2).
+
+(c) In the shared module, in the function `log_end`, the call to the line builder becomes a call to `line_marked` with the same arguments in the same order, and one more argument at the end:
+
+```
+accesslog.line_full(...)  ->  accesslog.line_marked(..., shared.flag_has(st[p + 30], 8))
+```
+
+Keep the other arguments exactly as they are.
+
+4. What must not change:
+- The bytes of every line whose path is not longer than 128 bytes. Only the key `path_truncated` changes, and only when bit 8 is set.
+- The signatures and behaviour of the line builder's existing entry points.
+- The meta layout: the path stays at offset 124 with its 128-byte cap; the id, tag, method and accept value keep their places.
+- The 768-byte line bound and the 128-byte path cut.
+- The authority report: no new effect, no new label.
+- Every file other than the three named above.
+
+5. The test to add: `tests/e2e/path_truncated.py`, a new script test. It imitates the script template in the test environment, and imports the helper `tests/proxy_test.py` as P exactly as that template does. It starts one upstream and one gateway as the template shows, then sends two requests to the route that serves `/echo/`:
+- GET /echo/ followed by 123 copies of `a` (a 129-byte path), expecting status 200. It reads the new access-log line with the gateway's log reader and checks that its `path` value is the first 128 bytes of the target and that `path_truncated` is true. This case fails before the change, because the key is absent.
+- GET /echo/ followed by 122 copies of `a` (a 128-byte path), expecting status 200. Its line must hold the full path and no `path_truncated` key.
+
+The script prints one line per case and exits 0 only if both cases pass.
+
+6. Out of scope: the rest of the issue. The loopback-only admin bind, the admin listener, and every other field of docs/observability.md are later changes.

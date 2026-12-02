@@ -1,0 +1,38 @@
+Make the 405 that the admin listener's rule `admin.method` writes carry Allow: GET, as RFC 9110 section 15.5.6 requires, for issue 68. This is the whole issue: only that rule changes.
+
+Today: in src/problem.cho, `response_challenge` writes the status line, `Content-Type`, `Content-Length`, an optional `Retry-After`, an optional `WWW-Authenticate` (only for 401), the `Sec-WebSocket-Version` line (only for 426), then `X-Request-Id` and Connection: close. Nothing writes `Allow`, so a 405 for `admin.method` has no `Allow` header. The head that problem.response(buf, 405, "admin.method", "admin") writes does not contain "\r\nAllow: GET\r\n". The rule's wording is the issue's, and the admin listener serves `GET` only, so the value is the fixed string `GET`.
+
+Facts: the admin listener's `GET` is the only method it serves (src/admin.cho, `parse` accepts only "GET"). The tag `admin.method` is what tag(10) in src/admin.cho answers, and status(10) is 405. The route rule `route.method` (src/route.cho) must stay as it is, because its `Allow` value depends on the routes, and this change does not touch it.
+
+Exactly what to change, in src/problem.cho, in `response_challenge`: directly after the line k = out.put_int(out, k, length); and before the if retry > 0 block, insert this:
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+The head then reads ...Content-Length: N \r\nAllow: GET \r\nX-Request-Id: .... Nothing else in src/problem.cho changes. The body, the length, and every other status and rule are unchanged, since the added bytes are in the head and the `length` value counts only the body.
+
+In tests/problem_test.cho, add one function after `test_the_route_ceilings_429_is_the_same_response_with_its_own_rule`. Its path is tests/problem_test.cho, and it imitates the existing functions there, such as `test_a_429_names_when_to_come_back_and_no_other_response_does`. The new function is fn test_the_admin_405_names_the_one_method_it_allows() -> [] int, and it does this:
+
+```
+fn test_the_admin_405_names_the_one_method_it_allows() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 405, "admin.method", "admin");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0);
+        let route = problem.response(buf, 405, "route.method", "admin");
+        test.assert(route > 0);
+        test.assert(bytes.find(buf[0..route], "Allow") < 0);
+    }
+    return 0;
+}
+```
+
+On the current code the first `bytes.find` answers -1, so the test fails before the change, and after the change it passes. The second assertion keeps `route.method` without an `Allow` header.
+
+What must not change: the body and `Content-Length` of every response; `reason`, `body`, `response`, `response_after`, and `response_challenge`'s behaviour for every status and rule other than 405 with `admin.method`; the 401 challenge and 426 upgrade lines; the `route.method` 405 (no `Allow` line); and every other file, including src/admin.cho, src/route.cho, and generated/routes.cho. The file's edition stays 5, so no set edition line is needed.
+
+Out of scope: an `Allow` header for any other 405 (including `route.method`, whose value comes from the route table); a general `Allow` mechanism in problem.cho; any change to how the admin listener answers, or to its other refusals (`admin.path`, `admin.body`, and so on); and any end-to-end script test of the live admin port. Those are later changes if they are wanted.

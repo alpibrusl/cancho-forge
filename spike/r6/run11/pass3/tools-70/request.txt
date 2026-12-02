@@ -1,0 +1,52 @@
+Fix issue 70 (one slice: the `--max-line-bytes=N` spelling in the line-too-long repair) so that `seek`, `peek` and `tally` offer the same retry repair for `--max-line-bytes=N` as for --max-line-bytes N.
+
+Today: in `too_long` in `contract/limit.cho`, the repair is built only when the flag's value is a whole argument. The code is:
+
+```
+    let at = cli.value_index(parsed, table, "max-line-bytes");
+    var n = buffer.empty(heap, 20);
+    n = buffer.push_nat(heap, n, l.longest);
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+        ...
+    } else {
+        w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+    }
+```
+
+For `--max-line-bytes=100`, `value_index` returns the index of that whole argument, but `value_is_whole` is false, since the value starts after the `=`. So the code falls to the final `else`, which gives repair: {"kind": "none", ...} with a false reason, though a retry exists. The spaced form works. The fix is in the same function, so it covers all three tools.
+
+Facts: `cli.value_is_whole` answers contents(p.slots)[3 * i + 2] == 0. For the `=` spelling, `value_at` in `contract/cli.cho` records the value's offset as the position after `=` (non-zero), so the flag is not whole. `retry_replacing` replaces the whole argument at index `at`, which for the `=` spelling is the `--max-line-bytes=100` argument itself.
+
+What to change, in `contract/limit.cho`, function `too_long`: insert one branch between the existing first branch and the at < 0 branch. Before:
+
+```
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+After, with the new branch inserted immediately before it:
+
+```
+    } else if l.longest <= ceiling && at >= 0 {
+        var flagged = buffer.empty(heap, 24);
+        flagged = buffer.append(heap, flagged, "--max-line-bytes=");
+        borrow n as &r in {
+            flagged = buffer.append(heap, flagged, buffer.bytes(r));
+        }
+        borrow flagged as &q in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
+        }
+        buffer.drop(heap, flagged);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in that file changes. The first branch stays as it is, so the spaced form keeps replacing only the number. The final `else` is unchanged and still covers a line longer than the ceiling.
+
+What must not change: the spaced-form repair (`--max-line-bytes` followed by the number, with only the number replaced); the at < 0 branch that adds the flag when it was the default; the `repair_none` reason when the longest line exceeds the ceiling; the `detail` and error fields written by `too_long`; and every file other than `contract/limit.cho` and the new test file. No edition changes.
+
+The test: create `tests/conformance/test_limit_equals.py`. Imitate the class structure of `tests/conformance/test_confinement.py` (a `unittest.TestCase` subclass with `setUp` and `tearDown` that call harness.Fixture() and cleanup()). It starts with harness.Fixture(), writes `long.txt` into the fixture's root directory containing one short line and one line of exactly 5006 bytes, then runs harness.run("seek", "--root", <root>, "--max-line-bytes=100", "gamma", "long.txt"). It checks two things. First, the first error in the result has rule `limit.line-too-long`, and its repair has kind `retry` with an argv that contains `--max-line-bytes=5006` in place of `--max-line-bytes=100`, and the repair's kind is not `none`. Second, the same invocation with the spaced form --max-line-bytes 100 yields a retry whose argv contains `--max-line-bytes` followed by `5006`. Before the change, the first check fails, since the repair is `none`.
+
+Out of scope: the rest of issue 70 beyond this slice, including any other reading of the repair text, any change to `toolbox.cli` or `toolbox.fail`, the other rules in these tools, and any generated output under `generated/` or `manifests/`. The remaining tools that share this function are covered by this change but are not separately tested here.
