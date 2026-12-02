@@ -843,7 +843,8 @@ Section 35 says that if the benchmark fails the numbers are recorded and the per
 1. **The writer's variance is now the largest loss.** Across R-13 to R-15 each of the nine issues is done in at least one run (gateway 71
    only by section 30's reading), and the issues not done move: R-15 gained gateway 68 and tools 69, both lost to the writer in R-14,
    and lost gateway 57, done in R-14. Of the last two runs' four writer-fault refusals, three are requests too large.
-   Before the next change, measure it directly and cheaply: write each benchmark request three times and run only the selection check (about $0.02 a request, no build), so the refusal rate per issue is known rather than read off one run.
+   Before the next change, measure it directly and cheaply: write each benchmark request three times and run only the selection check
+   (about $0.02 a request, no build), so the refusal rate per issue is known rather than read off one run.
 2. **The refusal says what to narrow for any request.** Today the builder's refusal lists sizes only for names between backticks, so a
    request with none (gateway 57) gets no help on its second try, and gateway 71's second try grew. The builder could list what each
    paragraph, or each named file, selects, as section 36 did by hand.
