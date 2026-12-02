@@ -1,0 +1,53 @@
+Bind the admin listener to the loopback address 127.0.0.1 instead of every interface. This is slice 1 of issue 57 (admin port: loopback by default, or authenticated).
+
+Today: in src/gateway.cho, the function admin_listening answers the admin listener's tcp_listen call. The call binds every interface, so the admin port, which serves /metrics, /healthz and /readyz (route names and counters), is reachable from any host with no authentication:
+
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+
+The file is edition 6;, and its main destructures eight fields: let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);.
+
+Facts: tcp_listen_on(net, host, port, backlog, flags) is an edition 9 builtin. It is tcp_listen with the host given as a string literal holding a dotted-quad IPv4 address, under the same net_in label. The net in main has the unnarrowed bound Net(""), which covers any host. At edition 9, split answers ten fields: the eight above, then exec and tty. A program that does not use them releases them with release(exec); and release(tty);.
+
+Exactly what to change, in src/gateway.cho only:
+
+1. Set the edition. Replace the line
+```
+edition 6;
+```
+with
+```
+set edition 9
+```
+
+2. In admin_listening, replace
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+with
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+The signature and its row, [net_in("")], stay unchanged.
+
+3. In main, replace
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+with
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+
+Nothing else in the file changes. plain_listening and tls_listening keep tcp_listen and keep binding every interface.
+
+What must not change: the plain and TLS listeners and their calls; the Listening handling in main and in serve; the signal claim "HUP,INT,TERM"; the status values; the deploy fields read; the files under generated/, scripts/ and src/proxy.cho; and every existing test.
+
+The test to add: tests/e2e/admin_loopback_test.py. It imitates tests/e2e/path_truncated_test.py for its structure, its sys.path line and its main. It starts a gateway with P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(), admin=True), then checks that the admin port answers a GET /healthz request sent to 127.0.0.1 with status 200. It prints one line per case and exits 0 only if every case passes. A script can only see the loopback, so it does not prove that other interfaces are refused. It guards that the admin listener still serves on loopback after the change.
+
+Out of scope, as later changes: an admin_bind setting in the deployment and the generator; authentication on the admin port (the API-key or JWT policy); the generator's warning for an unauthenticated exposed admin port; the documentation (README, observability docs, known limits); and any change to the plain or TLS listeners.

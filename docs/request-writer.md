@@ -771,5 +771,83 @@ requests): item 3 does not make tools 69 fit. The request with backticks selects
 backtick spans of its prose; a fenced block has none); the one without, 748,578 before and 744,803 after, and still 740,518 with all three
 fenced blocks removed: its prose names the rest. So the expectation, written here before the run, is that tools 69 is refused again for its
 size unless the writer writes a narrower request; item 3 is kept because it is the rule section 34 named, and the rule of the benchmark is
-not changed for it. Item 1, checked by hand with the stand-in agent on gateway 68's base and its dictated test: the note names line 137,
+not changed for it. *(Corrected after the run: the expectation was wrong. Tools 69 fit, at 396,323 bytes, because this run's writer
+wrote a narrower request, and the R-14 builder selects the same 396,323 from it; item 3 changed nothing. Section 36.)* Item 1, checked
+by hand with the stand-in agent on gateway 68's base and its dictated test: the note names line 137,
 `bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0`, the second of its four assertions and the wrong one.
+
+## 36. R-15, measured *(2026-12-02; `spike/r6/run10/`)*
+
+One run of section 35's benchmark, $0.51 **[m]** (`run10/results.tsv`). No row stopped on the network. The judgements are the
+assistant's, from the files named. No reading of section 30 was needed: gateway 66 passes the hand check in both builds, and gateway 71
+was not built.
+
+| issue | writer | build 1 / build 2 | hand check | |
+|---|---|---|---|---|
+| gateway 57 | try 2, after the person's choice | not built: `bundle-too-large` both tries | | not done: **the writer's** (R-14: done) |
+| gateway 66 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 67 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 68 | try 1 | accepted / accepted | pass / pass | done (R-13, R-14: stuck) |
+| gateway 71 | try 2 | not built: `bundle-too-large` both tries | | not done: **the writer's** (R-14: stuck) |
+| tools 67 | try 2 | accepted / accepted | pass / pass | done (try 1 selected 403,987; try 2, 284,066) |
+| tools 68 | try 1 | accepted / accepted | pass / pass | done |
+| tools 69 | try 1 | accepted / accepted | pass / pass | done (396,323; R-14: not built) |
+| tools 70 | try 1 | accepted / accepted | pass / pass | done |
+
+**Done: 7 of 9, all by the hand check. None wrong. The rule fails** on two of its conditions: issue 57 is not done, and two refusals are
+the writer's fault (gateway 57 and 71, by section 27's precedent). Every accepted build was accepted on its first attempt but one (tools
+67's second build, on its second, after a script test failed).
+
+What each of section 35's items did, from the files:
+
+1. **Which assertion failed: not used.** No cancho test trapped in any attempt of any build, so the probe never ran (no
+   `first-failing-assertion` line in any `build.log`). Gateway 68 is done for another reason: its request dictates the same wrong
+   assertion as R-13 and R-14 (`bytes.find(buf[0..r], "Allow") < 0`, `run10/gateway-68/request.txt` line 40), and **both builds corrected
+   it on their first attempt**, before any test ran (`"\r\nAllow"` and `"\r\nAllow: "`, `build-co.patch`, `build-co2.patch`). This is the
+   first correction of a dictated test in any run; section 32's permission was in R-14's task too, where eight attempts kept the test, so
+   the assistant reads it as variance, not as the effect of anything R-15 changed.
+2. **An error under its own file: not used.** No build failed to compile a test, so no error was filed.
+3. **Quoted current code does not select: not used**, in effect. Tools 69 fit because the writer wrote a narrower request: the R-14
+   builder selects the same 396,323 bytes from it (`run10/selection-crosscheck.tsv`). Section 35's expectation that it would be refused is
+   corrected there.
+4. **Which files each test set compiles: in every gateway task, not tested.** The list is in the task (`bundle.txt.task`), but gateway 71,
+   the issue it was for, was not built.
+
+The two refusals, measured without a model (`run10/selection-crosscheck.tsv`, `cancho-build --select-only`):
+
+* **Neither comes from the builder change.** The R-14 builder selects the same bytes from both of this run's requests (621,522 for
+  gateway 57; 439,876 and 643,499 for gateway 71), and the R-15 builder still fits R-14's requests for the same issues (243,768 and
+  314,776). The writer wrote different, larger requests.
+* **Gateway 57: the prose selects, not the code.** With every fenced block removed the selection is still 621,522. No single word or
+  paragraph accounts for it: removing one paragraph at a time, the largest drop is 70,641 bytes, from the list of what must not change,
+  which names `src/proxy.cho`; R-14's request for the same slice was about as long (3,309 bytes against 3,065) and selected 243,768. The
+  second try was the same size as the first, so the refusal message, which lists sizes only for names between backticks, gave this
+  request (it has none) nothing to narrow.
+* **Gateway 71: the narrower try was larger** (439,876 then 643,499), as in R-12 and R-14. The first try's refusal named
+  `` `src/proxy.cho` `` at 513,865 alone; the second dropped the backticks and named more in prose.
+
+**The live lane** (`run10/live/`, not scored, $0.02 **[m]**): gateway #65 `DECLINE outside-paths`, as in R-13 and R-14; gateway #37
+`DECLINE too-large`. #37's first slice was merged as alpibrusl/cancho-gateway#74, and the writer declined the rest (the `Rule` enum,
+which crosses every caller of `framing`), in the assistant's reading rightly.
+
+**The builder's CI** (cancho-code#139): the gate job failed on the PR's first CI run because `scripts/test-journal.sh` builds the tool
+from its own file list, which lacked `src/testprobe.cho`. It was fixed in a test script only (`00cf027`), so the `cancho-build` this run
+used (`binaries.txt`, `dd723cc`) is unchanged.
+
+Cost of R-15: $0.51 benchmark, $0.02 live **[m]**; the selection checks above ran no model.
+
+## 37. What changes next *(proposed, not decided)*
+
+Section 35 says that if the benchmark fails the numbers are recorded and the person decides. From section 36's files:
+
+1. **The writer's variance is now the largest loss.** Across R-13 to R-15 each of the nine issues is done in at least one run (gateway 71
+   only by section 30's reading), and the issues not done move: R-15 gained gateway 68 and tools 69, both lost to the writer in R-14,
+   and lost gateway 57, done in R-14. Of the last two runs' four writer-fault refusals, three are requests too large.
+   Before the next change, measure it directly and cheaply: write each benchmark request three times and run only the selection check (about $0.02 a request, no build), so the refusal rate per issue is known rather than read off one run.
+2. **The refusal says what to narrow for any request.** Today the builder's refusal lists sizes only for names between backticks, so a
+   request with none (gateway 57) gets no help on its second try, and gateway 71's second try grew. The builder could list what each
+   paragraph, or each named file, selects, as section 36 did by hand.
+3. **Items 1, 2 and 4 stay in the builder** (they cost nothing when nothing fails, and they have tests), but none has been measured on a
+   failure yet. The probe is measured only when a dictated cancho test traps again.
+4. **Whether the request writer is built into Forge now** (section 32's decision, conditional on a pass) is the person's: on the numbers it
+   does better than R-14 on everything except issue 57, which section 20 requires.

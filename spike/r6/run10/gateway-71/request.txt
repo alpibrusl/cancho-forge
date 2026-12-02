@@ -1,0 +1,69 @@
+Slice of issue 71: the access log writes `"path_truncated":true` for a path longer than 128 bytes. This change keeps up to 255 path bytes in the client record, so the log's existing 128-byte cut can see that a longer path was sent.
+
+Today: in the file proxy.cho, the function head_ready stores the request path with a cap of 128:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+The cap keeps only the first 128 bytes, so the access log never sees a longer path, and the key is never written. The log's own cut is in the file accesslog.cho, in line_full: it writes `path_truncated` only when the number of input bytes it kept is less than the path's length. With a stored path of at most 128 bytes, that never holds. The unit test of the line builder passes because it is called with the full path directly.
+
+Exactly what to change:
+
+1. In the file shared.cho (in the gateway's src directory), the function ws_accept_at and the function meta_size change as follows.
+
+```
+pub fn ws_accept_at() -> [] int {
+    return 252;
+}
+```
+
+becomes
+
+```
+pub fn ws_accept_at() -> [] int {
+    return 380;
+}
+```
+
+```
+pub fn meta_size() -> [] int {
+    return 288;
+}
+```
+
+becomes
+
+```
+pub fn meta_size() -> [] int {
+    return 408;
+}
+```
+
+In the comment above meta_size in the same file, change "252 bytes of the request's record" to "379 bytes of the request's record".
+
+2. In the file proxy.cho, inside head_ready, change the path's cap from 128 to 255:
+
+```
+shared.meta_put(core, k, 124, 255, 3, http.path(view, tb));
+```
+
+In the header comment of proxy.cho, the description of the client's meta area is now out of date. Change its "256" to "408", and change "path up to `?` (128 at 124)" to "path up to `?` (255 at 124)".
+
+The new layout of the client's meta area: the request id at 4 (64 bytes), the tag at 68 (40 bytes), the method at 108 (16 bytes), the path at 124 (up to 255 bytes, ending at 379), and the WebSocket accept value at 380 (28 bytes, ending at 408). The length bytes at 0, 1, 2 and 3 do not move. A length of 255 fits in one byte.
+
+What must not change:
+- The access-log line builder in accesslog.cho: its 128-byte input cut, its 256-byte output cut, and its path_truncated rule stay exactly as they are.
+- The id, tag and method fields and their length bytes.
+- The WebSocket accept function k_accept in wstunnel.cho. It reads the accept offset through ws_accept_at, so it moves with the constant and is otherwise unchanged.
+- The editions. shared.cho stays edition 5 and proxy.cho stays edition 6. Add no set-edition line.
+- Every other key of the access-log line, and every other meta field.
+
+The test to add: a new script at tests/e2e/path_truncated.py. Imitate tests/admin_test.py: it runs against the built gateway through the helper tests/proxy_test.py, imported as the existing tests import it, and starts an upstream and a gateway in the same way, with a route for `/echo/`. It has two cases, each printing one line and setting ok:
+
+- Case 1: a request with the target `/echo/` followed by 123 letter a bytes (a 129-byte path), and the header Host: x. The answer must be 200. The last access-log line must parse as JSON. Its path must equal `/echo/` followed by 121 letter a bytes (128 bytes in all), and its path_truncated must be true. Before this change the key is absent, so this case fails.
+- Case 2: a request whose path is exactly 128 bytes. The line's path must be those 128 bytes, and the key path_truncated must be absent. This case passes before and after the change, and guards against marking a path that was not cut.
+
+The script exits 0 only if both cases pass, as the template in the test environment says.
+
+Out of scope: the rest of issue 71, and the documentation in the file observability.md. The unit test of the line builder already passes and is not changed. Also out of scope: the 256-byte output cut and the escaping rules, which are correct as they are. A later change can add a unit test that calls head_ready with a 255-byte path, if the test harness can reach it.

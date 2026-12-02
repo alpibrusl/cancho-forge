@@ -1,0 +1,60 @@
+Refuse, in `rewrite_response` in `src/forward.cho`, an upstream response head whose `Connection` header names `Transfer-Encoding` or `Content-Length`, so that the framing header is never silently dropped (issue 66, the whole fix; one slice).
+
+Today: `rewrite_response` calls `copy_headers`, which skips every header named by the upstream's `Connection` header (`named_by_connection`). For the head HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n the written head has no `Transfer-Encoding`, while the proxy still relays the chunked body bytes unchanged (`pump_response` in `src/proxy.cho` frames the body from the parsed response, not from the written head). The client gets a head with no framing header and raw chunk framing as content. The same happens to Content-Length: 5 with Connection: close, content-length. The request side already refuses this (`rewrite_with` returns 0 - 1 when `connection_lists` finds `content-length`, `transfer-encoding` or `host`); the header comment of `src/forward.cho` says the same rule shapes the response head.
+
+Facts: `connection_lists` is already defined in `src/forward.cho` with the signature connection_lists(src, table, count, token). It answers true when one of the first `count` headers is a `Connection` whose comma-separated values include `token`, ignoring case. The header count of a parsed head is `table[2]`, which `rewrite_response` already passes to `copy_headers`. A refusal from `rewrite_response` is already handled by `pump_response` (it calls `shared.drop_session`).
+
+Exactly what to change:
+
+1. In `src/forward.cho`, in the function `rewrite_response`, add the refusal as the first statement of the body, before var k = out.put(...):
+
+Before:
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+```
+
+After:
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    if connection_lists(src, table, table[2], "content-length") || connection_lists(src, table, table[2], "transfer-encoding") {
+        return 0 - 1;
+    }
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+```
+
+2. In `tests/forward_test.cho`, add two test functions after `test_a_response_head_that_does_not_fit_is_refused`, imitating its form (region, response.slots(16) table, `alloc_slice`, `response.parse`, `test.assert_eq`):
+
+```
+fn test_a_response_whose_connection_names_transfer_encoding_is_refused() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
+        test.assert(response.parse(resp, table) > 0);
+        test.assert_eq(forward.rewrite_response(resp, table, out, "i-7"), 0 - 1);
+    }
+    return 0;
+}
+
+fn test_a_response_whose_connection_names_content_length_is_refused() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
+        test.assert(response.parse(resp, table) > 0);
+        test.assert_eq(forward.rewrite_response(resp, table, out, "i-7"), 0 - 1);
+    }
+    return 0;
+}
+```
+
+Both tests fail on the current code, where `rewrite_response` returns a positive length for these heads.
+
+Note for the second test: `response.parse` is called on the full text, and `rewrite_response` is given the same full text; `copy_headers` is never reached on the new path.
+
+What must not change: `copy_headers`, `rewrite`, `rewrite_with`, `rewrite_auth`, `rewrite_upgrade` and their tests in `tests/forward_test.cho`; the rule tags and statuses of `forward`; `src/response.cho`; `src/proxy.cho`; the edition of `src/forward.cho` (stays 5, no set edition line); every existing test in `tests/forward_test.cho`, including `test_the_response_head_loses_hop_by_hop_headers_and_closes`, which names `keep-alive` and `X-Drop` and is unaffected.
+
+The test to add: its path is `tests/forward_test.cho`, imitating the existing test `test_a_response_head_that_does_not_fit_is_refused` in the same file. The first new test starts from a chunked response whose `Connection` names `Transfer-Encoding` and checks that `rewrite_response` answers 0 - 1. The second starts from a Content-Length: 5 response whose `Connection` names `content-length` and checks the same answer.
+
+Out of scope: keeping the framing header instead of refusing (the issue allows either; this change refuses); any change to the request side; any other hop-by-hop or response framing behaviour; the `Host` token in response heads (not named by the issue).

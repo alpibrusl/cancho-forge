@@ -1,0 +1,56 @@
+Add Upgrade: websocket to the 426 head that `response_challenge` in `src/problem.cho` writes, so the head matches RFC 9110 section 15.5.22 (issue 67, the whole issue; one slice).
+
+Today: in `src/problem.cho`, `response_challenge` writes the 426 head's extra header like this:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+It writes Sec-WebSocket-Version: 13 but no `Upgrade` header. RFC 9110 section 15.5.22 says a server MUST send an `Upgrade` header field in a 426 response, naming the protocol required. So the head for the rule ws.version has no \r\nUpgrade: websocket\r\n, and a client cannot tell which protocol to switch to.
+
+Facts: the head is built from offset 0 in `response_challenge`, and Content-Length is computed from the body alone (fixed + len(reason(status)) + out.digits(status) + len(rule) + len(id)), so adding a header line does not change Content-Length. The only status that gets this header is 426, so the change is confined to that branch.
+
+Exactly what to change:
+
+File `src/problem.cho`, function `response_challenge`. Replace the 426 branch with:
+
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: the protocol the server requires. RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+Nothing else in the file changes.
+
+File `tests/problem_test.cho`: add one new test function at the end of the file, after `test_the_route_ceilings_429_is_the_same_response_with_its_own_rule`. Keep the file's edition line and imports as they are.
+
+What must not change:
+- The `reason` function and the body written by `body`.
+- Content-Length computation in `response_challenge`.
+- The Sec-WebSocket-Version: 13 line, which stays in the 426 head.
+- The heads of every other status (the 401, 429 and 404 tests must still pass byte for byte).
+- The signatures of `response`, `response_after` and `response_challenge`.
+
+The test to add, in `tests/problem_test.cho`, imitating the existing test functions in that same file (for example the 429 test). It starts a region with a 512-byte buffer and calls `problem.response` with status 426, rule "ws.version" and id "1a-1f90-0000002a". It checks that the result is positive, that the head contains "\r\nUpgrade: websocket\r\n", and that it still contains "\r\nSec-WebSocket-Version: 13\r\n". Written as code:
+
+```
+fn test_a_426_names_the_protocol_it_requires() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 426, "ws.version", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0);
+    }
+    return 0;
+}
+```
+
+This test fails on the current code, because the Upgrade line is absent, so `bytes.find` answers -1.
+
+Out of scope: nothing else in issue 67. The issue names only this 426 response; other statuses and the WebSocket handshake code in `src/websocket.cho` are not touched.

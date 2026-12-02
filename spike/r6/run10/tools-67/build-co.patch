@@ -1,0 +1,71 @@
+diff -ruN base/tests/conformance/test_list_paging.py tree/tests/conformance/test_list_paging.py
+--- base/tests/conformance/test_list_paging.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_list_paging.py	2026-12-02 11:18:47
+@@ -0,0 +1,50 @@
++"""`list --max-entries N` and `--skip N` page the sorted listing (issue 67).
++
++The cap must cut the sorted names, not the first names the kernel returned, so the first page of a
++directory is its first names in byte order, and following the next cursor visits every name once.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++
++NAMES = ["many/f%02d" % i for i in range(40)]
++
++
++class ListPaging(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        d = self.fx.path("many")
++        d.mkdir()
++        for i in range(40):
++            (d / ("f%02d" % i)).write_bytes(b"")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def page(self, *args):
++        r = run("list", "--root", str(self.fx.root), *args)
++        lines = r.lines()
++        paths = [rec["path"] for rec in lines if rec.get("type") == "entry"]
++        return paths, lines[-1].get("next")
++
++    def test_first_page_is_the_first_sorted_names(self):
++        paths, nxt = self.page("--max-entries", "5", "many")
++        self.assertEqual(paths, NAMES[:5])
++        self.assertEqual(nxt, {"skip": 5})
++
++    def test_following_the_cursor_visits_every_name_once(self):
++        seen = []
++        skip = 0
++        for _ in range(20):
++            paths, nxt = self.page("--max-entries", "7", "--skip", str(skip), "many")
++            seen.extend(paths)
++            if nxt is None:
++                break
++            skip = nxt["skip"]
++        self.assertEqual(seen, NAMES)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/list/list.cho tree/tools/list/list.cho
+--- base/tools/list/list.cho	2026-12-02 11:17:50
++++ tree/tools/list/list.cho	2026-12-02 11:18:47
+@@ -168,9 +168,10 @@
+ fn walk[&h, &i, &d, &p](heap: &!h Heap, io: &!i Io, plan: Plan, dir: &d Dir, prefix: &p [byte], depth: int, errs: fail.Errors, state: Walk) -> [heap, dir_read, io_write] (fail.Errors, Walk) {
+     var e = errs;
+     var w = state;
+-    // Never more names than the run could still report, plus one to know it
+-    // was cut.
+-    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
++    // Read every name of the directory, then sort them: the cap must cut the
++    // sorted listing, not the first names the kernel returned. The memory this
++    // costs is the directory's names (issue 67).
++    let names = dirs.list(heap, dir, most_entries() + 1);
+     borrow names as &n in {
+         if dirs.failed(n) != 0 {
+             e = fail.io_error(heap, e, dirs.failed(n), false, prefix);

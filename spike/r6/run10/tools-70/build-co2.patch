@@ -1,0 +1,65 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-12-02 11:31:37
++++ tree/contract/limit.cho	2026-12-02 11:34:20
+@@ -65,6 +65,16 @@
+             i = i + 1;
+         }
+         w = fail.retry_close(heap, o);
++    } else if l.longest <= ceiling {
++        var f = buffer.empty(heap, 32);
++        f = buffer.append(heap, f, "--max-line-bytes=");
++        borrow n as &r in {
++            f = buffer.append(heap, f, buffer.bytes(r));
++        }
++        borrow f as &fr in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(fr));
++        }
++        buffer.drop(heap, f);
+     } else {
+         w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+     }
+diff -ruN base/tests/conformance/test_line_limit_equals.py tree/tests/conformance/test_line_limit_equals.py
+--- base/tests/conformance/test_line_limit_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_line_limit_equals.py	2026-12-02 11:34:20
+@@ -0,0 +1,41 @@
++"""The `--max-line-bytes=N` spelling gets the same retry repair as the spaced form (issue 70).
++
++`toolbox.limit.too_long` repaired only a cap given as a whole argument (`--max-line-bytes N`). With `--max-line-bytes=100`
++the value starts inside its argument, so the repair fell through to "the longest line is longer than the ceiling", which is
++false here: the longest line is well under the ceiling.
++
++What is checked, by running the built `seek` on a file with one 5006-byte line and shorter lines:
++
++* the first error is `limit.line-too-long`;
++* its repair is a retry (not `none`), whose argv has `--max-line-bytes=5006` in place of `--max-line-bytes=100`.
++"""
++
++import shutil
++import unittest
++
++from harness import Fixture, run
++
++
++class LineLimitEquals(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        long_line = b"g" * 5000 + b" gamma"
++        self.fx.path("long.txt").write_bytes(b"short gamma\n" + long_line + b"\nend gamma\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def test_equals_form_is_repaired_like_the_spaced_form(self):
++        r = run("seek", "--root", str(self.fx.root), "--max-line-bytes=100", "gamma", "long.txt")
++        self.assertEqual(r.first_rule(), "limit.line-too-long", r)
++        err = r.errors()[0]
++        repair = err["repair"]
++        self.assertNotEqual(repair["kind"], "none", r)
++        self.assertEqual(repair["kind"], "retry", r)
++        argv = repair["argv"]
++        self.assertIn("--max-line-bytes=5006", argv, r)
++        self.assertNotIn("--max-line-bytes=100", argv, r)
++
++
++if __name__ == "__main__":
++    unittest.main()

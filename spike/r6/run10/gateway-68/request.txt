@@ -1,0 +1,55 @@
+Adds the Allow: GET header that RFC 9110 section 15.5.6 requires on the 405 that `problem.response` writes for the rule `admin.method`, from issue 68 in alpibrusl/cancho-gateway. This is the whole of issue 68.
+
+Today: in `response_challenge` in `src/problem.cho`, the head is written field by field, and nothing writes an `Allow` header. The only status-specific header is the 426 one:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+    k = out.put(out, k, "\r\nX-Request-Id: ");
+```
+
+So problem.response(buf, 405, "admin.method", "admin") writes a 405 head with no `Allow` line. The rule `admin.method` is produced only by the admin listener (`src/admin.cho`, `tag` and `status`, code 10 gives 405 and "admin.method"), and that listener serves `GET` only, so the value is fixed. The 405 for `route.method` must not change, because its `Allow` value depends on the routes and is not known here.
+
+Facts the change needs: `bytes.equal` is already imported in `src/problem.cho` (import std.bytes;), and `out.put` writes a string at an offset and answers the new offset. The head length is not affected: `Content-Length` counts the body only, and the body is written by `body` after the head.
+
+Exactly what to change:
+
+1. In `src/problem.cho`, in the function `response_challenge`, insert this block directly after the 426 block and before the line that writes `X-Request-Id`:
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+   The head is then ...Content-Length: N\r\nAllow: GET\r\nX-Request-Id: ...\r\nConnection: close\r\n\r\n for this rule, and unchanged for every other status and rule.
+
+2. In `tests/problem_test.cho`, append this new function at the end of the file. It imitates the existing `test_a_429_names_when_to_come_back_and_no_other_response_does` in the same file, using the same region a, buffer and `test.assert` style:
+
+```
+fn test_the_admin_405_allows_get_and_the_route_405_does_not() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 405, "admin.method", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\nX-Request-Id: 1a-1f90-0000002a\r\n") > 0);
+        let r = problem.response(buf, 405, "route.method", "1a-1f90-0000002a");
+        test.assert(r > 0);
+        test.assert(bytes.find(buf[0..r], "Allow") < 0);
+    }
+    return 0;
+}
+```
+
+   The test starts `problem.response` for the rule `admin.method` with status 405 and checks that the head contains Allow: GET between `Content-Length` and `X-Request-Id`. It also starts `problem.response` for the rule `route.method` with status 405 and checks that its head has no `Allow` at all. The first assertion fails on the current code, because no `Allow` is written.
+
+What must not change:
+- The rule `route.method` and its 405: no `Allow` header is added for it, and nothing in `src/route.cho` changes.
+- `reason`, `body`, `response`, `response_after`, and the `Content-Length` computation in `response_challenge`.
+- The 401 `WWW-Authenticate` branch, the 426 branch, and the `Retry-After` branch.
+- Every existing test in `tests/problem_test.cho`, including the exact-bytes 404 and 429 tests, which use other statuses and rules.
+- `src/admin.cho`: the code and the tag for `admin.method` are unchanged.
+
+Out of scope: the `Allow` value for `route.method`, which depends on the routes and is a later change; any other status that could carry `Allow`; the admin listener's other refusals (`admin.path`, `admin.body`, `admin.version`, `admin.request`), which the issue does not name; and any change to `generated/routes.cho` or the generator.

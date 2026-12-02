@@ -1,0 +1,79 @@
+diff -ruN base/tests/conformance/test_replace_noop.py tree/tests/conformance/test_replace_noop.py
+--- base/tests/conformance/test_replace_noop.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_replace_noop.py	2026-12-02 11:30:08
+@@ -0,0 +1,60 @@
++"""replace answers changed false, and writes nothing, when the result equals the file's content.
++
++Before the fix a replacement whose new content equals the old (`--old alpha --new alpha`), or a run with no
++occurrence and `--expect 0`, rewrote the file and answered changed true. A real change must still answer
++changed true and write.
++"""
++
++import hashlib
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import Fixture, run
++
++
++class Noop(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.name = "noop.txt"
++        self.path = self.fx.root / self.name
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def reset(self, data=b"alpha\n"):
++        self.path.write_bytes(data)
++
++    def invoke(self, *args):
++        return run("replace", "--root", str(self.fx.root), *args, self.name, cwd=str(self.fx.root))
++
++    def check_noop(self, *args):
++        self.reset()
++        before = self.path.read_bytes()
++        r = self.invoke(*args)
++        self.assertEqual(r.status, 0, r.stdout)
++        d = r.doc()["data"]
++        self.assertIs(d["changed"], False, r.stdout)
++        self.assertEqual(d["before_sha256"], d["after_sha256"], r.stdout)
++        self.assertEqual(d["diff"], [], r.stdout)
++        self.assertEqual(self.path.read_bytes(), before)
++
++    def test_same_old_and_new_is_a_noop(self):
++        self.check_noop("--old", "alpha", "--new", "alpha")
++
++    def test_no_occurrence_with_expect_zero_is_a_noop(self):
++        self.check_noop("--old", "no such text", "--new", "x", "--expect", "0")
++
++    def test_a_real_change_still_writes_and_answers_changed(self):
++        self.reset()
++        r = self.invoke("--old", "alpha", "--new", "beta")
++        self.assertEqual(r.status, 0, r.stdout)
++        d = r.doc()["data"]
++        self.assertIs(d["changed"], True, r.stdout)
++        self.assertNotEqual(d["before_sha256"], d["after_sha256"], r.stdout)
++        self.assertEqual(self.path.read_bytes(), b"beta\n")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/replace/replace.cho tree/tools/replace/replace.cho
+--- base/tools/replace/replace.cho	2026-12-02 11:27:09
++++ tree/tools/replace/replace.cho	2026-12-02 11:30:08
+@@ -167,7 +167,10 @@
+                     buffer.drop(heap, listed);
+                     listed = lines;
+                     o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+-                    if cli.has(parsed, table, "dry-run") {
++                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
++                    if bytes.equal(content, have) {
++                        // Nothing would change: no plan, no write. `o` already says changed false.
++                    } else if cli.has(parsed, table, "dry-run") {
+                         o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                     } else {
+                         var failed_errno = 0;
