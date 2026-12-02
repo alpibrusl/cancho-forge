@@ -15,6 +15,12 @@ What the script may assume:
   answer; gw.log_lines() and gw.log_since(n, want) read its access log; gw.stop() stops it. Read tests/proxy_test.py for the rest.
 * Python 3 with the standard library; no other package.
 
+What the script may NOT assume:
+* Linux. The sandbox is macOS's (sandbox-exec): there is no /proc (no /proc/net/tcp, no /proc/self), and no ss, netstat or ip.
+* That it can see the network from outside. Only the loopback is reachable, so a script cannot tell whether a port is reachable
+  from another machine; test the address a listener is given where the code chooses it (a test function under tests/), and
+  keep the script to what a client on the loopback can observe.
+
 A script prints one line per case and exits 1 if any case failed, as:
       def main():
           ok = True

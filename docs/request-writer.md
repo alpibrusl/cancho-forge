@@ -625,3 +625,107 @@ From section 30's files, each small and each measured on the same set before any
    person: the first keeps the writer's request authoritative, the second trusts the gate).
 4. **The live lane gets a person's choice step**, as issue 57 has: #37's proposed first slice, if the person takes it, is a request the
    pipeline can build.
+
+## 32. R-14: section 31's first three, and the run *(designed and built before the run, 2026-12-01)*
+
+The person chose section 31's items 1 to 3 as the next design (2026-12-01); item 4 (a person's choice in the live lane) is not in it.
+
+1. **The builder's feedback keeps the failures** (cancho-code, `change.failures_of`, docs/repo-patch.md "What a failed run says"): a
+   failed test run longer than the feedback's room keeps the lines that say what failed, each under its set, then the end; it is no longer
+   cut from the start. Gateway 68's output, given to it, keeps `test_the_admin_405_... FAILED`, its heading and the trap.
+2. **The test environment says what a test may not assume** (`spike/r6/env/gateway.md`, `tools.md`, the operator's): the sandbox is
+   macOS's, with no `/proc`, `ss` or `netstat`; and, for the gateway, a script sees only the loopback, so the address a listener is given
+   is tested where the code chooses it. Written from the sandbox (`script-test.sh`, `script-test-loopback.sb`), not from a hand change.
+3. **A test the request writes out may be corrected** (cancho-code, the task text, docs/repo-patch.md "A test the request writes out"):
+   it is the writer's proposal and no one has run it; when it fails because it is wrong, the model corrects it to check what the request
+   means and keeps the change. The gate is unchanged. The writer's prompt is unchanged (the second of section 31's two ways, chosen
+   because it keeps the gate as the judge and does not ask the writer to run what it cannot).
+
+**R-14**, fixed here before the run:
+
+* **The benchmark**: `set.tsv`, the same nine issues and bases, two builds each, section 26's rule unchanged (an issue done when one of
+  its builds is done, wrong when any accepted build is wrong; issue 57 as section 20 says; at least six of nine done, none wrong, no refusal
+  the writer's fault). Section 30's two readings (gateway 66 by the issue, gateway 71 by behaviour) apply again where the same shapes
+  recur, and are reported both ways. A dictated test the builder corrected is not a refusal; whether the correction checks what the
+  request means is part of the judgement and is reported.
+* **The live lane** as in R-13 (`live.tsv`, not scored), for comparison.
+* **The binaries**, built before the run at the compiler d44389e2: Forge and its workers from `main` after #163 (unchanged since R-13),
+  `cancho-build` from cancho-code's `r14-feedback` at d9e5356 (on `r13-builder-inputs`), with the pilot's `cancho-agent`. Only the three inputs above differ from R-13.
+* If the benchmark passes, the request writer is built into Forge. If it fails, the numbers are recorded and the person decides.
+
+## 33. R-14, measured *(2026-12-01; `spike/r6/run9/`)*
+
+One run of section 32's benchmark, $0.83 **[m]**, and one row run again: tools 67's writer call stopped on the network ("the host could
+not be resolved", `run9/tools-67-dns/ask.err`), before any request was written, so that row was run alone with the same binaries, $0.05
+**[m]** (`run9/results.tsv` holds the rerun's row). The judgements are the assistant's, from the files named. No reading of section 6 or 13
+was needed: every done issue passed its hand check.
+
+| issue | writer | build 1 / build 2 | hand check | |
+|---|---|---|---|---|
+| gateway 57 | try 1, after the person's choice | accepted / accepted | pass / pass | done (R-13: stuck / stuck) |
+| gateway 66 | try 2 | accepted / accepted | pass / pass | done (R-13: done only by the issue's reading) |
+| gateway 67 | try 1 | accepted / accepted | pass / pass | done |
+| gateway 68 | try 1 | stuck / stuck | | not done: **the writer's test**, not corrected (below) |
+| gateway 71 | try 1 | stuck / stuck | | not done: the builder's own test (below) |
+| tools 67 | try 1 (rerun) | accepted / accepted | pass / pass | done |
+| tools 68 | try 2 | accepted / accepted | pass / pass | done |
+| tools 69 | try 2 | not built: `bundle-too-large` both tries | | not done: **the writer's** (below) |
+| tools 70 | try 2 | stuck / accepted | - / pass | done |
+
+**Done: 6 of 9, all by the hand check (5 of 9 if tools 67's network stop is counted as not done). None wrong. Issue 57 done. The rule
+fails** on one of its conditions only: two refusals are the writer's fault (gateway 68 and tools 69).
+
+What each of section 32's inputs did, from the files:
+
+1. **The feedback keeps the failures: it did** (`run9/gateway-68/feedback-co.txt`). Every attempt of gateway 68 was shown
+   `test_the_admin_405_... FAILED`, its heading and the trap, where R-13 showed 15 passing tests. It did not make the build pass, because
+   the trap does not say which assertion failed (next item). One defect of the cut, found here (`run9/gateway-71/build-co.lines`): a
+   compile error that the test command prints on its error stream lands inside another set's output, mid-line (`test test_exp_is_v` then
+   the path of `tests/accesslog_test.cho:7:1: error: ...`), and is kept under that set's header (`== test jwt`), not its own. The error line
+   itself is kept.
+2. **The test environment says what a test may not assume: it did.** Gateway 57 was accepted in both builds and passes the hand e2e test
+   (`run9/gateway-57/judge.out`); no attempt read `/proc`.
+3. **A dictated test may be corrected: not used.** Gateway 68's request dictates the same wrong assertion as R-13 (`bytes.find(..,
+   "Allow") < 0` against a head whose reason phrase is `Method Not Allowed`). In eight attempts across both builds the model kept the test
+   word for word (`run9/gateway-68/last-attempt-problem_test.cho.txt`), though the task said it may correct it. Seeing that a test trapped,
+   without the assertion, Haiku did not find the fault. No dictated test was corrected anywhere in the run, so there is no correction to
+   judge.
+
+The other two refusals:
+
+* **Tools 69: the selection grew with the code the request quotes** (`run9/tools-69/sel1.lines`, `sel2.lines`): 573,589 bytes, then
+  748,578 (the limit is 400,000; R-13's request fit at 320,712). This request puts the function's body in fenced blocks, and every name in
+  that code (`atomic`, `diff`, `cli`, ...) is selected. As in R-12, the narrower try was larger. The writer's, by section 27's precedent.
+* **Gateway 71: the builder put its own unit test where it cannot compile** (`run9/gateway-71/build-co.lines`). This writer chose a
+  different fix from R-13's (widen the path field in `src/shared.cho` and move the accept value) and dictated an e2e test only. The
+  builder added unit tests to `tests/accesslog_test.cho` that import `gateway.shared`, which the `accesslog` set does not compile; the
+  attempts alternate between `test-not-run` and that compile error, four each, in both builds. In the assistant's reading this is the
+  builder's, not the writer's: nothing in the request asked for that test.
+* **Variance**: tools 70's first build was stuck because its last attempts dropped the source change and kept only the test
+  (`run9/tools-70/build-co.tail`); the second build was accepted.
+
+**The live lane** (`spike/r6/run9/live/`, not scored, $0.05 **[m]**):
+
+* **Gateway #65**: `DECLINE outside-paths` again, for the same reason as R-13 (generator, generated files, `authority.toml`, manifests).
+* **Gateway #37**: a request on the second try, for the issue's own second site (`well_formed_version` compares `HTTP/` with
+  `bytes.equal` instead of five `int_of` comparisons), with the enum migration left for later slices. Both builds were accepted with the
+  same one-line patch (`run9/live/gateway-37/live.patch`, `live2.patch`), and the gateway's tests pass on it. In the assistant's reading it
+  is the change item 2 of the issue describes and does not change behaviour. It is the pipeline's first patch for work no one has done,
+  kept for a person; nothing is proposed to the gateway without the person's word.
+
+Cost of R-14: $0.83 benchmark, $0.05 rerun, $0.05 live **[m]**.
+
+## 34. What changes next *(proposed, not decided)*
+
+From section 33's files, each small:
+
+1. **Say which assertion failed.** A trap names no line; the builder (and a person) cannot tell which `test.assert` of nine trapped.
+   Either the test runner reports the failing assertion's location (a compiler change, cancho), or the builder, on a trapped dictated
+   test, runs each assertion alone as section 30's probe did. Gateway 68 needs this, not more prose.
+2. **Keep an error under its own file** (cancho-code, `failures_of`): a line naming `file:line:col: error:` is kept with that file, not
+   under the set header that happens to precede it.
+3. **Code the request quotes selects** (tools 69): either the writer is told that names in fenced code count as named, or the
+   builder's selection stops counting names that appear only in quoted *current* code (the request's "Today:" block).
+4. **The builder is told which files each test set compiles** (gateway 71), so a unit test is not put in a set that cannot see its
+   import.
+5. **Gateway #37's patch**: whether it becomes a pull request to the gateway is the person's decision.

@@ -1,0 +1,46 @@
+Make too_long in `contract/limit.cho` build the retry repair when the cap is given as one argument, `--max-line-bytes=N`, as it already does for the two-argument form (issue 70, the whole issue in one slice).
+
+Today: in `contract/limit.cho`, too_long takes the retry branch only when the flag's value starts its argument:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+For the one-argument form the value starts after the `=`, so value_is_whole answers false. The second branch needs at < 0, so neither matches and the code reaches the repair_none branch, which says "the longest line is longer than the ceiling this tool can hold". The longest line is under the ceiling, so that reason is false. Example: seek with the root option, the one-argument cap 100, the files gamma and long.txt, a longest line of 5006 bytes and a ceiling of 16777216. The repair should be a retry with the one-argument cap 5006, and it is none. The two-argument form already gets the retry.
+
+Facts from the file shown: cli.value_index(parsed, table, name) gives the index of the argument that holds the flag's value; for the one-argument form that is the flag's own argument. cli.value_is_whole(parsed, table, name) is true only when the value starts at offset 0 of its argument. fail.retry_replacing(heap, w, args, at, replacement) writes the whole invocation with argument at replaced by replacement.
+
+Exactly what to change, in the file named above, in too_long: replace the first branch (from its `if` through its closing brace, before the else if l.longest <= ceiling && at < 0 line) with:
+
+```
+    if l.longest <= ceiling && at >= 0 {
+        var replacement = buffer.empty(heap, 32);
+        if !cli.value_is_whole(parsed, table, "max-line-bytes") {
+            replacement = buffer.append(heap, replacement, "--max-line-bytes=");
+        }
+        borrow n as &r in {
+            replacement = buffer.append(heap, replacement, buffer.bytes(r));
+        }
+        borrow replacement as &p in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(p));
+        }
+        buffer.drop(heap, replacement);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in the file changes. The n buffer, its drop after the branches, the at < 0 branch and the repair_none branch stay as they are.
+
+What must not change:
+- The two-argument form must still produce a retry whose argv has the number as its own argument, after the flag.
+- The at < 0 branch (flag not given, default cap) and its argv.
+- The repair_none branch for a longest line above the ceiling.
+- The detail object (path, lines, first_line, longest, limit).
+- contract/cli.cho, contract/fail.cho and every other file.
+
+The test to add: a new file tests/conformance/test_line_limit_equals.py, imitating tests/conformance/test_dotdot_hint.py (a script test that runs the built tools through harness.py and checks the error's repair). It makes a Fixture with a root directory holding long.txt: a short line, then a line of 5006 bytes, then a short line. It runs build/seek with the root option set to that directory, the one-argument cap 100, the pattern gamma and the file long.txt, using harness.run with the arguments in that order. It asserts that the exit status is nonzero and that the first error has rule limit.line-too-long and a repair of kind retry. The retry's argv must contain the one-argument cap 5006, and it must keep the root option and its path, gamma and long.txt in order. Before the change the repair is none, so the test fails.
+
+Out of scope: the rest of issue 70. The issue names seek, peek and tally, and the one change in the file above covers all three, since each calls too_long. Further hardening of the repair for other flag forms is later work.
