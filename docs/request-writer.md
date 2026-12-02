@@ -818,6 +818,9 @@ The two refusals, measured without a model (`run10/selection-crosscheck.tsv`, `c
 * **Neither comes from the builder change.** The R-14 builder selects the same bytes from both of this run's requests (621,522 for
   gateway 57; 439,876 and 643,499 for gateway 71), and the R-15 builder still fits R-14's requests for the same issues (243,768 and
   314,776). The writer wrote different, larger requests.
+* *(Added 2026-12-02: the cause is in section 40. Nothing between backticks in gateway 57's requests, or in gateway 71's second, names a
+  declaration of the repository or one of its files, and then the builder reads every word of the request. Leaving out one paragraph or
+  word at a time, below, could not show that.)*
 * **Gateway 57: the prose selects, not the code.** With every fenced block removed the selection is still 621,522. No paragraph accounts for it alone, nor
   any of the words tried (`run10/leave-one-out.tsv`; not every word was): removing one paragraph at a time, the largest drop is 70,641 bytes, from the list of what must not change,
   which names `src/proxy.cho`; R-14's request for the same slice was about as long (3,309 bytes against 3,065) and selected 243,768. The
@@ -849,7 +852,7 @@ Section 35 says that if the benchmark fails the numbers are recorded and the per
    (about $0.02 a request, no build), so the refusal rate per issue is known rather than read off one run.
 2. **The refusal says what to narrow for any request.** Today the builder's refusal lists sizes only for names between backticks, so a
    request with none (gateway 57) gets no help on its second try, and gateway 71's second try grew. The builder could list what each
-   paragraph, or each named file, selects, as section 36 did by hand.
+   paragraph, or each named file, selects, as section 36 did by hand. *(Section 40 replaces this: a file's size is the misleading part.)*
 3. **Items 1, 2 and 4 stay in the builder** (they cost nothing when nothing fails, and they have tests), but none has been measured on a
    failure yet. The probe is measured only when a dictated cancho test traps again.
 4. **Whether the request writer is built into Forge now** (section 32's decision, conditional on a pass) is the person's: on the numbers it
@@ -901,3 +904,48 @@ network. Whether a request is right was not measured, only whether its selection
   R-15's two in gateway, is nearer to spread: section 37's item 2. Four of 27 is too few to call tools worse than gateway.
 
 What is proposed, for the person: section 37's item 2, aimed at the second try, since 7 of 11 already fit and 3 of the 4 failures grew.
+
+## 40. The refusal says what to do *(design, 2026-12-02; proposed, nothing built)*
+
+The person chose section 39's proposal. Measured first, without a model, on the requests of R-14 to R-16 (`cancho-build` of R-15).
+
+**Why requests are refused twice** (`spike/r6/run12/`):
+
+1. **A request whose backticks name nothing is read word by word.** The builder takes the declarations named between backticks; if none,
+   the files named there; if none, *every word of the request* (`src/selection.cho`, `select`), so `line`, `read` and `before` select the
+   functions of that name. In R-14 to R-16 nine refused tries were read that way (their
+   refusal has no list); a try that fits prints nothing about it, so how many of those were is not known. Of the seven requests refused on both
+   tries (tools 69 in R-14; gateway 57 and 71 in R-15; tools 68 twice, 69 and 70 in R-16), six ended that way: only tools 68's in pass 2
+   did not.
+2. **The instruction leads there.** The refused writer is told to keep only a few names between backticks. Several then kept none, or only
+   spans that name no declaration (`"path_truncated":true`), and gateway 57's were code spans, which the runner's `unquote` strips. Nothing
+   tells the writer that no name means every word.
+3. **The list misranks.** It gives each name's size *selected alone*; a file between backticks is not read at all when a declaration is
+   named. In the six refusals checked (`loo.tsv`) every file listed, up to 538,749 bytes, saves **0** when dropped, and so do names another
+   span repeats (`next`, `lines.next`). The spans that cost most are often flags: `--count-lines` (by its words, it seems; not traced), 40,493 to 125,318 bytes.
+   In five of the six, dropping one listed name makes the request fit.
+4. **A fitting set exists.** With the request's own function names put back between backticks, in order, each kept while the whole fits, all
+   nine word-by-word tries fit (`cf.tsv`, 343,965 to 397,321 bytes). This is partly by construction (a name is kept only if it fits), and
+   the sets hold common words (`line`, `before`), so it shows room, not that such a set is the right one.
+
+**The change**, in the builder's refusal (`selection.name_costs` and the `bundle-too-large` line) and the runner's retry text:
+
+1. **Word by word is said.** When the request was read by its words, the refusal says: no name between backticks is a declaration or a
+   file, so every word was read; put the functions to change between backticks.
+2. **What each name saves, not its size alone**: for each name, the bytes the selection loses without it, largest first, at most twelve,
+   names that save nothing left out and said as a count. Each costs one selection; the builder already makes one per name.
+3. **The functions that could be named**, for a word-by-word request: the functions whose names the request writes, most-named first, at
+   most twelve, without choosing a set, because 4 above shows a greedy set is full of common words.
+4. **The retry text** (`run.sh`): "keep between backticks the function to change" gains "at least one", and "a name that saves nothing
+   does not matter".
+
+Not changed: the fallback to words, which a request from a person with no backticks relies on (removing it was not measured), the limit, and `unquote`. What counts as a size refusal is unchanged, so the rule of section 26 is not loosened.
+
+**How it would be measured**, fixed here:
+
+* **Without a model**: the 25 refused tries of R-14 to R-16 are run again through the new builder; the size and the verdict must be as
+  before, only the message differs. A mutant test for each part of the message.
+* **R-17**: section 38's three passes again with the new builder and retry text, about $0.65. Reported: how many second tries fit
+  (R-16: 7 of 11), how many are read word by word (R-16: 3 of 11, all refused), and how many writes end refused (R-16: 4 of 27). Numbers,
+  not a pass: with 11 second tries a difference of one or two is not evidence. The word-by-word count is the direct test of item 1.
+* **Not tested by R-17**: whether a narrower request is still a right one. Only a benchmark with builds tests that.
