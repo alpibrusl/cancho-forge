@@ -995,3 +995,57 @@ function is then only a signature, and the builder adds it back on `item-not-sho
 2. **cancho-code#140** (section 40's message): measured as no help to the writer. It still says truer things than the list it replaces,
    to a person too; whether it is merged is the person's.
 3. **Word-by-word first tries** (3 of 28) have nothing to drop and are still refused.
+
+## 43. The builder narrows *(design, 2026-12-02; proposed, nothing built; `spike/r6/run14/`)*
+
+Section 42's first item. Its design question, what must not be dropped, turned out to be the smaller half: most of what is too much is there
+by accident, and needs no choice.
+
+**The cause [m].** The selector reads the *words* of what is between backticks, not the names. `` `--count-lines` `` selects every
+declaration called `count`; `` `--root` `` those called `root`; `` `manifests/replace.authority.json` `` those called `authority`;
+`` `harness.run` `` and `` `buffer.drop` `` (a Python helper, the standard library) any of the repository's own `run` and `drop`. A writer that
+marks a flag or a file as code, as it should, pays for declarations it never meant.
+
+**The design.** Only when the selection is over the limit at level 1 and at least one span is read as a name; a request that fits today is
+selected byte for byte as today.
+
+1. **Names read as names.** A span names declarations only when all of it is a name of 4 bytes or more: `NAME` or `MOD.NAME` (only in a
+   module whose last part is `MOD`), either one followed by `(...)`, or after `fn` or `pub fn`. Flags, paths, fields of an answer and lines of code
+   name nothing. The seeds' neighbours are as today.
+2. **Then drop.** While still over, leave out the name whose removal makes the selection smallest (a tie: the first in byte order), with
+   its neighbours, never the last one, never a name of `--touch`. A dropped name that another seed refers to is still shown, as a neighbour.
+3. **Still over, or nothing is a name under 1: refuse**, with today's message. The three requests read word by word stay refused.
+4. **It is said.** A `[CHANGE_NARROWED]` line gives the size before and after and the names dropped, in the run's output and for the person;
+   the dropped names' bodies are in `bundle.hidden`. A change that needs one is `item-not-shown`, and the next attempt is shown it by `--touch`
+   (the existing path), with another name dropped in its place. Not a new refusal.
+
+**Measured, without a model [m].** The selector was ported to a Python oracle (`port.py`); its size is the builder's on all 68 selections of
+R-14 to R-17 read by name. What an issue's change needs is taken from the accepted builds and hand changes: the functions they changed (one
+function, for most), and the functions those call. First tries:
+
+| rule, over the 25 refused that have a name | fit | changed functions all shown | and every function those call |
+|---|---|---|---|
+| section 41's drop of spans | 25 | 25 | 19 |
+| keep each name, leave out neighbours of the heaviest | 25 | 25 | 15 |
+| step 1 alone | 18 | 18 | 18 |
+| **steps 1 and 2** | **25** | **25** | **20** |
+
+Step 1 alone costs nothing of what was needed, in any request: in the 43 that fit it also shows the same changed functions and the same
+callees as today. The seven that need step 2 are gateway 71 five times (`log_end`, 41 or 42 of the 57 callees shown), gateway 66 (`drop_session`,
+`status`, `rule_count`; all 3 shown) and tools 68 (`body`; all 14 shown). The R-14 gateway 71 request showed 41 of 57 callees and its
+build was refused, for other reasons or not is not known here; so the 57 is where step 2 is least certain.
+
+**Adds to section 41** *(2026-12-02)*: the dropped `apply`, tools 69's target, was still shown, as a neighbour, with 3 of the 46 functions it calls. Under this design `apply` is not dropped and all 46 are shown.
+
+**What this does not show.** The rules were chosen on the same 25 requests they are measured on. They come from six issues
+(gateway 66 and 71, tools 67 to 70), and the needed functions are known only where a build was accepted. That the code is shown does not make the build right.
+
+**Built as** `selection.narrow` in cancho-code, on top of alpibrusl/cancho-code#139 (independent of #140, whose message remains for what is still
+refused); mutants for each clause of step 1, the order of 2, `--touch` kept, the last name kept, and fitting requests unchanged; the 68
+selections replayed against the oracle.
+
+**R-18, proposed.** First the 25 refused first requests, as written, through the builder with no writer, one build each. Then the rule,
+to be committed before the run: at least 18 of 25 builds accepted and done by the hand tests (section 26's judging); none wrong; tools 67 to 70
+at least one each; and no final failure that is `item-not-shown` or `bundle-too-large`. Expected cost, at R-14 and R-15's $0.02 to $0.17 a build:
+about $1.50, stopped at $4. A pass on these says the shown code is enough; only fresh issues say it generalises, so a writer run on issues not in this
+set is what would follow before anything is claimed for the pilot.
