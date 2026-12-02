@@ -1,0 +1,40 @@
+Make list's sorted listing page correctly by reading every name of a directory before the sort, which fixes --max-entries and --skip. This is the whole of issue 67 in cancho-tools.
+
+Today: in tools/list/list.cho, the function `walk` reads each directory with a cap equal to the skip plus the page size plus one:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+The standard library keeps the first names the kernel returns, up to that cap, and sorts only those. A capped listing is therefore not a prefix of the sorted listing. In the issue's example, a directory many/ holding f00 to f39, run with --max-entries 5, should print many/f00 to many/f04, but prints many/f11, many/f16, many/f18, many/f20, many/f27. Paging with the next skip cursor then drops some entries and repeats others. The file's header promises sorted, repeatable output and that --skip N resumes, so both promises are broken.
+
+Facts the builder cannot find alone:
+- The standard library's directory-listing module is outside the allowed paths and cannot be changed. Its list function takes the heap, the directory and a count, and answers every name beneath the directory, at most that many, sorted bytewise. Its result must be dropped with its own drop function.
+- The same file already defines a function most_entries() that answers 1000000, the largest page a run may ask for. Using it as the cap reads every name of any directory with fewer names than that. Walk reads one directory at a time, so the memory cost is the names of one directory, which the issue accepts.
+
+Exactly what to change, all in tools/list/list.cho. In the function `walk`, replace the one line that calls the list function:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+with:
+
+```
+    // Every name of the directory, sorted, before any is skipped or capped:
+    // a capped read keeps the first names the kernel gives, and a page of
+    // those is not a page of the sorted listing.
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+Nothing else in the file changes. The truncated handling after the call stays as it is, so a directory with more names than most_entries() still reports truncated.
+
+What must not change:
+- The flags, their table, defaults and ceilings, and the output schema.
+- The skip and max-entries logic in walk after the call, the depth handling, the link handling, and the text and NDJSON output.
+- The edition line, and every other file.
+- The allowed paths: the only file edited is tools/list/list.cho, and the only new file is the test below, under tests/.
+
+The test to add: tests/conformance/test_list_paging.py. It imitates tests/conformance/test_confinement.py: a unittest class using the harness Fixture, with its cleanup in tearDown, and harness run of list (build/list). The test creates a directory many under the fixture's root holding 40 files named f00 to f39. It runs list with the root set to the fixture root, --max-entries 5, and the operand many. It expects exit status 0 and the entry records of type "entry", in order, with paths many/f00 to many/f04. It then runs the same command with --skip 5 --max-entries 5 and expects many/f05 to many/f09. The test also checks that the first run's end record reports truncated true with next skip 5. Before the change the first run shows other names and the test fails.
+
+Out of scope, for later changes: a directory with more names than most_entries() (its listing stays a capped prefix and needs a cursor the kernel order cannot supply); bounding the memory of holding every name of one directory, which the issue accepts for now; and any change to depth or link handling.

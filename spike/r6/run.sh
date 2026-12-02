@@ -6,7 +6,7 @@
 # Usage: run.sh <ask binary> <key file> <pilot dir> <forge binary> <ceiling USD> <out dir, empty> <cancho-build with --select-only> <cancho checkout>
 # R-13 (docs/request-writer.md section 29): SET=<file> names the issues (default set.tsv; a row whose hand is `-` has no hand check: the
 # live lane, judged by the audit only and then by a person); TOOLS=<dir> is the builder the scratch companies use (the operator file's
-# `tools`, default the pilot's); env/<repo>.md, when there, is the repository's test environment, shown to the writer and given to the
+# `tools`, default the pilot's); NOBUILD=1 stops after the selection check (R-16, section 38); env/<repo>.md, when there, is the repository's test environment, shown to the writer and given to the
 # builder after the request (the operator file's `script_tests.env`); WORKERS=<dir> is the workers directory (the operator file's `workers`), for a Forge whose workers changed
 set -u
 ask=${1:?ask}; key=${2:?key}; pilot=${3:?pilot}; forge=${4:?forge}; ceiling=${5:?ceiling}; out=${6:?out}; sel=${7:?cancho-build with --select-only}
@@ -164,7 +164,7 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
     [ $try = 2 ] && { first="REQUEST-unfit"; break; }
     mkdir -p "$d/ask2"
     { cat "$d/ask/prompt.txt"; printf '\n=== YOUR FIRST ANSWER ===\n'; cat "$d/ask/reply.txt"; printf '\n=== THE BUILDER'"'"'S CHECK OF IT (the builder refused it before any build) ===\n'; grep '^\[CHANGE_ERROR\]' "$s/out" | head -3
-      printf '\nWrite the request again so that the builder'"'"'s selection fits. The check above lists what each name between backticks selects alone: keep between backticks only the function to change, its file and the test file to imitate, write every other name without backticks, and put code in a fenced block, not in single backticks. Answer in the same form, REQUEST or DECLINE, and nothing else.\n'; } > "$d/ask2/prompt.txt"
+      printf '\nWrite the request again so that the builder'"'"'s selection fits. The check above says what the selection loses without each name between backticks, or, when no name between backticks was a declaration or a file, that every word was read. Keep between backticks the function to change (at least one, always), its file and the test file to imitate; drop the backticks of the names that save the most and that the change does not need shown; a name that saves nothing does not matter. Put code in a fenced block, not in single backticks. Answer in the same form, REQUEST or DECLINE, and nothing else.\n'; } > "$d/ask2/prompt.txt"
     try=2
   done
   # R-10 (section 20): a decline that names the options a person must choose between gets the person's choice (spike/r6/choices/<id>.txt,
@@ -187,6 +187,8 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
     DECLINE*) printf '%s\t%s\t%s (try %s)\t-\t-\t%s\t0\n' "$repo" "$issue" "$first" "$try" "$wusd" >> "$tsv"; continue ;;
     *) printf '%s\t%s\tmalformed (try %s)\t-\t-\t%s\t0\n' "$repo" "$issue" "$try" "$wusd" >> "$tsv"; continue ;;
   esac
+  # R-16 (section 38): NOBUILD=1 measures the writer alone: a request the selection check fits is recorded and not built
+  [ -n "${NOBUILD:-}" ] && { printf '%s\t%s\tREQUEST (try %s)\t%s\tnot built (%s)\t%s\t0\n' "$repo" "$issue" "$try" "$kind" "$selnote" "$wusd" >> "$tsv"; continue; }
   case "$kind" in bug) why=defect; ck=bug ;; feature) why=operator; ck=feature ;; *) why=operator; ck=feedback ;; esac
   # a scratch company: the pilot's manifest with each flow cut to its builder step, the pilot's audits and prices; the pilot's operator file
   # with this checkout, and without review, publish, notify or github

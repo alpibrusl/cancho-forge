@@ -1,0 +1,53 @@
+REQUEST
+title: forward: refuse a response whose Connection header names a framing header
+kind: bug
+---
+Fix issue 66 of alpibrusl/cancho-gateway, refusing option only: a response head whose Connection header names Content-Length or Transfer-Encoding is refused, so the framing header is never dropped while the body is relayed. This is the only slice of the issue.
+
+Today: in src/forward.cho, the function rewrite_response copies the upstream's headers through copy_headers, which skips every header that a Connection header names. The skip is the test named_by_connection inside copy_headers:
+
+```
+if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+So for the upstream head HTTP/1.1 200 OK, Transfer-Encoding: chunked, Connection: Transfer-Encoding, the client receives a head with no Transfer-Encoding, while the body bytes are still relayed as the upstream framed them, chunk framing included. The same happens with Content-Length: 5 and Connection: close, content-length. The request side already refuses this case: rewrite_with returns 0 - 1 when connection_lists finds content-length, transfer-encoding or host. The header comment of src/forward.cho says the same rule shapes the response head, and the response side does not apply it. The caller in src/proxy.cho already handles a negative answer from rewrite_response by ending the session, so no caller changes.
+
+Facts: the function connection_lists in src/forward.cho already exists. It takes the source, the header table, the header count and a token, and answers whether any header's Connection value lists the token, ignoring ASCII case. response.parse accepts both sample heads, so rewrite_response is reached with them.
+
+Exactly what to change:
+
+1. In src/forward.cho, in the function rewrite_response, add the check before the first write, so the head is refused before anything is written. The start of the function becomes:
+
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    if connection_lists(src, table, table[2], "content-length") || connection_lists(src, table, table[2], "transfer-encoding") {
+        return 0 - 1;
+    }
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+```
+
+Its first line was the signature followed by the line that begins with var k. Nothing else in the function changes. The comment above rewrite_response may gain one sentence saying that a head whose Connection names a framing header is refused and answers 0 - 1.
+
+2. In tests/forward_test.cho, add two test functions after the test named test_a_response_head_that_does_not_fit_is_refused, in the same style as it: a region block that allocates a response slot table with response.slots(16) and a 1024-byte output with alloc_slice, parses the head with response.parse and asserts the answer is more than 0, then asserts with test.assert_eq that rewrite_response on the head (resp[0..head]) equals 0 - 1. The two functions are:
+
+```
+fn test_a_response_whose_connection_names_transfer_encoding_is_refused() -> [] int
+```
+
+with the head "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n", and
+
+```
+fn test_a_response_whose_connection_names_content_length_is_refused() -> [] int
+```
+
+with the head "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\n".
+
+Both fail on the current code, which answers a positive length for these heads with the framing header removed.
+
+3. Do not change src/proxy.cho, src/response.cho, the rule tables of src/forward.cho (the rule count, the tag and the status functions), or any other file. Add no source file.
+
+What must not change: the response head for every upstream head whose Connection does not name Content-Length or Transfer-Encoding. The existing tests in tests/forward_test.cho for the response head must still pass: the one for hop-by-hop headers and the close, the one for the upstream's Via, and the one for the upstream's own request id. The request-side functions (rewrite, rewrite_auth, rewrite_upgrade, rewrite_upgrade_auth and rewrite_with) are unchanged. The Connection handling of the other hop-by-hop headers is unchanged. The edition of src/forward.cho stays edition 5.
+
+The test to add: the two functions in item 2, in tests/forward_test.cho, imitating the test that checks a response head that does not fit. Each starts from one upstream head and checks that rewrite_response answers 0 - 1.
+
+Out of scope: the rest of issue 66. The other option, keeping Transfer-Encoding or Content-Length in the response head and relaying the framing, is not built here. A later change may choose it instead of the refusal if the owners prefer.

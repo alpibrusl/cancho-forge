@@ -1,0 +1,56 @@
+Fix issue 69 in full, in the file `tools/replace/replace.cho`: the tool answers changed true and rewrites the file when the replacement leaves the content as it was. The fix is one new branch in the function `apply`, and the test is one new script test.
+
+Today: in the function `apply`, the branch that performs the replacement reads:
+
+```
+            if go {
+                let result = atomic.replaced(heap, have, old, new);
+                borrow result as &r in {
+                    let content = buffer.bytes(r);
+                    buffer.drop(heap, next);
+                    next = atomic.sha256_hex(heap, content);
+                    let (lines, cut) = diff.hunks(heap, have, content, cli.nat(args, parsed, table, "max-diff-lines"));
+                    buffer.drop(heap, listed);
+                    listed = lines;
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+It makes no check that `content` differs from `have`. When the old text equals the new text, or when no match is expected and none is found, `content` equals `have`. The branch still calls the atomic replace, which rewrites the file, and then reports changed true. The answer then shows equal before and after hashes and an empty diff, with changed true. The write tool already answers changed false in this case, and the reference document says the replace tool should too.
+
+Facts the builder cannot find alone: `have` holds the file's current bytes and `content` the replaced bytes, both in scope in `apply`. The module `std.bytes` is already imported as `bytes`, and `bytes.equal` is already used in `apply`. The `Outcome` value built just before this branch already has changed false, so a branch that writes nothing leaves the answer correct.
+
+Exactly what to change: in the file `tools/replace/replace.cho`, in the function `apply`, make one edit. Between the dry-run branch and the write, add a branch for unchanged content.
+
+Before:
+
+```
+                    } else {
+                        var failed_errno = 0;
+```
+
+After:
+
+```
+                    } else if bytes.equal(have, content) {
+                        // Nothing to write: the content is already what the caller asked for,
+                        // so the answer stays changed false and the file is not rewritten.
+                    } else {
+                        var failed_errno = 0;
+```
+
+Do not change the edition line, the flag table, the Outcome construction, or the rest of the function. Do not add a source file.
+
+What must not change: a replacement that changes the content still writes it atomically, answers changed true, and carries the same diff, before hash and after hash as before. The dry-run answer is unchanged. The count-mismatch, hash-mismatch and already-applied answers are unchanged. The write tool, the contract package and the schemas are not edited.
+
+The test to add: a new file tests/conformance/test_replace_unchanged.py, imitating the existing conformance test file `tests/conformance/test_write_create.py`: a unittest test case that makes a fixture in setUp with the existing harness helper, removes it in tearDown, and runs the tool through the harness run helper. Each test writes a file whose content is alpha, then runs the tool and checks the status is 0, that the changed field of the data is false, that the before and after hashes are equal, and that the file's bytes are still alpha.
+
+- Test function test_replacing_with_the_same_text_changes_nothing: run the replace tool with the old text alpha, the new text alpha, and the file name a.txt, all under the fixture root given with the root flag.
+- Test function test_expecting_no_match_changes_nothing: run the replace tool with the old text "no such text", the new text x, the expect count 0, and the file name a.txt, under the same root.
+
+Each test fails before the change, because the current code answers changed true.
+
+Out of scope: the rest of the issue has nothing left to do. The write tool already answers as the issue asks, and the issue names no other tool.

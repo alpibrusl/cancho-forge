@@ -1,0 +1,50 @@
+REQUEST
+title: peek: --count-lines keeps the cursor and reports eof correctly
+kind: bug
+---
+Fix `peek --count-lines` so that its `eof`, `next` and `total_lines` match the answer without the flag, for the same range (issue 68, the whole issue; one slice).
+
+Today: in `read_lines` in `tools/peek/peek.cho`, the cursor is set only when the flag is absent. The lookahead that decides whether the range ends the file is skipped under `--count-lines`:
+
+```
+            if to >= 0 && n >= to && !count_all {
+```
+
+and the loop's end, reached when counting, is quoted as:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+        } else {
+```
+
+So with the flag, the loop runs to the end of the file and sets `eof: true` even when lines lie beyond the range. For `a\nb\nc\nd\ne\n` with `--lines 2:3 --count-lines` it answers `eof: true, next: null`, where it should answer `eof: false, next: {"line": 4}`, with `total_lines: 5`. With `--lines 1:5 --max-bytes 3 --count-lines`, a truncated answer also says `eof: true`, and that must be `eof: false` with `next: {"line": 4}` and `truncated: true`.
+
+The fix: when the loop reaches `done`, the file's line count is known (`lines.number` of the finished `Lines` is the total). Decide `eof` and `next` there. Edit the `done` branch to:
+
+```
+        } else if status == lines.done() {
+            var beyond = false;
+            borrow r as &rr in {
+                beyond = to >= 0 && lines.number(rr) > to;
+            }
+            var next_now = s.next;
+            if !past && beyond {
+                next_now = to + 1;
+            }
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: !past && !beyond, truncated: s.truncated, next: next_now, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+        } else {
+```
+
+Nothing else in `tools/peek/peek.cho` changes. `peek` stays at `edition 5;`.
+
+What must not change: the answer without `--count-lines` for every range and budget, byte for byte; the lookahead branch and its `!count_all` condition; the budget and truncation logic; the `put_seen` output shape; the `total_lines` value; the text form; the flag table; the contract files (`contract/**`) and `generated/**`.
+
+The test to add: `tests/conformance/test_count_lines.py`, imitating `tests/conformance/test_schema.py` (a `unittest.TestCase` class with `setUp` making `self.fx = Fixture()` and `tearDown` calling `self.fx.cleanup()`). Its setup writes `b"a\nb\nc\nd\ne\n"` to `self.fx.path("five.txt")`. Each test runs `harness.run("peek", "--root", str(self.fx.root), ...)` and reads `r.doc()["data"]`.
+
+1. `test_the_cursor_with_count_lines_is_the_cursor_without`: runs `--lines 2:3` with and without `--count-lines`, asserts both exit 0, and asserts that with the flag `eof` is False, `next` is `{"line": 4}` and `total_lines` is 5, and that `eof` and `next` equal the answer without the flag. It fails before the change (`eof` is True).
+2. `test_a_truncated_count_is_not_the_end`: runs `--lines 1:5 --max-bytes 3 --count-lines`, asserts exit 0, `truncated` True, `eof` False, `next` `{"line": 4}` and `total_lines` 5. It fails before the change.
+
+Out of scope: nothing of issue 68 is left for later changes.

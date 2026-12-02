@@ -1,0 +1,65 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-12-02 17:05:26
++++ tree/contract/limit.cho	2026-12-02 17:05:44
+@@ -47,10 +47,18 @@
+     let at = cli.value_index(parsed, table, "max-line-bytes");
+     var n = buffer.empty(heap, 20);
+     n = buffer.push_nat(heap, n, l.longest);
+-    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
++    if l.longest <= ceiling && at >= 0 {
++        var replacement = buffer.empty(heap, 32);
++        if !cli.value_is_whole(parsed, table, "max-line-bytes") {
++            replacement = buffer.append(heap, replacement, "--max-line-bytes=");
++        }
+         borrow n as &r in {
+-            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
++            replacement = buffer.append(heap, replacement, buffer.bytes(r));
+         }
++        borrow replacement as &p in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(p));
++        }
++        buffer.drop(heap, replacement);
+     } else if l.longest <= ceiling && at < 0 {
+         var o = fail.retry_open(heap, w);
+         var i = 0;
+diff -ruN base/tests/conformance/test_line_limit_equals.py tree/tests/conformance/test_line_limit_equals.py
+--- base/tests/conformance/test_line_limit_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_line_limit_equals.py	2026-12-02 17:05:44
+@@ -0,0 +1,37 @@
++"""`limit.line-too-long` gets a retry when the cap is given as `--max-line-bytes=N`.
++
++The one-argument form used to fall through to `repair_none`, which said the longest line was over the ceiling even when it was
++well under it. The retry must replace only the number, keeping the `=` form, and keep the rest of the invocation in order.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++
++class LineLimitEquals(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        with open(self.fx.path("long.txt"), "wb") as f:
++            f.write(b"short\n" + b"g" * 5006 + b"\n" + b"short\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def test_equals_form_gets_a_retry_with_the_longest_line(self):
++        root = str(self.fx.root)
++        r = run("seek", "--root", root, "--max-line-bytes=100", "gamma", "long.txt")
++        self.assertNotEqual(r.status, 0, r)
++        errs = r.errors()
++        self.assertEqual(errs[0]["rule"], "limit.line-too-long", errs[0])
++        repair = errs[0]["repair"]
++        self.assertEqual(repair["kind"], "retry", errs[0])
++        argv = repair["argv"]
++        self.assertIn("--max-line-bytes=5006", argv)
++        want = ["--root", root, "--max-line-bytes=5006", "gamma", "long.txt"]
++        it = iter(argv)
++        self.assertTrue(all(x in it for x in want), argv)
++
++
++if __name__ == "__main__":
++    unittest.main()

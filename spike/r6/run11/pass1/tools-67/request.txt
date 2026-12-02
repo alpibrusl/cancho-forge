@@ -1,0 +1,30 @@
+Make the paging of `--max-entries` and `--skip` in the listing of `tools/list/list.cho` follow the bytewise sort of the whole directory, by reading every name of a directory before the cap is applied (cancho-tools issue 67, whole; this is one change).
+
+Today: in the function `walk` in `tools/list/list.cho`, the names are read with a cap of the run's skip plus limit plus one:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+The standard library's directory listing keeps the first names the kernel returns, up to that cap, and sorts only those. A capped listing is therefore not a prefix of the sorted listing, and a following call with --skip resumes at the wrong place. For a directory holding f00 to f39, listed with --max-entries 5, the output is f11, f16, f18, f20, f27, where f00 to f04 are expected. The file's header promises sorted, identical output, and that --skip resumes.
+
+Facts the builder cannot find alone: the library listing takes a cap named `most` and says "at most `most`, sorted bytewise", and its cap applies to the kernel's order, which is the cause. The `list` tool already refuses a --max-entries above 1000000 in its own body, so a cap of most_entries() + 1 reads every name a directory can be asked for, sorts all of them, and then the existing cut at the skip and the limit applies to the complete sorted listing. The cost, one directory's names held in memory at once, is accepted by the issue.
+
+Exactly what to change: in the function `walk` in `tools/list/list.cho`, replace the two lines quoted above with:
+
+```
+    // Every name of the directory, so the sort is over all of them and a
+    // capped run is a prefix of the sorted listing. The ceiling on
+    // --max-entries bounds what is held.
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+No other line of that file changes. The edition stays 6. No other file changes.
+
+What must not change: the flags, their table, their defaults and ceilings, including the functions for the most entries and the most depth; the shapes of the walk state and the plan; the output records and their fields; the end record and its next cursor of skip N; the error records for unreadable directories; the depth rules; the rule that a link is listed and never entered; the rules and exit codes in the tool's description; and every file other than `tools/list/list.cho`.
+
+The test to add: a new file tests/conformance/test_list_paging.py, a Python unittest module that imitates `tests/conformance/test_schema.py`: it imports the harness (from harness import the run function, the Fixture class and validate), and its tearDown calls the fixture's cleanup. Each test starts from a fresh fixture, creates a subdirectory named many beneath the fixture's root, and writes forty empty files named f00 to f39 into it. The first test runs the list tool with --root set to the fixture's root, --max-entries 5, and the operand many. It checks that validate returns no problems, that the entry records' paths are exactly many/f00 to many/f04 in that order, and that the end record has truncated true and next equal to a skip of 5. The second test runs the same with --skip 5 added and checks that the paths are many/f05 to many/f09, so the second page follows the first with nothing lost or repeated. Before the change the first test fails, since the listing returns other names.
+
+Out of scope: directories with more than 1000000 names, which still give an incomplete sorted prefix and need a change to the standard library's listing itself, a compiler change this builder cannot make; any change to depth, long listing, the output format or the flag table; paging in the other tools; and any change to the text format of the output.

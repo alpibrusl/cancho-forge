@@ -1,0 +1,58 @@
+Issue 57, first slice: the admin listener in `src/gateway.cho` binds every interface, so `/metrics`, `/healthz` and `/readyz` are reachable from the network. Make it bind loopback only, using the edition 9 builtin `tcp_listen_on`. The plain and TLS listeners are unchanged.
+
+Today: in `src/gateway.cho`, the function `admin_listening` answers
+
+```
+return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+
+`tcp_listen` binds INADDR_ANY (every interface), so the admin port is reachable from every address the machine has. The file is at edition 6;, whose `Split` has eight fields, and `main` destructures eight.
+
+Facts:
+* At edition 9 split(world) answers ten fields: io, ffi, fs, heap, args, net, clock, signals, exec, tty. The builder must release the two it does not use.
+* tcp_listen_on(net, host, port, backlog, flags) is the same listen with `host` a string literal holding an IPv4 address. It is absent before edition 9, and it is under the same `net_in` label, so the row of `admin_listening` does not change.
+* An edition 6 module may be used by an edition 9 `main`, so no other file changes edition.
+
+Change, in `src/gateway.cho`:
+
+1. Edition line. Set the file's edition to 9: set edition 9.
+
+2. In `main`, the split and the releases. Replace
+
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+
+with
+
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+
+3. In `admin_listening`, replace
+
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+
+with
+
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+
+Leave the signature fn admin_listening[&n](net: &n Net("")) -> [net_in("")] Listening as it is. Leave the Failed(0) branch as it is.
+
+What must not change: `plain_listening` and `tls_listening` (still `tcp_listen` on every interface); `serve`, `proxy.run` and everything in `src/proxy.cho`; the `Listening` handling in `main`; the exit statuses; the `claim_signals` claim; `generated/` and `scripts/`; the deployment format; the admin route handling in `src/adminloop.cho`.
+
+Test to add: `tests/e2e/admin_loopback_test.py`, imitating the script-test pattern of `tests/e2e/path_truncated_test.py`: import `proxy_test` as `P` through the `sys.path` line, build a temporary directory, start an upstream and a gateway with `admin=True`, and run cases in a main() that exits 0 when all pass.
+
+It starts with the gateway already listening on its admin port `gw.admin`. Case 1: a plain connection to `127.0.0.1` on `gw.admin` succeeds. Case 2: find this machine's non-loopback IPv4 address by a UDP `connect` to `192.0.2.1` on port 9 (no packet is sent) and reading `getsockname`; if there is none, or it is in 127/8, print SKIPPED for case 2 and count it as passing. Otherwise, case 2 binds a new TCP socket to that address on port `gw.admin` and passes only if the bind succeeds. Before the change the gateway holds the port on every interface, so the bind fails with address in use and the case fails. After the change the port is held on loopback alone, so the bind succeeds. The script closes that socket, calls gw.stop() and sets up.stop = True in the `finally` block.
+
+The script connects only to loopback addresses and uses nothing but the standard library, so it runs in the sandbox.
+
+Out of scope, for later changes: an `admin_bind` setting in the deployment and the generator (`scripts/generate.py`, `generated/deploy.cho`); authentication (API key or JWT) on the admin port; a warning in the generator output when the admin port is exposed unauthenticated; the README and `cancho-industrial` known-limits text; any change to the plain or TLS listener's address; any change to `src/proxy.cho` or `src/adminloop.cho`.

@@ -1,0 +1,35 @@
+list: make --max-entries and --skip page the sorted listing, so that a capped run is a prefix of the sorted listing and --skip N resumes after it (cancho-tools issue 67, the whole issue as one change; the fix is to read every name of a directory before the cap is applied).
+
+Today: `walk` in tools/list/list.cho reads at most plan.skip + plan.most + 1 names from the kernel, and `std.dirs.list` sorts only those. The cap is applied before the sort, so the names kept are the first the kernel happened to return, not the first in byte order. The file header promises the opposite: "Each directory's names are sorted bytewise (`std.dirs.list`)" and "--skip N resumes". Current line, in `walk`:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+Observed: a directory of 40 files f00 to f39 with --max-entries 5 lists a set such as f11, f16, f18, f20, f27, not f00 to f04. Paging with the returned skip then loses some entries and repeats others.
+
+Facts: std.dirs.list[&h, &d](heap, dir, most) answers every name beneath `dir`, at most `most`, sorted bytewise. Its dirs.truncated(n) says whether more names existed than `most`. The file already defines fn most_entries() -> [] int returning 1000000, the ceiling on `--max-entries`. Paging by `walk` already counts entries with `w.seen` and `plan.skip`, so once the names are complete and sorted, the existing skip and cap logic is correct without change.
+
+What to change, all in tools/list/list.cho, in `walk` only:
+
+Replace the read so that every name of the directory is read, up to the ceiling the flags already allow:
+
+```
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+and replace the comment above it, which reads "Never more names than the run could still report, plus one to know it was cut.", with:
+
+```
+    // Every name of the directory, sorted, so that a capped run is a prefix of
+    // the sorted listing. A directory with more names than the ceiling is cut
+    // at it and reported truncated, as before.
+```
+
+Nothing else in the file changes. The existing if dirs.truncated(n) && !w.truncated branch stays as it is.
+
+What must not change: the flag table, the record shapes (`entry`, `error`, `end`), the next: {"skip": N} cursor, the depth and link rules (links are listed, never entered), the order of output, the exit codes, the text format, and every other tool's source. Do not add a new source file, and do not edit anything under generated/ or contract/.
+
+The test to add: tests/conformance/test_list_paging.py, imitating tests/conformance/test_schema.py for its use of `Fixture` in setUp and cleanup in tearDown, and `harness.run` for running the tool and reading its records with lines(). It starts from a `Fixture`, creates the directory `many` beneath its root holding 40 empty files named f00 to f39, and runs list --root <root> --max-entries 5 many. It checks that the records of type `entry` have the paths many/f00 to many/f04 in that order, and that the end record's `next` is skip 5. It then runs the same call with --skip 5 and checks that it gives many/f05 to many/f09. Finally it pages through the whole directory with --max-entries 7 (carrying each `next` skip forward until `truncated` is false), and checks that the concatenated paths are exactly the 40 names in sorted order, with no name repeated. Before the change this fails on the first assertion.
+
+Out of scope: directories with more than 1000000 names (raising or removing that ceiling, which would need a bounded-memory decision the issue does not make); a streaming or bounded-memory listing; any change to the help text or the documentation of `--skip`; the other tools in the repository.

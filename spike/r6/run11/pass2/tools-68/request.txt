@@ -1,0 +1,82 @@
+Make peek --count-lines answer the same cursor (`next`, `eof`, `truncated`) as `peek` without the flag, and keep counting to the end of the file for `total_lines`. This is slice 1 of issue 68 in alpibrusl/cancho-tools. The issue is one bug, so there is no later slice.
+
+Today: in the function `read_lines` in the file `tools/peek/peek.cho`, the code that sets the cursor for a bounded range runs only when counting is off:
+
+```
+            if to >= 0 && n >= to && !count_all {
+                going = false;
+```
+
+and the loop stops early for the byte budget only when counting is off:
+
+```
+            } else if past && !count_all {
+                going = false;
+            }
+```
+
+With counting on, neither stop happens, so the loop reads to the end of the file. Its done branch then sets eof: true and drops the cursor. For a file holding a, b, c, d, e on separate lines, the call with the range 2:3 and counting on gives eof true, next null, total_lines 5. It should give eof false, next line 4, total_lines 5, the same cursor as without counting. With the range 1:5, a budget of 3 bytes and counting on, the answer has truncated true next to eof true, which is wrong: a truncated answer is never at the end.
+
+Facts: the module lines (contract/lines.cho, not to be changed) says that after `lines.next` answers a line, the next call starts a new line. So a look-ahead that reads line 4 leaves line 4 as the current line, and the main loop's next call reads line 5. Line 4 still counts in `lines.number`, so total_lines stays right. The cursor is taken from the look-ahead, not from the main loop.
+
+Exactly what to change: only the file `tools/peek/peek.cho`, and only inside `read_lines`. Make these three edits.
+
+1. Make the range-end block run once, on line `to`, whatever counting is, and stop the loop only when not counting. Replace the start of that block:
+
+```
+            if to >= 0 && n >= to && !count_all {
+                going = false;
+```
+
+with:
+
+```
+            if to >= 0 && n == to {
+                if !count_all {
+                    going = false;
+                }
+```
+
+Keep the look-ahead lines as they are. Replace the block's cursor assignment, which now reads:
+
+```
+                if more == lines.done() {
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                } else if !s.truncated {
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                }
+```
+
+with:
+
+```
+                if more != lines.done() && !s.truncated {
+                    s = Seen { size: s.size, first: s.first, last: s.last, eof: s.eof, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                }
+```
+
+The else if past && !count_all { going = false; } branch stays as it is.
+
+2. In the else if status == lines.done() branch, remove the assignment of a new `s`, so the branch reads only going = false;. It must not set eof.
+
+3. After the borrow r as &rr in { ... } block that sets the total, and before lines.drop(heap, r);, add:
+
+```
+    s = Seen { size: s.size, first: s.first, last: s.last, eof: !s.truncated && s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+```
+
+This gives eof one rule for every mode: the file ends inside the answer when the answer was not truncated and no next cursor was set. Without counting, the answers are the same as before, because the range stops at line `to` and the look-ahead sets next only when a line follows.
+
+What must not change: the output of every call without counting, byte for byte; the JSON keys and their order; the text format; total_lines when counting is on (the number of lines in the file); the function `read_bytes`; the flag table; every other file, including contract/lines.cho.
+
+The test to add: `tests/conformance/test_count_lines_cursor.py`, a new file under tests/. Imitate `tests/conformance/test_confinement.py`: a unittest.TestCase class that uses the harness helper's Fixture for a scratch directory (its path(name) method, and cleanup() in tearDown) and the harness helper's run for the peek binary. The test writes `five.txt` with the bytes `a\nb\nc\nd\ne\n`, runs peek with `--root` set to the fixture's root and `five.txt` as the operand, and checks these things.
+
+(a) Arguments --lines 2:3 --count-lines: the exit status is 0, ok is true, data.eof is false, data.next is an object with line 4, and data.total_lines is 5.
+
+(b) For each of these argument lists: --lines 2:3, --lines 1:5 --max-bytes 3, and --lines 1:. Run it with and without `--count-lines`. The two data objects must be equal once the key total_lines is removed from both, so eof, truncated and next match. With `--count-lines`, total_lines must be 5.
+
+(c) Arguments --lines 1:5 --max-bytes 3 --count-lines: data.truncated is true and data.eof is false.
+
+Before the change, (a) and (c) fail. Only the test file is added, so the test fails before the change and passes after it.
+
+Out of scope: the rest of issue 68 is nothing else. The issue reports only this bug and its example. Changing the default output of peek without the flag, or any other tool, is not part of this change.

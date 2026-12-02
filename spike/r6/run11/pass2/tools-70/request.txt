@@ -1,0 +1,47 @@
+Fix issue 70 (the whole issue, one slice): make too_long in contract/limit.cho build the retry repair when max-line-bytes is given as --max-line-bytes=N, as it already does for the spaced form.
+
+Today: in too_long, the retry repair is built only in the first branch:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+cli.value_is_whole answers false for the equals form, because the value starts at a nonzero offset inside its argument. So --max-line-bytes=100 with a 5006-byte longest line falls through to the final else, which writes repair kind none with the reason "the longest line is longer than the ceiling this tool can hold". That reason is false, since the ceiling is 16777216. The spaced form already gets the retry. The argument index at is still correct for the equals form, because the value came from that same argument, so only the spelling is missing.
+
+Facts from the shown files:
+- cli.value_index returns the argument index the value came from. cli.value_is_whole is false when the value does not start the argument.
+- max-line-bytes has no short letter in the flag table, so the only non-whole spelling is the equals form.
+- fail.retry_replacing replaces one whole argument by index. buffer.append takes a byte slice.
+
+Change exactly one file, contract/limit.cho. Its edition stays as it is. In too_long, add a branch between the existing first branch and the at < 0 branch:
+
+```
+    } else if l.longest <= ceiling && at >= 0 {
+        var spelled = buffer.empty(heap, 32);
+        spelled = buffer.append(heap, spelled, "--max-line-bytes=");
+        borrow n as &r in {
+            spelled = buffer.append(heap, spelled, buffer.bytes(r));
+        }
+        borrow spelled as &s in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(s));
+        }
+        buffer.drop(heap, spelled);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Leave the first branch, the at < 0 branch, the final else, and every other line unchanged. The buffer.drop(heap, n) line stays where it is, after the chain.
+
+What must not change:
+- The spaced form's output: the flag followed by the number, replaced as a whole value.
+- The at < 0 branch, which is the default-cap case that adds the flag.
+- The final else: lines longer than the ceiling still get repair_none.
+- The error's rule, message, hint and detail.
+- Every other file, including everything under tools/, generated/ and contract/cli.cho.
+
+The test to add: a new file, tests/conformance/test_max_line_bytes_equals.py, imitating tests/conformance/test_schema.py in its use of harness: a unittest class whose setUp makes a harness.Fixture() and whose tearDown cleans it up. In the fixture, write long.txt with one line of 5006 bytes and one short line containing gamma. The test runs seek through harness.run with --root set to the fixture's directory, --max-line-bytes=100, the pattern gamma, and the file long.txt. It asserts the exit status is the tool's own error status, not a crash. It then parses the one error record in the output and checks that its repair has kind equal to retry, that its argv contains --max-line-bytes=5006 and not --max-line-bytes=100, and that repair is not none. It also runs peek on the same file with the same flag and checks the same repair. Before the change the test fails, because the repair kind is none.
+
+Out of scope: the rest of issue 70, which is whether the equals form is documented in the flag table or in any other tool's help text, and any change to how other repairs are spelled. Those are later changes.

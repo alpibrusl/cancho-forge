@@ -1,0 +1,45 @@
+Fix the `--max-line-bytes=N` spelling in `too_long`, from issue 70: the long-line error gets a retry repair for `--max-line-bytes=N` as it does for the spaced form, instead of the false "longer than the ceiling" reason. Slice 1 of 1.
+
+Today: in `contract/limit.cho`, `too_long` takes the retry branches only when the flag's value is a whole argument:
+
+```
+if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+    borrow n as &r in {
+        w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+    }
+} else if l.longest <= ceiling && at < 0 {
+    ...
+} else {
+    w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+}
+```
+
+With `--max-line-bytes=100`, `cli.value_is_whole` answers false, because the value starts inside its argument (offset 17, not 0). `at` is still the index of that argument, so no branch matches and the code falls to `repair_none`. That is wrong: the longest line (5006 bytes) is under the ceiling (16777216). The spaced form --max-line-bytes 100 is handled by the first branch and is correct. The bug affects every tool using this module (`seek`, `peek`, `tally`).
+
+Facts: fail.retry_replacing(heap, w, args, at, replacement) replaces the whole argument at index `at` with `replacement`. For the `=` form, the argument at `at` is `--max-line-bytes=100`, so replacing it with `--max-line-bytes=5006` gives the correct retry. `n` already holds the decimal text of `l.longest`.
+
+Exactly what to change: in `contract/limit.cho`, function `too_long`, add one branch between the second branch and the final `else`. The new branch covers the case where at >= 0 and the value is not whole:
+
+```
+} else if l.longest <= ceiling {
+    var f = buffer.empty(heap, 32);
+    f = buffer.append(heap, f, "--max-line-bytes=");
+    borrow n as &r in {
+        f = buffer.append(heap, f, buffer.bytes(r));
+    }
+    borrow f as &fr in {
+        w = fail.retry_replacing(heap, w, args, at, buffer.bytes(fr));
+    }
+    buffer.drop(heap, f);
+} else {
+    w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+}
+```
+
+The else if l.longest <= ceiling && at < 0 branch and the first branch stay exactly as they are. No other file changes, and the file keeps edition 5;.
+
+What must not change: the spaced form's retry (first branch); the at < 0 branch that adds the flag; the `repair_none` reason for a line longer than the ceiling; the error's rule, message, hint and detail keys; the signatures of `too_long` and `value_is_whole`; `contract/cli.cho`.
+
+The test: add a new file `tests/conformance/test_line_limit_equals.py`, imitating `tests/conformance/test_dotdot_hint.py`. It uses `harness` (harness.Fixture(), `harness.run`, Result.doc(), Result.first_rule()) and cleans up its Fixture in tearDown. It writes a file `long.txt` with one line of 5006 bytes and shorter lines, then runs `seek` with `--root` set to the fixture root, `--max-line-bytes=100`, the pattern `gamma`, and `long.txt`. It checks that the first error's rule is `limit.line-too-long` and that its repair is `retry` with an argv containing `--max-line-bytes=5006` in place of `--max-line-bytes=100`, and that the repair is not `none`. It must fail on the current code (the repair there is `none`) and pass after the change.
+
+Out of scope: the peek and tally spellings are not changed by this request, since they go through the same `too_long` and are covered by the same fix; the other limit-related hints and the value-offset handling in `contract/cli.cho` are left for later.

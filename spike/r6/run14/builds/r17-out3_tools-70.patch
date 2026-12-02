@@ -1,0 +1,59 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-12-02 18:52:16
++++ tree/contract/limit.cho	2026-12-02 18:52:33
+@@ -51,6 +51,16 @@
+         borrow n as &r in {
+             w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+         }
++    } else if l.longest <= ceiling && at >= 0 {
++        var spelled = buffer.empty(heap, 40);
++        spelled = buffer.append(heap, spelled, "--max-line-bytes=");
++        borrow n as &r in {
++            spelled = buffer.append(heap, spelled, buffer.bytes(r));
++        }
++        borrow spelled as &s in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(s));
++        }
++        buffer.drop(heap, spelled);
+     } else if l.longest <= ceiling && at < 0 {
+         var o = fail.retry_open(heap, w);
+         var i = 0;
+diff -ruN base/tests/conformance/test_line_limit_equals.py tree/tests/conformance/test_line_limit_equals.py
+--- base/tests/conformance/test_line_limit_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_line_limit_equals.py	2026-12-02 18:52:33
+@@ -0,0 +1,35 @@
++"""limit.line-too-long repairs the `--max-line-bytes=N` spelling the same way as the spaced one (cancho issue 70, first slice).
++
++A longest line within the ceiling used to get `repair: none` with the reason that the line is longer than the ceiling, which
++is false when the flag was given as `--max-line-bytes=100`. The repair must be a retry whose argv carries `--max-line-bytes=N`
++with N the longest line, and not the old value.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++
++class LineLimitEquals(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.root = str(self.fx.root)
++        self.fx.path("long.txt").write_bytes(b"gamma\n" + b"x" * 5006 + b"\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def test_equals_spelling_gets_a_retry_with_the_longest_line(self):
++        r = run("seek", "--root", self.root, "--max-line-bytes=100", "gamma", "long.txt")
++        errors = r.errors()
++        self.assertTrue(errors, r)
++        err = errors[0]
++        self.assertEqual(err["rule"], "limit.line-too-long", err)
++        self.assertEqual(err["repair"]["kind"], "retry", err)
++        argv = err["repair"]["argv"]
++        self.assertIn("--max-line-bytes=5006", argv, argv)
++        self.assertNotIn("--max-line-bytes=100", argv, argv)
++
++
++if __name__ == "__main__":
++    unittest.main()

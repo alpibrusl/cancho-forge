@@ -1,0 +1,44 @@
+Adds the Allow: GET header that RFC 9110 section 15.5.6 requires on the 405 of the rule `admin.method`, issue 68. This is the whole issue; no slice is left.
+
+Today: in `src/problem.cho`, `response_challenge` writes the status line, `Content-Type`, `Content-Length`, the optional `Retry-After`, the optional `WWW-Authenticate` (only for 401), and the `426` case's `Sec-WebSocket-Version`. Then it writes `X-Request-Id` and Connection: close. Nothing writes `Allow` for any status. So problem.response(buf, 405, "admin.method", id), which goes through `response`, `response_after` and `response_challenge`, writes a head with no `Allow` line. The admin listener serves only `GET`: in `src/admin.cho`, `parse` answers bad_method() (code 10, tag "admin.method", status 405) for any method other than `GET`. RFC 9110 requires the `Allow` field in a 405, so the head is wrong. The 405 of the rule "route.method" must stay as it is, because its allowed methods depend on the routes, and `src/problem.cho` has no routes to read.
+
+Facts: `src/problem.cho` already imports `std.bytes`, so `bytes.equal` is available there. `out.put` and the `bytes.find` used by existing tests need no new imports.
+
+Change in `src/problem.cho`, in `response_challenge`. Insert the following block after the existing if status == 426 { ... } block and before the line k = out.put(out, k, "\r\nX-Request-Id: ");:
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        // RFC 9110 15.5.6: the admin listener serves GET only.
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+No other edit. The file's edition stays 5; do not write a set edition line for it.
+
+What must not change:
+- The head and body of every other status and rule, including the 405 of "route.method", byte for byte.
+- `Content-Length`: the body is unchanged, so its length is unchanged.
+- `body`, `reason`, `response`, `response_after`, and the 401 `WWW-Authenticate` and 426 `Sec-WebSocket-Version` behaviour.
+- The existing tests in `tests/problem_test.cho`, all of which must keep passing.
+- `src/admin.cho`, `src/route.cho` and every file not named here.
+
+The test to add: a new function fn test_an_admin_405_allows_get() -> [] int in `tests/problem_test.cho`, which this file imitates in its structure (a region a block, `alloc_slice`, `test.assert`). Add it at the end of the file:
+
+```
+fn test_an_admin_405_allows_get() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 405, "admin.method", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0);
+        let other = problem.response(buf, 405, "route.method", "1a-1f90-0000002a");
+        test.assert(other > 0);
+        test.assert(bytes.find(buf[0..other], "Allow") < 0);
+    }
+    return 0;
+}
+```
+
+It starts from the 405 of "admin.method" and checks that the head contains the line Allow: GET followed by CRLF. Before the change the `find` answers -1, so the test fails. It then starts the 405 of "route.method" and checks that its head has no `Allow` at all, which pins the rule that route.method's 405 is untouched.
+
+Out of scope: the `Allow` value for the 405 of "route.method", which depends on the routes and needs its own change. Nothing else in the issue remains.

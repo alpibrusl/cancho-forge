@@ -1,0 +1,85 @@
+diff -ruN base/tests/conformance/test_peek_count_lines.py tree/tests/conformance/test_peek_count_lines.py
+--- base/tests/conformance/test_peek_count_lines.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_count_lines.py	2026-12-02 17:02:03
+@@ -0,0 +1,40 @@
++"""peek --count-lines keeps the cursor and reports eof only at end of file (issue 68).
++
++Without --count-lines the cursor (`next`) and `eof` are already right; with it, the read went on to the end of the file and
++`eof` was true regardless. These tests check the two shapes the report names, on a five-line file.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++
++class PeekCountLines(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.fx.path("five.txt").write_bytes(b"a\nb\nc\nd\ne\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def test_a_bounded_range_with_count_lines_keeps_the_cursor(self):
++        r = run("peek", "--lines", "2:3", "--count-lines", "five.txt", cwd=self.fx.root)
++        self.assertEqual(r.status, 0, r)
++        d = r.doc()["data"]
++        self.assertFalse(d["eof"], d)
++        self.assertEqual(d["next"], {"line": 4}, d)
++        self.assertEqual(d["total_lines"], 5, d)
++        self.assertFalse(d["truncated"], d)
++
++    def test_a_budget_stop_with_count_lines_is_not_eof(self):
++        r = run("peek", "--lines", "1:5", "--max-bytes", "3", "--count-lines", "five.txt", cwd=self.fx.root)
++        self.assertEqual(r.status, 0, r)
++        d = r.doc()["data"]
++        self.assertTrue(d["truncated"], d)
++        self.assertEqual(d["next"], {"line": 4}, d)
++        self.assertFalse(d["eof"], d)
++        self.assertEqual(d["total_lines"], 5, d)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-02 17:01:35
++++ tree/tools/peek/peek.cho	2026-12-02 17:02:03
+@@ -137,13 +137,14 @@
+     var r = lines.start(heap, cap);
+     var going = true;
+     var past = false;
++    var watch = false;
+     while going {
+         let (stepped, status) = lines.next(heap, r);
+         r = stepped;
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             going = false;
+         } else {
+             var n = 0;
+@@ -154,6 +155,12 @@
+                 size_here = lines.length(rr);
+                 line_at = lines.offset(rr);
+             }
++            if watch {
++                watch = false;
++                if !s.truncated {
++                    s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++                }
++            }
+             let wanted = n >= from && (to < 0 || n <= to) && !past;
+             if wanted && used + size_here > budget && n > from {
+                 // Out of budget: stop here, and say where to go on. The first
+@@ -211,6 +218,8 @@
+                 } else if !s.truncated {
+                     s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n + 1, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                 }
++            } else if to >= 0 && n == to && count_all {
++                watch = true;
+             } else if past && !count_all {
+                 going = false;
+             }

@@ -1,0 +1,74 @@
+diff -ruN base/contract/limit.cho tree/contract/limit.cho
+--- base/contract/limit.cho	2026-12-02 18:36:28
++++ tree/contract/limit.cho	2026-12-02 18:36:49
+@@ -51,6 +51,16 @@
+         borrow n as &r in {
+             w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+         }
++    } else if l.longest <= ceiling && at >= 0 {
++        var eq = buffer.empty(heap, 32);
++        eq = buffer.append(heap, eq, "--max-line-bytes=");
++        borrow n as &r in {
++            eq = buffer.append(heap, eq, buffer.bytes(r));
++        }
++        borrow eq as &q in {
++            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
++        }
++        buffer.drop(heap, eq);
+     } else if l.longest <= ceiling && at < 0 {
+         var o = fail.retry_open(heap, w);
+         var i = 0;
+diff -ruN base/tests/conformance/test_limit_equals.py tree/tests/conformance/test_limit_equals.py
+--- base/tests/conformance/test_limit_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_limit_equals.py	2026-12-02 18:36:49
+@@ -0,0 +1,50 @@
++"""`--max-line-bytes=N` gets the same `retry` repair as `--max-line-bytes N` (cancho-tools issue 70).
++
++The limit error's repair used to answer `none` for the `=` spelling of the cap: the value does not start its argument, so
++the spaced-form branch was skipped and nothing else matched. The repair must now replace the whole argument with
++`--max-line-bytes=<longest>`, and must not add a flag.
++
++Checked by running build/seek on a file whose second line is over the cap:
++
++* the error is `limit.line-too-long`;
++* its repair is a `retry`, not `none`;
++* the retry's argv holds `--max-line-bytes=5006` (the longest line) and no longer holds `--max-line-bytes=100`;
++* the retry has the same `--root` count as the run did, so no authority was added;
++* the output conforms to the schema.
++"""
++
++import os
++import shutil
++import unittest
++
++from harness import Fixture, run, validate
++
++
++class LimitEquals(unittest.TestCase):
++    def setUp(self):
++        self.fixture = Fixture()
++        self.root = str(self.fixture.root)
++        with open(os.path.join(self.root, "long.txt"), "wb") as f:
++            f.write(b"gamma\n" + b"x" * 5006 + b"\n")
++
++    def tearDown(self):
++        self.fixture.cleanup()
++
++    def test_equals_form_gets_a_retry_with_the_whole_argument(self):
++        args = ["--root", self.root, "--max-line-bytes=100", "gamma", "long.txt"]
++        r = run("seek", *args)
++        self.assertEqual(validate(r), [], r)
++        errs = [e for e in r.errors() if e["rule"] == "limit.line-too-long"]
++        self.assertEqual(len(errs), 1, r)
++        repair = errs[0]["repair"]
++        self.assertIsNotNone(repair, r)
++        self.assertEqual(repair["kind"], "retry", r)
++        argv = repair["argv"]
++        self.assertIn("--max-line-bytes=5006", argv, r)
++        self.assertNotIn("--max-line-bytes=100", argv, r)
++        self.assertEqual(argv.count("--root"), args.count("--root"), "the retry added or dropped --root")
++        self.assertNotIn("--create", argv)
++
++
++if __name__ == "__main__":
++    unittest.main()

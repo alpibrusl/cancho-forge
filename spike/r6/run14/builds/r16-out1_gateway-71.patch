@@ -1,0 +1,125 @@
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-12-02 17:18:35
++++ tree/src/proxy.cho	2026-12-02 17:22:03
+@@ -414,7 +414,8 @@
+     return true;
+ }
+ 
+-// Client `k` has bytes while its head is arriving: judge them, route the request, and ask for an upstream connection.
++// The proxy core, first slice (task #5, docs/proxy.md): one thread, one poller, memory sized at start.
++// (The layout comments of this file, the meta area's path field included, are unchanged here; the path field is now 129 bytes at 124.)
+ fn head_ready[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int, now: int) -> [conn_write, poll] int {
+     let st = contents(core.state);
+     let bf = contents(core.bufs);
+@@ -434,7 +435,7 @@
+     }
+     // The head is good: keep what the access log will say about it (the head's buffer is reused as the request goes on).
+     shared.meta_put(core, k, 108, 16, 2, http.method(view, tb));
+-    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
++    shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+     let sel = route.select(http.header(view, tb, "host"), http.method(view, tb), http.path(view, tb));
+     if sel < 0 {
+         slots.refuse(tab, core, k, route.status(0 - sel), route.tag(0 - sel), now);
+diff -ruN base/src/shared.cho tree/src/shared.cho
+--- base/src/shared.cho	2026-12-02 17:18:35
++++ tree/src/shared.cho	2026-12-02 17:22:03
+@@ -61,13 +61,13 @@
+     return 43;
+ }
+ 
+-// The meta area of a client: 252 bytes of the request's record (see `gateway.proxy`), then the 28-byte accept value its upgrade is waiting for.
++// The meta area of a client: 253 bytes of the request's record (see `gateway.proxy`), then the 28-byte accept value its upgrade is waiting for.
+ pub fn meta_size() -> [] int {
+     return 288;
+ }
+ 
+ pub fn ws_accept_at() -> [] int {
+-    return 252;
++    return 253;
+ }
+ 
+ // The access-log queue: lines wait here until the loop writes them (docs/observability.md section 3).
+diff -ruN base/tests/e2e/accesslog_long_path.py tree/tests/e2e/accesslog_long_path.py
+--- base/tests/e2e/accesslog_long_path.py	1970-01-01 01:00:00
++++ tree/tests/e2e/accesslog_long_path.py	2026-12-02 17:22:03
+@@ -0,0 +1,80 @@
++import json
++import pathlib
++import sys
++import tempfile
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++HOST = "app.example"
++
++
++def status_of(answer):
++    text = answer.decode("latin-1") if isinstance(answer, bytes) else str(answer)
++    first = text.split("\r\n", 1)[0]
++    parts = first.split(" ")
++    return parts[1] if len(parts) > 1 else ""
++
++
++def echo_entry(gw):
++    entry = None
++    for raw in gw.log_lines():
++        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
++        line = line.strip()
++        if not line:
++            continue
++        try:
++            doc = json.loads(line)
++        except ValueError:
++            continue
++        if isinstance(doc, dict) and str(doc.get("path", "")).startswith("/echo/"):
++            entry = doc
++    return entry
++
++
++def ask(gw, a_count):
++    target = "/echo/" + "a" * a_count
++    raw = ("GET " + target + " HTTP/1.1\r\nHost: " + HOST + "\r\nConnection: close\r\n\r\n").encode("latin-1")
++    answer = P.request(gw, raw)
++    return status_of(answer)
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(), admin=True)
++        try:
++            # Case 1: a 129-byte target. The path is cut to 128 bytes and says so.
++            status = ask(gw, 123)
++            entry = echo_entry(gw)
++            want_path = "/echo/" + "a" * 122
++            case1 = (
++                status == "200"
++                and entry is not None
++                and entry.get("path") == want_path
++                and entry.get("path_truncated") is True
++            )
++            print("long path cut at 128 with path_truncated: " + ("PASS" if case1 else "FAIL status=%s entry=%s" % (status, entry)))
++            ok = ok and case1
++
++            # Case 2: a 122-byte target, under the cut. The full path, and no path_truncated key.
++            status = ask(gw, 116)
++            entry = echo_entry(gw)
++            want_path = "/echo/" + "a" * 116
++            case2 = (
++                status == "200"
++                and entry is not None
++                and entry.get("path") == want_path
++                and "path_truncated" not in entry
++            )
++            print("short path kept whole without path_truncated: " + ("PASS" if case2 else "FAIL status=%s entry=%s" % (status, entry)))
++            ok = ok and case2
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++if __name__ == "__main__":
++    main()

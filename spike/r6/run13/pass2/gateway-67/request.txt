@@ -1,0 +1,45 @@
+Make the 426 head that `problem.response` writes for a `ws.version` refusal carry Upgrade: websocket, as RFC 9110 section 15.5.22 requires, which is issue 67 in alpibrusl/cancho-gateway (this is the whole issue; it is one change).
+
+1. Today: in `src/problem.cho`, the function `response_challenge` writes the 426 headers only as far as the version list:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+Nothing writes an `Upgrade` header for a 426, so a head that problem.response(buf, 426, "ws.version", id) builds has no \r\nUpgrade: websocket\r\n. RFC 9110 15.5.22 says a server MUST send `Upgrade` in a 426 to name the protocol required. The gateway's only 426 is the WebSocket version refusal, so the protocol is always `websocket`.
+
+2. Facts: `response_challenge` is the function `problem.response` and `problem.response_after` both reach, so the change goes there and nowhere else. `Content-Length` counts only the body, which this change does not touch, so it needs no change.
+
+3. Exactly what to change, in `src/problem.cho`, in `response_challenge` only: the 426 block becomes
+
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: a 426 names the protocol required. RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+No other line of `src/problem.cho` changes. The edition stays 5.
+
+4. What must not change: the status line, the reason phrase, `Content-Length`, the body, the `Retry-After` and `WWW-Authenticate` branches, the header order of every other status, and the bytes of every response whose status is not 426. The existing tests in `tests/problem_test.cho` must still pass, including `test_a_404_is_exactly_this` and `test_a_429_names_when_to_come_back_and_no_other_response_does`, which compare exact bytes for other statuses.
+
+5. The test to add: a new function fn test_a_426_names_the_protocol_it_requires() appended to `tests/problem_test.cho`, which imitates the existing tests there (for example `test_a_401_carries_the_routes_challenge_and_no_other_response_does`). It runs in a region a with `buf` of 512 bytes, calls problem.response(buf, 426, "ws.version", "1a-1f90-0000002a"), and checks that the answer `n` is positive and that bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0 and bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0. The test fails on the current code, where the first check finds nothing.
+
+```
+fn test_a_426_names_the_protocol_it_requires() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 426, "ws.version", "1a-1f90-0000002a");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") > 0);
+        test.assert(bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") > 0);
+    }
+    return 0;
+}
+```
+
+6. Out of scope: nothing else in issue 67. Any other place the gateway writes a 426 (none is in the files shown) and any change to how the WebSocket handshake or `src/websocket.cho` answers a version mismatch are left for later changes.

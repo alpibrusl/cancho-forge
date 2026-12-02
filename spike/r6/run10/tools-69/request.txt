@@ -1,0 +1,34 @@
+Fix replace so that a run whose result equals the file's current content answers changed false and writes nothing (cancho-tools issue 69, the whole issue, one slice).
+
+Today: in the function `apply` of tools/replace/replace.cho, the branch that handles a replacement that was found and counted runs `atomic.replaced` and then, unless `--dry-run` is given, always writes the file and sets the answer to changed: true:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+So when `--old` equals `--new`, or when `--old` is absent and --expect 0 is given, the content is unchanged, but the file is rewritten, the answer has equal before and after hashes with an empty diff, and `changed` is true. `write` and the reference (docs/reference.md, "Idempotent") say an unchanged result answers changed: false.
+
+Change in tools/replace/replace.cho, in `apply`: before the dry-run test, skip everything when the new content equals what the file holds. Replace the line above with:
+
+```
+                    if bytes.equal(content, have) {
+                        // Nothing would change: no plan, no write. `o` already says changed false.
+                    } else if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+The rest of the branch stays as it is. `have` is the file's content, already in scope in `apply`, and `bytes.equal` is `std.bytes`, already imported. `o` was set to changed false, with replacements: found, just above, so the answer needs no other edit.
+
+What must not change: the answer shape and the other rules of replace (the count check, `--if-sha256`, the already-applied check, the lock, and the atomic write for every real change); the flag table; the other tools; generated/ and manifests/ (the authority does not change, since no new label is used).
+
+The test to add: tests/conformance/test_replace_noop.py, a new file. It imitates the Apply class in tests/conformance/test_mutation.py: setUp makes a harness.Fixture(), tearDown calls its cleanup(), and it runs the built tool with harness.run("replace", ...), with the cwd and --root set to the fixture's root. It starts with a file `alpha\n` at a path in the fixture, and reads its bytes before and after each run. It runs two cases and checks each:
+1. replace --root ROOT --old alpha --new alpha NAME: exit status 0, data.changed is false, data.before_sha256 equals data.after_sha256, data.diff is empty, and the file's bytes are unchanged.
+2. replace --root ROOT --old "no such text" --new x --expect 0 NAME: the same checks.
+It also checks that a real change still answers changed true, by replacing alpha with beta, so the fix does not make every write a no-op. This test fails before the change, because case 1 and case 2 answer changed true.
+
+Out of scope: the other part of the issue is only the description of the defect and its repro; nothing else from the issue is required here. The rest of the toolbox (write, move, the atomic module and the bench material) is left as it is. Later changes may address whether a no-op dry run should still report planned_actions (this change makes it report none) and the wording of the text-mode line.

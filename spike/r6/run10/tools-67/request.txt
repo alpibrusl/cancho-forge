@@ -1,0 +1,28 @@
+Fix issue 67 in the file `tools/list/list.cho`: the function `walk` caps the names it reads from a directory before sorting them, so a capped listing is not the start of the sorted listing, and paging with the next cursor loses and repeats entries. This is the whole fix; the memory cost it accepts is the one the issue names.
+
+Today: in the function `walk` of tools/list/list.cho, the directory is read with a cap that depends on the page:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+std.dirs.list keeps the first names the kernel returns, up to the cap, and sorts only those. So the kept names are not the first names of the sorted directory. With 40 files f00 to f39 in a directory many/, list --root R --max-entries 5 many should print many/f00 to many/f04, but it prints many/f11, many/f16, many/f18, many/f20, many/f27. Paging with the next cursor then drops and repeats entries. The file's header promises a sorted, repeatable listing that --skip N resumes, and this breaks that promise.
+
+Facts: plan.most and plan.skip only bound the page. The walk already counts w.seen and stops at plan.most reported entries, so reading more names than the page needs changes no output except the order in which names are considered. The constant most_entries() (1000000, the --max-entries ceiling) is already defined in this file and is the largest page the tool allows.
+
+What to change: in tools/list/list.cho, in the function `walk`, replace the one line quoted above with:
+
+```
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+Nothing else in that file changes. The block if dirs.truncated(n) && !w.truncated stays as it is; it still answers the cursor for a directory of more names than the read holds.
+
+What must not change: the flag table, the output schema, the exit codes, the rules list, the edition line (edition 6), the --skip and --max-entries semantics, the next record, the link handling (dir_enter and kind link are not touched), the other functions in the file, and every file outside tools/list/list.cho, including generated/list/built.cho and manifests/list.authority.json.
+
+The test to add: tests/conformance/test_list_paging.py, imitating the shape of `tests/conformance/test_schema.py` (a unittest class with setUp and tearDown, using harness). In setUp it makes harness.Fixture(), creates a directory named many under fx.root, and writes 40 empty files named f00 to f39 in it; tearDown calls fx.cleanup(). It has two tests. Both run harness.run("list", "--root", str(fx.root), ...) and read lines(), taking the path of each record whose type is entry:
+
+1. First page: --max-entries 5 many must yield exactly many/f00 to many/f04, in that order, and the final record's next must equal {"skip": 5}. This fails before the change.
+2. Paging: starting at skip 0 with --max-entries 7, follow next.skip until next is null, collecting the paths. The concatenation must equal the 40 sorted names many/f00 to many/f39, each once. This fails before the change.
+
+Out of scope: the rest of issue 67 is nothing further; the issue's proposed fix is the whole change. Later changes, not this one: a bounded-memory listing for directories of more than one million names (the cursor for such a directory is still approximate); any change to std.dirs.list itself, which is not in the builder's paths; a bounded_memory guarantee for list, which the tool does not claim.

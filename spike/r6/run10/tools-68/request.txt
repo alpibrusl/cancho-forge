@@ -1,0 +1,45 @@
+Fix peek --count-lines so that it reports the same `eof`, `truncated` and `next` cursor as the same call without the flag, and add a conformance test for the issue's example (issue 68, the whole of it; this is the only slice).
+
+**Today.** In `tools/peek/peek.cho`, `read_lines` only computes the cursor when the loop stops early. The line-handling `else` branch ends with:
+
+```
+            if to >= 0 && n >= to && !count_all {
+                going = false;
+```
+
+With `--count-lines` (`count_all` true) the loop never stops at the end of the range, so no cursor is set. Then the outer done branch sets eof: true for every run that reaches the end of the file, and `next` stays null. The `past` stop is also skipped (} else if past && !count_all {), so a budget truncation is reported with truncated: true and `next` set, but `eof` is also set to true. Example: `a\nb\nc\nd\ne\n`, peek --lines 2:3 --count-lines answers eof: true, next: null, total_lines: 5, where it should answer eof: false, next: {"line": 4}, total_lines: 5.
+
+**Exactly what to change.** Only `tools/peek/peek.cho`, function `read_lines`. Two edits.
+
+Edit 1. In the branch that begins } else if status == lines.done() {, the reassignment of `s` sets eof: true. Change that one `eof` to a cursor test. The new line, in full, is:
+
+```
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+```
+
+Do not change the other eof: true in the lookahead branch (if more == lines.done() {).
+
+Edit 2. Immediately before the line             if to >= 0 && n >= to && !count_all { (inside the final `else` of the if status == lines.need() chain), insert:
+
+```
+            if to >= 0 && n > to && s.next < 0 {
+                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            }
+```
+
+Why this is correct: without `--count-lines` the loop stops at line `to`, so the new block never runs and the lookahead behaves as before. With it, the first line past `to` sets the cursor to that line's number, and the end of the file then leaves `eof` false. A budget truncation sets `next` before any line past `to` is seen, so s.next < 0 is false and the truncation cursor is kept. A file that ends inside the range has no line past `to`, so `next` stays -1 and `eof` is true. Check: --lines 1:5 --max-bytes 3 --count-lines on the same file gives truncated: true, next: {"line": 4}, eof: false.
+
+**What must not change.** `read_lines` without `--count-lines`, its lookahead branch, `put_seen`, `read_bytes`, the flag table, `contract/*.cho` (including `contract/lines.cho`), every other tool, and the `--count-lines` value of `total_lines`, which the count loop must keep producing. Keep edition 5;.
+
+**The test to add.** Path: `tests/conformance/test_count_lines.py`. It imitates `tests/conformance/test_schema.py`: a `unittest.TestCase` class whose `setUp` makes harness.Fixture() and whose `tearDown` calls cleanup(), with import harness at the top.
+
+The test writes `five.txt` into the fixture root with the content `a\nb\nc\nd\ne\n`. It runs harness.run("peek", "--root", str(self.fx.root), "--lines", "2:3", "--count-lines", "five.txt"), then calls `harness.validate` on the result (it must be empty) and checks doc()["data"]:
+- `eof` is False,
+- `next` equals {"line": 4},
+- `total_lines` equals 5.
+
+Second test method, the budget case: the same file with --lines 1:5 --max-bytes 3 --count-lines. It checks `truncated` is True, `next` equals {"line": 4}, `eof` is False, and `total_lines` is 5.
+
+Both fail before the change, because `eof` is true and `next` is null.
+
+**Out of scope.** Nothing else in issue 68 is in this change. The issue's remarks about `--count-lines` on stdin, and any other tool that reads lines, are left for later.

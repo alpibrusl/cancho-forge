@@ -1,0 +1,65 @@
+diff -ruN base/tests/conformance/test_replace_unchanged.py tree/tests/conformance/test_replace_unchanged.py
+--- base/tests/conformance/test_replace_unchanged.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_replace_unchanged.py	2026-12-02 17:03:55
+@@ -0,0 +1,49 @@
++"""`replace` answers changed: false and leaves the file alone when the replacement changes nothing (issue 69, slice 1).
++
++Before the fix, `apply` called `atomic.replace` whenever the replacement was not a dry run, so an unchanged file was
++rewritten (a new inode, from the rename) and the answer said `changed: true`. Two cases, both of which produce content
++equal to the file's:
++
++* `--old` and `--new` are the same text;
++* `--old` occurs zero times and `--expect 0` is given.
++
++Each checks the exit status, `data.changed` false, `before_sha256` equal to `after_sha256`, an empty `diff`, the bytes
++unchanged and the inode unchanged.
++"""
++
++import os
++import unittest
++
++from harness import Fixture, run
++
++
++class Unchanged(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.path = self.fx.path("alpha.txt")
++        self.path.write_bytes(b"alpha")
++        self.inode = os.stat(self.path).st_ino
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def check(self, r):
++        self.assertEqual(r.status, 0, r)
++        d = r.doc()["data"]
++        self.assertIs(d["changed"], False, d)
++        self.assertEqual(d["before_sha256"], d["after_sha256"], d)
++        self.assertEqual(d["diff"], [], d)
++        self.assertEqual(self.path.read_bytes(), b"alpha")
++        self.assertEqual(os.stat(self.path).st_ino, self.inode, "the file was rewritten")
++
++    def test_same_old_and_new_changes_nothing(self):
++        r = run("replace", "--root", str(self.fx.root), "--old", "alpha", "--new", "alpha", "alpha.txt")
++        self.check(r)
++
++    def test_zero_occurrences_with_expect_zero_changes_nothing(self):
++        r = run("replace", "--root", str(self.fx.root), "--old", "no such text", "--new", "x", "--expect", "0", "alpha.txt")
++        self.check(r)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/replace/replace.cho tree/tools/replace/replace.cho
+--- base/tools/replace/replace.cho	2026-12-02 17:03:33
++++ tree/tools/replace/replace.cho	2026-12-02 17:03:55
+@@ -169,7 +169,7 @@
+                     o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                     if cli.has(parsed, table, "dry-run") {
+                         o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+-                    } else {
++                    } else if !bytes.equal(content, have) {
+                         var failed_errno = 0;
+                         var step = 0;
+                         borrow next as &a in {

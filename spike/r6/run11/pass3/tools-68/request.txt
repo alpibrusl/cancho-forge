@@ -1,0 +1,60 @@
+Fix the cursor and eof that peek reports with count-lines for a bounded line range (cancho-tools issue 68), in the function read_lines of tools/peek/peek.cho, so they match the answer without the flag. This is the whole issue and one slice of it.
+
+Today: read_lines sets the cursor only on the path that runs when the count-lines flag is absent. The branch that sets it is:
+
+```
+            if to >= 0 && n >= to && !count_all {
+```
+
+With count_all true that branch never runs, so the cursor is never set. The loop reads to the end of the file for the total, and then the done branch sets eof to true whatever happened:
+
+```
+        } else if status == lines.done() {
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            going = false;
+```
+
+For a file holding a, b, c, d, e on five lines (each followed by a newline), the range 2:3 with the flag answers eof true and no cursor, while without the flag it answers eof false and a cursor at line 4. The range 1:5 with a three-byte budget and the flag answers truncated true and a cursor at line 4, together with eof true, which is wrong because a line remains.
+
+Change, in tools/peek/peek.cho, function read_lines, two edits. Keep the edition line as it is.
+
+Edit 1. In the branch that begins with } else if status == lines.done() {, replace the Seen line with:
+
+```
+            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0 && !s.truncated, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+```
+
+Edit 2. Immediately after the existing block
+
+```
+            } else if past && !count_all {
+                going = false;
+            }
+```
+
+replace it with:
+
+```
+            } else if past && !count_all {
+                going = false;
+            } else if count_all && to >= 0 && n > to && s.next < 0 {
+                // The count reads on for the total; the first line past the range is where the next call starts.
+                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+            }
+```
+
+Why this is right: the cursor field is minus one until a cursor is set, and a truncation sets it to the truncated line. The new branch sets it at most once, to the first line after the range. The done branch then reports eof only when no cursor was set and nothing was truncated. For the range 2:3 the answer becomes eof false, next at line 4, total 5. For the range 1:5 with the three-byte budget it becomes truncated true, next at line 4, eof false, total 5.
+
+What must not change:
+- The output without the count-lines flag, for every range and budget. The existing lookahead branch and the past-and-not-count-all branch are unchanged.
+- The functions read_bytes, put_seen, flag_problem, body, run and main, the output schema peek.v1, and the flag table.
+- The edition line in tools/peek/peek.cho, and every file outside tools/peek/peek.cho.
+- Every file under contract/ and generated/ (outside the allowed paths for this builder).
+
+The test to add: tests/conformance/test_peek_count_cursor.py, a new unittest module that imitates tests/conformance/test_operands.py. It uses the Fixture helper from the harness module for the scratch directory, and the harness run helper with the peek tool for the calls, with the harness validate helper on each result. The test writes a, b, c, d, e on five lines to a file in the fixture and makes two checks:
+1. Run the range 2:3 with and without the count-lines flag. With the flag, assert that eof is false, that the cursor is the object with line 4, that truncated is false and that total_lines is 5. Also assert that eof, the cursor and truncated equal the answer without the flag.
+2. Run the range 1:5 with a max-bytes of 3 and the count-lines flag. Assert that truncated is true, that the cursor is the object with line 4, that eof is false and that total_lines is 5.
+
+Both checks fail before the change: check 1 reports eof true and no cursor, and check 2 reports eof true.
+
+Out of scope: the rest of issue 68 has nothing else in it, and this change is the whole report. Not in this change: any change to how the count-lines flag counts or what total_lines means, any change to the bytes mode, and any change to the text output format.

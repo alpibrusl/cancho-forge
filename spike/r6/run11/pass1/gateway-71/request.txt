@@ -1,0 +1,44 @@
+Make the access log write `path_truncated` for a request target longer than 128 bytes, by keeping 129 bytes of the path in the client's meta record. This is the first slice of issue 71. The cut at 128 input bytes is the one `docs/observability.md` section 2 describes, with `"path_truncated":true` after it.
+
+Today: in the file `src/proxy.cho`, the function `head_ready` stores the path with a cap of 128 bytes:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+In the file `src/shared.cho`, the meta record has the path at offset 124 with room for 128 bytes, and the 28-byte WebSocket accept value at ws_accept_at(), which returns 252. `meta_put` keeps at most its cap, so a 129-byte path is stored as 128 bytes. `log_end` then passes that slice to the access-log line builder, which writes the key only when the input it used is shorter than the path. Here it is never shorter, so the key is never written. The unit test of the line builder passes because it calls the builder with a longer path directly. The end-to-end test sends a 400-byte path and checks only its length. Example: GET /echo/ followed by 123 `a` (129 bytes), answered 200. Expected: `path` is the first 128 bytes and `path_truncated` is true. Got: the key is absent.
+
+Facts from the files shown: meta_size() is 288. The request data takes 252 bytes, then the 28-byte accept value. Moving the accept value to 253 still fits (253 + 28 = 281 is less than 288). The line builder keeps its 128-input-byte and 256-output-byte caps and does not need to change.
+
+Exactly what to change:
+
+1. In src/proxy.cho, in `head_ready`, raise the path's cap from 128 to 129:
+
+```
+-    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
++    shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+```
+
+2. In src/shared.cho, move the accept value one byte along to make room for the 129th path byte:
+
+```
+ pub fn ws_accept_at() -> [] int {
+-    return 252;
++    return 253;
+ }
+```
+
+   In the same file, change the comment above `meta_size` from "252 bytes of the request's record" to "253 bytes of the request's record". In src/proxy.cho, change the layout comment for the path field from 128 to 129 bytes.
+
+The accept value is written and read only through the accept-address helper and `meta_get`/`meta_put` with their own offsets, so the move stays contained.
+
+What must not change:
+- meta_size() stays 288.
+- The id at offset 4 (cap 64), the rule tag at 68 (cap 40) and the method at 108 (cap 16) keep their offsets and caps.
+- The access-log line builder, its `max_line` bound, its 128-input-byte and 256-output-byte path caps, its escaping, and every other key are unchanged.
+- No file changes its edition, and no authority row changes.
+- No new source file.
+
+The test to add: tests/e2e/accesslog_long_path.py, a script test. It imitates tests/proxy_test.py, which the sandbox helper provides. It imports that helper as P with the `sys.path` line the environment describes, starts an upstream and a gateway with the helper's `Upstream` and `Gateway`, and sends requests to the `/echo/` route the helper's gateway uses. It runs two cases. Case 1 sends GET /echo/ followed by 123 `a` and checks that the answer is 200, that the last access-log line parses as JSON with `path` equal to `/echo/` followed by 122 `a` (128 bytes), and that `path_truncated` is true. Case 2 sends GET /echo/ followed by 115 `a` (122 bytes, under the cut) and checks that the line has no `path_truncated` key and the full path. The log is read with the gateway's log-lines method after the answer arrives. The script prints one line per case and exits 1 if one fails. Before the change, case 1 fails because the key is absent, which is the failure the issue reports.
+
+Out of scope: the long-path cases of the other gates in `docs/observability.md` section 8 (the 16 KiB path and the hostile 128-byte path, gate 3), the unit test that gives the line builder a 129-byte path, and any documentation change. These are later changes.

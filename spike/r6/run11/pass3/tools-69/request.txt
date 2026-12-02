@@ -1,0 +1,39 @@
+Make replace answer changed false and leave the file untouched when the replacement produces exactly the content the file already holds. This is issue 69 in alpibrusl/cancho-tools, and this request is the whole of it, with no later slice.
+
+Today: in the function apply, in tools/replace/replace.cho, the branch that runs when go is true builds the replacement, then writes it whether or not it differs from the file:
+
+```
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+The else branch calls atomic.replace and then sets changed to true on success. So when old text equals new text, or when old text occurs zero times and expect is 0, the file is rewritten with its own content and the answer says changed true, with equal before and after hashes and an empty diff. The write tool already answers changed false in the same case, and the reference document says so.
+
+Facts: bytes (std.bytes) is already imported in this file, and bytes.equal is in the library. The names have (the old content) and content (the new one) are both in scope at that point. No new names are needed.
+
+Exactly what to change, in tools/replace/replace.cho, inside apply: change the one else that starts the write so that it is taken only when the content differs.
+
+Before:
+```
+                    } else {
+                        var failed_errno = 0;
+```
+After:
+```
+                    } else if !bytes.equal(have, content) {
+                        var failed_errno = 0;
+```
+
+When the content is equal, nothing is written, and the outcome already set above (changed false) stands. Leave the edition line as it is; no edition change is needed.
+
+What must not change: the dry-run branch; the already-applied branch and its judgement from the text; the hash-guard and count checks; the lock and the atomic write when the content differs; the diff and hash fields; the flag table; the write tool; the text line wording; every other file.
+
+The test to add: tests/conformance/test_replace_unchanged.py, a new file under tests/, imitating the class and Fixture structure of tests/conformance/test_mutation.py (a Fixture made in setUp, cleanup in tearDown, harness.run to run the tool, fx.path for the file, and harness.validate where the existing tests use it). It starts a file whose content is "alpha" followed by a newline, with --root set to the fixture's directory. It runs two invocations and checks each answer's data:
+1. replace --root DIR --old alpha --new alpha on that file: exit status 0, data changed is false, before and after hashes are equal, diff is empty, and the file's bytes are still "alpha" and a newline.
+2. replace --root DIR --old "no such text" --new x --expect 0 on that file: the same checks.
+Both runs answer changed true before the change, so the test fails before it.
+
+Out of scope: the rest of the issue. The dry-run answer for an unchanged file (whether it should report a planned action with changed false) and the wording of the text line for an unchanged file are later changes.

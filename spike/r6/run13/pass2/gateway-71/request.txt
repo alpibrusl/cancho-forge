@@ -1,0 +1,64 @@
+Keep up to 200 bytes of the request path in the meta record, so that the access log sees a path longer than 128 bytes and writes "path_truncated":true, as docs/observability.md section 2 says (issue 71, the whole of it; this is the only slice).
+
+Today: in `head_ready` in src/proxy.cho the path is kept at 128 bytes:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+So `accesslog.line_full` only ever receives a path of at most 128 bytes, its used < len(path) test is never true, and the key is never written. A request for GET /echo/ followed by 123 `a` bytes (129 bytes) is logged with `path` cut to 128 and no `path_truncated`. The unit test of the line builder passes because it calls the function with a long path directly. The cut to 128 input bytes is correct and belongs in the line builder (`line_full` already applies `put_json` with max 128 input bytes), so only the stored length changes.
+
+Facts the builder cannot find alone:
+- `meta_put` stores the length in one byte (m[base + lenpos] = byte_of(n)), so a stored length must be 255 or less. 200 is used.
+- The meta record of a client is laid out in src/shared.cho, and the 28-byte WebSocket accept value sits after the path at `ws_accept_at`. Moving the path to 200 bytes moves the accept value and the record's size.
+
+Exactly what to change:
+
+1. src/shared.cho, in `ws_accept_at` and `meta_size`, move the accept value and the record size past the longer path (the path now occupies 124 to 324):
+
+```
+pub fn meta_size() -> [] int {
+    return 288;
+}
+
+pub fn ws_accept_at() -> [] int {
+    return 252;
+}
+```
+becomes
+```
+pub fn meta_size() -> [] int {
+    return 352;
+}
+
+pub fn ws_accept_at() -> [] int {
+    return 324;
+}
+```
+
+   Also in src/shared.cho, the comment above `meta_size` says "252 bytes of the request's record ... then the 28-byte accept value"; change "252" to "324" in that comment.
+
+2. src/proxy.cho, in `head_ready`, keep 200 bytes of the path:
+
+```
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+becomes
+```
+    shared.meta_put(core, k, 124, 200, 3, http.path(view, tb));
+```
+
+3. src/proxy.cho, the comment block at the top of the file that describes the client's meta area: change "the path up to `?` (128 at 124)" to say the path up to `?` is kept at 200 bytes at 124. Do not change anything else in the file.
+
+Nothing else changes. `accesslog.line_full` already cuts the path at 128 input bytes and writes `path_truncated` when the path is longer; it is not edited.
+
+What must not change:
+- The access log's line format, its 128-byte input cut and its 256-byte output cap in src/accesslog.cho.
+- The WebSocket handshake logic: only the offset of the accept value moves, and every reader and writer of it goes through `k_accept` and `ws_accept_at`.
+- The identity and rule fields, and every other meta offset (id at 4, rule tag at 68, method at 108).
+- The authority report and capability rows (no new effect).
+- The admin listener and all counters.
+
+The test to add: tests/e2e/long_path_truncated.py, a new script test (new files under tests/ are allowed). Imitate tests/admin_test.py: the same imports and the same main() shape with `tempfile`, `P.Upstream`, P.Gateway(...), gw.stop() and `sys.exit`, and copy the route, Host header and request shape of the existing end-to-end cases from tests/proxy_test.py. It starts one gateway with an upstream and sends the request GET /echo/ followed by 123 `a` bytes, then  HTTP/1.1 and the same headers the existing cases use. It checks that the response is 200 and that the access-log line for that request (found by reading gw.log_lines() and parsing each line as JSON) has `path` equal to the first 128 bytes of the request target, that is `/echo/` followed by 122 `a` bytes, and has `path_truncated` equal to true. It fails before the change, because the key is absent from the line.
+
+Out of scope: the end-to-end test that only checks the length of an overlong path in the existing suite (the issue's other half, which the new test does not replace), the boundary case of a path of exactly 128 bytes, and any change to the access-log format or to docs/observability.md.

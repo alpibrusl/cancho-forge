@@ -1,0 +1,57 @@
+diff -ruN base/tests/conformance/test_replace_unchanged.py tree/tests/conformance/test_replace_unchanged.py
+--- base/tests/conformance/test_replace_unchanged.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_replace_unchanged.py	2026-12-02 18:16:31
+@@ -0,0 +1,41 @@
++"""replace answers changed: false and writes nothing when the content is unchanged (cancho-tools#69).
++
++Two invocations on a file holding `alpha\\n`: `--old alpha --new alpha` (the replacement equals the file), and
++`--old "no such text" --new x --expect 0` (zero occurrences, expected zero). Both produce exactly the content the file
++already holds, so neither may rewrite it or answer changed: true.
++"""
++
++import shutil
++import unittest
++
++from harness import Fixture, run, validate
++
++
++class ReplaceUnchanged(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.path = self.fx.path("same.txt")
++        self.path.write_bytes(b"alpha\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def check(self, *args):
++        r = run("replace", "--root", str(self.fx.root), *args, "same.txt")
++        self.assertEqual(r.status, 0, r.stdout)
++        self.assertEqual(validate(r), [])
++        data = r.doc()["data"]
++        self.assertIs(data["changed"], False, r.stdout)
++        self.assertEqual(data["before_sha256"], data["after_sha256"])
++        self.assertEqual(data["diff"], [])
++        self.assertEqual(self.path.read_bytes(), b"alpha\n")
++
++    def test_replacing_text_with_itself_changes_nothing(self):
++        self.check("--old", "alpha", "--new", "alpha")
++
++    def test_zero_occurrences_expected_zero_changes_nothing(self):
++        self.check("--old", "no such text", "--new", "x", "--expect", "0")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/replace/replace.cho tree/tools/replace/replace.cho
+--- base/tools/replace/replace.cho	2026-12-02 18:15:36
++++ tree/tools/replace/replace.cho	2026-12-02 18:16:31
+@@ -169,7 +169,7 @@
+                     o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                     if cli.has(parsed, table, "dry-run") {
+                         o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+-                    } else {
++                    } else if !bytes.equal(have, content) {
+                         var failed_errno = 0;
+                         var step = 0;
+                         borrow next as &a in {

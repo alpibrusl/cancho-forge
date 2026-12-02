@@ -1,0 +1,41 @@
+Fix the repair that `too_long` in `contract/limit.cho` builds when `--max-line-bytes` is written as `--max-line-bytes=N` (issue 70 in alpibrusl/cancho-tools), so it returns a retry with `--max-line-bytes=M` instead of "none"; this is the first and only slice.
+
+Today: in `contract/limit.cho`, `too_long` builds the retry only when the flag's value is a whole argument. For `--max-line-bytes=100` the value starts after the `=`, so `cli.value_is_whole` answers false. The first branch then fails, the at < 0 branch does not apply because the flag was given, and control falls to the final `else`, which reports "the longest line is longer than the ceiling this tool can hold". The line is within the ceiling, so that reason is false. The spaced form --max-line-bytes 100 already works. `value_index` answers the index of the argument that holds the flag (`--max-line-bytes=100` itself), so a retry must replace that whole argument with `--max-line-bytes=` followed by the new number.
+
+Change `contract/limit.cho` in function `too_long` only. Before, the chain reads:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+After, the chain reads (a new branch inserted between the two):
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at >= 0 {
+        var eq = buffer.empty(heap, 40);
+        eq = buffer.append(heap, eq, "--max-line-bytes=");
+        borrow n as &r in {
+            eq = buffer.append(heap, eq, buffer.bytes(r));
+        }
+        borrow eq as &q in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
+        }
+        buffer.drop(heap, eq);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Leave the at < 0 branch, the final `else` with its reason, `n`'s construction and the detail fields exactly as they are. The edition 5; line of the file does not change.
+
+Add a test: a new script test `tests/conformance/test_limit_equals.py`, a Python unittest module with the same shape as `tests/conformance/test_confinement.py` (which it imitates: import harness, a harness.Fixture() in setUp, self.fx.cleanup() in tearDown). It writes a file `long.txt` into the fixture with a short first line containing `gamma`, then a line of 5006 bytes, and a ceiling of 16777216 is not needed to be set since the default applies. It runs harness.run("seek", "--root", root, "--max-line-bytes=100", "gamma", "long.txt"), validates the answer with `harness.validate`, and looks for the error whose rule is `limit.line-too-long`. It checks that its repair is of kind `retry`, that its argv equals the invocation as given with the single element `--max-line-bytes=100` replaced by `--max-line-bytes=5006`, and that no repair of kind `none` is returned. It also runs the spaced form --max-line-bytes 100 on the same file and checks it gives the same retry argv with `5006` as the value. Before the change the `=` case answers kind `none`, so the test fails.
+
+What must not change: the spaced-form retry, the at < 0 branch that adds the flag, the "longer than the ceiling" repair for a line above the ceiling, the error's rule, message, hint and detail fields, and every other file, including the tools' own generated and manifest files.
+
+Out of scope: the other `limit.*` behaviour, `limit.too-many-keys` in tally, the short flag forms, and any change to `contract/cli.cho` or to how `value_is_whole` is defined; those are later changes if they are needed.

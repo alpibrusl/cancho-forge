@@ -1,0 +1,40 @@
+Fix list so a capped listing is a prefix of the sorted listing, and --skip pages it without loss or repeats. This is cancho-tools issue 67, the whole issue in one slice: the cap in the walk.
+
+Today: in the function `walk` of tools/list/list.cho, the directory names are fetched with a cap that is applied before sorting:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+The standard library's dirs.list keeps the first names the kernel returns, up to the cap, and sorts only those. So the cap selects an arbitrary subset, and the sorted output is not the first entries of the directory. Example: a directory many/ with 40 empty files f00 to f39, run with --max-entries 5. The expected output is many/f00 to many/f04. The actual output is many/f11, many/f16, many/f18, many/f20, many/f27. Paging with next.skip then loses and repeats entries. The file's header promises sorted, identical output, and resumption with --skip N.
+
+Facts: dirs.list(heap, dir, most) returns the names beneath dir, at most most of them, sorted bytewise. The function most_entries in the same file returns the ceiling 1000000. The walk's own cursor logic (seen, reported, truncated) is correct once the names it receives are the sorted first ones, so it does not change.
+
+Exactly what to change, in tools/list/list.cho:
+
+Before:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+After:
+
+```
+    // Every name of the directory, sorted, so that a capped or resumed run
+    // is a prefix or a slice of the sorted listing. The cap is the ceiling
+    // on entries, plus one to know a listing was cut.
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+Nothing else in the file changes. The edition stays edition 6.
+
+What must not change: the flag table and its help text; the header comment; the Plan and Walk structs and their fields; the cursor arithmetic in walk; the record format of report; the exit codes; the rules list in tool(); tools.toml; the authority manifest for list; every file other than tools/list/list.cho and the one new test file. The authority row of list must stay the same, since the call still only reads.
+
+The test to add: tests/conformance/test_list_paging.py, imitating tests/conformance/test_schema.py. That file's pattern is a unittest.TestCase class whose setUp makes a harness Fixture and whose tearDown cleans it up, and which calls harness.run. The new test starts a Fixture, creates a directory named many beneath the fixture's root, and writes the 40 empty files f00 to f39 into it. It runs list with --root set to the fixture root, --max-entries 5, and the operand many. It checks that the entry records (type entry, field path) are exactly many/f00 to many/f04, in that order, and that the end record reports truncated with next skip 5. It then runs the same command with --skip 5 added and checks that the entries are many/f05 to many/f09. Before the change the first assertion fails, because the output is not f00 to f04.
+
+Out of scope: a directory with more than 1000000 names still has only its first 1000001 names sorted before the cap, so a larger limit or a streaming listing is a later change. Paging across a directory that changes between calls is not addressed. The bounded_memory guarantee is not claimed by list, so the memory cost of holding one directory's names is accepted here.

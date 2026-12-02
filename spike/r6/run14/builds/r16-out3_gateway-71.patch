@@ -1,0 +1,104 @@
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-12-02 17:53:04
++++ tree/src/proxy.cho	2026-12-02 18:02:29
+@@ -434,7 +434,7 @@
+     }
+     // The head is good: keep what the access log will say about it (the head's buffer is reused as the request goes on).
+     shared.meta_put(core, k, 108, 16, 2, http.method(view, tb));
+-    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
++    shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+     let sel = route.select(http.header(view, tb, "host"), http.method(view, tb), http.path(view, tb));
+     if sel < 0 {
+         slots.refuse(tab, core, k, route.status(0 - sel), route.tag(0 - sel), now);
+diff -ruN base/src/shared.cho tree/src/shared.cho
+--- base/src/shared.cho	2026-12-02 17:53:04
++++ tree/src/shared.cho	2026-12-02 18:02:29
+@@ -61,13 +61,13 @@
+     return 43;
+ }
+ 
+-// The meta area of a client: 252 bytes of the request's record (see `gateway.proxy`), then the 28-byte accept value its upgrade is waiting for.
++// The meta area of a client: 256 bytes of the request's record (the path's 129 bytes at 124 are followed by three unused bytes; see `gateway.proxy`), then the 28-byte accept value its upgrade is waiting for.
+ pub fn meta_size() -> [] int {
+     return 288;
+ }
+ 
+ pub fn ws_accept_at() -> [] int {
+-    return 252;
++    return 256;
+ }
+ 
+ // The access-log queue: lines wait here until the loop writes them (docs/observability.md section 3).
+diff -ruN base/tests/e2e/path_truncated.py tree/tests/e2e/path_truncated.py
+--- base/tests/e2e/path_truncated.py	1970-01-01 01:00:00
++++ tree/tests/e2e/path_truncated.py	2026-12-02 18:02:29
+@@ -0,0 +1,69 @@
++# A 129-byte request path must be logged as its first 128 bytes with "path_truncated":true.
++# No test function can reach this: no test set compiles src/proxy.cho or src/shared.cho, where the
++# path is stored in the client's meta area, so the check is a script that runs the built gateway.
++import json
++import pathlib
++import sys
++import tempfile
++import time
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++
++def text(x):
++    if isinstance(x, bytes):
++        return x.decode("latin-1")
++    return x
++
++
++def echo_lines(gw):
++    return [text(l) for l in gw.log_lines() if "/echo/" in text(l)]
++
++
++def run_case(gw, path, want_truncated):
++    before = len(echo_lines(gw))
++    raw = ("GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").encode("latin-1")
++    resp = text(P.request(gw, raw))
++    status = resp.split("\r\n", 1)[0]
++    if " 200 " not in status + " ":
++        print("FAIL status " + status)
++        return False
++    deadline = time.time() + 3
++    while len(echo_lines(gw)) <= before and time.time() < deadline:
++        time.sleep(0.05)
++    lines = echo_lines(gw)
++    if len(lines) <= before:
++        print("FAIL no access-log line for " + str(len(path)) + " bytes")
++        return False
++    entry = json.loads(lines[-1])
++    want_path = "/echo/" + "a" * 122
++    if entry.get("path") != want_path or len(entry["path"]) != 128:
++        print("FAIL path logged as " + str(len(entry.get("path", ""))) + " bytes")
++        return False
++    if want_truncated:
++        ok = entry.get("path_truncated") is True
++    else:
++        ok = "path_truncated" not in entry
++    print(("PASS" if ok else "FAIL") + " path of " + str(len(path)) + " bytes, path_truncated " + ("true" if want_truncated else "absent"))
++    return ok
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port())
++        try:
++            case1 = run_case(gw, "/echo/" + "a" * 123, True)
++            ok = ok and case1
++            case2 = run_case(gw, "/echo/" + "a" * 122, False)
++            ok = ok and case2
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++if __name__ == "__main__":
++    main()

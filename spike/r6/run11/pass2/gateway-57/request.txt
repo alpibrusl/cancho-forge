@@ -1,0 +1,70 @@
+This changes the admin listener to bind the loopback address 127.0.0.1 only, which is slice 1 of issue 57 (admin port: loopback by default). The plain and TLS listeners keep binding every interface.
+
+Today: in `src/gateway.cho`, the function `admin_listening` binds every interface:
+
+```
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+```
+
+`tcp_listen` binds INADDR_ANY (all interfaces), and the admin port serves /metrics, /healthz and /readyz, which leak route names and counters. The fix is to bind the admin listener with `tcp_listen_on`, which takes a fixed IPv4 literal host and is available from edition 9.
+
+Facts the builder cannot find alone:
+* tcp_listen_on(net, host, port, backlog, flags) is `tcp_listen` with a host. The host must be a string literal holding a dotted-quad IPv4 address. It answers the same `Listening`, and it is under the existing `net_in` label. It is absent before edition 9.
+* At edition 9, split(world) answers ten fields: io, ffi, fs, heap, args, net, clock, signals, exec, tty. The file must release `exec` and `tty`, because the program does not use them.
+* The `net` parameter is Net(""), unnarrowed, so net_in("") in the row stays as it is.
+
+Exactly what to change, all in `src/gateway.cho`:
+
+1. Set the edition. The first line changes from edition 6; to:
+```
+set edition 9
+```
+
+2. In `admin_listening`, the body changes from return tcp_listen(net, deploy.admin_port(), 16, 0); to:
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+The signature and the Failed(0) branch for a deployment with no admin port stay as they are.
+
+3. In `main`, the split destructuring changes from
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(ffi);
+```
+to
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(exec);
+    release(tty);
+```
+The other releases in `main` are unchanged. `main` releases `exec` and `tty` once, on the path that goes through the listeners, and the version path needs no change, because the same two names are released there too: add release(exec); and release(tty); next to the existing release(clock); before its return 0;.
+
+4. Add a pub function that names the admin host, so a test can read it where the code chooses it. Add this above `admin_listening`:
+```
+pub fn admin_host() -> [] &static [byte] {
+    return "127.0.0.1";
+}
+```
+and use it in `admin_listening`:
+```
+    return tcp_listen_on(net, admin_host(), deploy.admin_port(), 16, 0);
+```
+Note: `tcp_listen_on` needs a string literal for the host. If the builder finds that admin_host() is not a literal at the call, it must write `"127.0.0.1"` directly in the call and keep `admin_host` only as the value the test reads.
+
+What must not change:
+* The plain listener (`plain_listening`) and the TLS listener (`tls_listening`) keep `tcp_listen` and bind every interface.
+* deploy.admin_port(), `generated/deploy.cho`, and the admin response bodies and metrics code in `src/metrics.cho`.
+* The admin listener's handling in `src/proxy.cho` and `src/adminloop.cho`.
+* The `Listening` results and the `listen_failed` checks.
+* The signal claim in `main`.
+* Every existing test.
+
+The test to add: `tests/admin_host_test.cho`, a new file under tests/, with fn test_admin_host_is_loopback. Imitate `tests/admin_test.cho` for its header and style. It checks that admin_host() answers exactly `127.0.0.1`. Before the change `admin_host` does not exist, so the test fails to compile and so fails before the change. It must not check any other address.
+
+Out of scope (later slices of issue 57):
+* An `admin_bind` deployment setting, so an operator can choose another address. This needs a change to the generator and to `generated/deploy.cho`, which the builder may not change.
+* Authentication on the admin port (the API-key or JWT policy).
+* The generator's output that says a deployment exposes the admin port unauthenticated.
+* The documentation: README, docs/observability.md and the known-limits text in cancho-industrial.
+* Any change to the plain or TLS listeners.

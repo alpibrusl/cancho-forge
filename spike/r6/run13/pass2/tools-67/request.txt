@@ -1,0 +1,33 @@
+Fix issue 67 (the whole issue; this is its one slice): `list` must page the bytewise-sorted listing of each directory, so that a capped run prints the first names in sorted order and --skip N resumes where it stopped.
+
+Today: in `walk` in `tools/list/list.cho`, the listing is capped before it is sorted:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+`std.dirs.list` keeps the first names the kernel returns and sorts only those. So a capped listing is not a prefix of the sorted one, and paging with `next.skip` loses entries and repeats others. The file header promises "Sorted, and the same every time" and that --skip N resumes. Example: a directory with `f00` to `f39`, --max-entries 5 prints f11, f16, f18, f20, f27 where it should print `f00` to `f04`.
+
+Change: in `walk` in `tools/list/list.cho`, ask `std.dirs.list` for every name the largest allowed run could need, so that the sort sees the whole directory. Replace the cap and its comment:
+
+```
+    // Every name of the directory, so that the sort sees all of them: a cap
+    // taken before the sort keeps the wrong names. The most a run may report is
+    // most_entries(), and a directory is read whole up to that many names.
+    let names = dirs.list(heap, dir, most_entries() + 1);
+```
+
+Nothing else in `walk` changes. The existing dirs.truncated(n) branch and the w.reported >= plan.most check still produce the `truncated` flag and the `next` cursor, because `seen` counts names in sorted order. Memory grows with the number of names in one directory, which the issue accepts.
+
+Do not change the edition line (edition 6;), the flag table, the `Split` destructuring in `main`, or the output format (`list.v1`, the `next` object, the `entries`, `errors` and `truncated` fields). Do not change `contract/` or `generated/`. Do not change `plan.skip` or `plan.most` handling.
+
+The test to add: a new file, tests/conformance/test_list_paging.py, imitating the list tests in `tests/conformance/test_confinement.py`, and using `harness` as they do. It starts a harness.Fixture(), creates a directory `many` under its root, and writes 40 empty files `f00` to `f39` into it. It then checks three things:
+1. harness.run("list", "--root", <root>, "--max-entries", "5", "many") answers exit status 0, and its entry records ("type": "entry", field `path`) are exactly `many/f00` through `many/f04`, in that order. The end record has `truncated` true and `next` {"skip": 5}. Run `harness.validate` on the result and require no problems.
+2. Paging: repeat the call with `--skip` set to each `next.skip` in turn, --max-entries 5, until `truncated` is false. The concatenated entry paths must equal `many/f00` through `many/f39` exactly once each, in order.
+3. The unpaged run list --root <root> many lists all 40 names in sorted order.
+
+The test fails before the change, because check 1 gets the kernel's order instead of `f00`.
+
+Out of scope, for later changes: a directory with more than 1,000,000 names is still capped at most_entries() and so is not sorted as a whole. A streaming listing that holds fewer names in memory is a design question for a later issue. Nothing else in issue 67 is addressed here.

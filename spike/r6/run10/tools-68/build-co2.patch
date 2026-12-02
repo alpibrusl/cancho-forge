@@ -1,0 +1,65 @@
+diff -ruN base/tests/conformance/test_count_lines.py tree/tests/conformance/test_count_lines.py
+--- base/tests/conformance/test_count_lines.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_count_lines.py	2026-12-02 11:25:40
+@@ -0,0 +1,39 @@
++"""`peek --count-lines` reports the same eof, truncated and next cursor as the same call without the flag (issue 68).
++
++With --count-lines the reader reads to the end of the file to count it, and the cursor used to be lost: eof came out true and
++next null, even for a range that ends before the file does, and a budget truncation was reported with eof true too.
++"""
++
++import unittest
++
++from harness import Fixture, run, validate
++
++
++class CountLines(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.fx.path("five.txt").write_bytes(b"a\nb\nc\nd\ne\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def test_a_range_that_ends_before_the_file_keeps_the_cursor(self):
++        r = run("peek", "--root", str(self.fx.root), "--lines", "2:3", "--count-lines", "five.txt")
++        self.assertEqual(validate(r), [])
++        data = r.doc()["data"]
++        self.assertIs(data["eof"], False)
++        self.assertEqual(data["next"], {"line": 4})
++        self.assertEqual(data["total_lines"], 5)
++
++    def test_a_budget_truncation_keeps_the_cursor_and_is_not_eof(self):
++        r = run("peek", "--root", str(self.fx.root), "--lines", "1:5", "--max-bytes", "3", "--count-lines", "five.txt")
++        self.assertEqual(validate(r), [])
++        data = r.doc()["data"]
++        self.assertIs(data["truncated"], True)
++        self.assertEqual(data["next"], {"line": 4})
++        self.assertIs(data["eof"], False)
++        self.assertEqual(data["total_lines"], 5)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-02 11:22:43
++++ tree/tools/peek/peek.cho	2026-12-02 11:25:40
+@@ -143,7 +143,7 @@
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             going = false;
+         } else {
+             var n = 0;
+@@ -193,6 +193,9 @@
+                     s = Seen { size: s.size, first: s.first, last: n, eof: s.eof, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+                 }
+                 items = json.end_object(heap, items);
++            }
++            if to >= 0 && n > to && s.next < 0 {
++                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             }
+             if to >= 0 && n >= to && !count_all {
+                 going = false;

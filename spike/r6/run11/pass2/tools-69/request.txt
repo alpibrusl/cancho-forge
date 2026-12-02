@@ -1,0 +1,63 @@
+Fix `replace` so that when the replacement leaves the file's content unchanged, it answers changed: false and does not rewrite the file. This is the whole of issue 69 in cancho-tools. It is one slice, with no other part left over.
+
+Today: in tools/replace/replace.cho, the function `apply` decides to write whenever `go` is set. For --old alpha --new alpha on a file holding `alpha`, `found` is 1 and `expect` is 1, so `go` is true. For --old "no such text" --new x --expect 0, `found` is 0 and `expect` is 0, so `go` is also true. In both cases `atomic.replaced` returns the same bytes that were read, and the code then runs the write path and answers changed: true (o = Outcome { changed: true, ... }). The answer then has equal `before_sha256` and `after_sha256` and diff: [], and the file is rewritten. The same code path is what `write` avoids by checking whether the new content equals the old.
+
+Facts the builder cannot find alone: in `apply`, `have` is the file's current bytes (buffer.bytes(c) from `current`), and `content` is the bytes `atomic.replaced` produced inside borrow result as &r. Both are in scope at the point where `content` is computed. `bytes.equal` is already imported and used in this file.
+
+Exactly what to change:
+
+File tools/replace/replace.cho, function `apply`. In the block that starts borrow result as &r in { and reads let content = buffer.bytes(r);, the existing structure is:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, ... };
+                    } else {
+                        ... atomic.replace ...
+                    }
+```
+
+Insert a first branch, so the chain begins:
+
+```
+                    if bytes.equal(content, have) {
+                        o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else if cli.has(parsed, table, "dry-run") {
+```
+
+Keep every other branch unchanged, including the `else` that performs `atomic.replace`. The `next` digest and `listed` diff computed above this point stay as they are, so `before_sha256`, `after_sha256` and `diff` keep the values they already get. No file is written when the content is equal. The `changed` field is then false, and the exit code stays 0 for a real run.
+
+What must not change: the idempotent "already applied" branch above; the precondition checks (`--if-sha256`, `--expect` count mismatch); the locking in `locked`; the atomic replace in the `else` branch; the output schema and flag table; the edition line (edition 6; stays as it is); `contract/*`; and every other tool under tools/.
+
+The test to add: tests/conformance/test_replace_unchanged.py, a new file. It imitates the `Apply` class in tests/conformance/test_mutation.py: a `setUp` that makes a harness.Fixture(), a `tearDown` that calls cleanup(), and `harness.run` for the tool. It writes `alpha` to self.fx.path("a.txt"). Case one runs replace --root <root> --old alpha --new alpha a.txt with `cwd` set to the root. Case two runs replace --root <root> --old "no such text" --new x --expect 0 a.txt. For each case it asserts exit status 0, that doc()["data"]["changed"] is `False`, that `before_sha256` equals `after_sha256`, and that the file's bytes are still `alpha`. The test fails on the current code, where `changed` is true in both cases.
+
+```python
+import unittest
+import harness
+
+class ReplaceUnchanged(unittest.TestCase):
+    def setUp(self):
+        self.fx = harness.Fixture()
+        with open(self.fx.path("a.txt"), "wb") as f:
+            f.write(b"alpha")
+
+    def tearDown(self):
+        self.fx.cleanup()
+
+    def check(self, *args):
+        r = harness.run("replace", "--root", str(self.fx.root), *args, "a.txt",
+                        cwd=str(self.fx.root))
+        self.assertEqual(r.status, 0)
+        d = r.doc()["data"]
+        self.assertIs(d["changed"], False)
+        self.assertEqual(d["before_sha256"], d["after_sha256"])
+        with open(self.fx.path("a.txt"), "rb") as f:
+            self.assertEqual(f.read(), b"alpha")
+
+    def test_same_text_is_unchanged(self):
+        self.check("--old", "alpha", "--new", "alpha")
+
+    def test_absent_text_with_expect_zero_is_unchanged(self):
+        self.check("--old", "no such text", "--new", "x", "--expect", "0")
+```
+
+Out of scope: the rest of issue 69 is nothing further; this slice is the whole issue. Later changes may add a dry-run planned action for a no-op replacement, but that is not part of this request.

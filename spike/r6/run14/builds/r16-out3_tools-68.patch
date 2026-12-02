@@ -1,0 +1,75 @@
+diff -ruN base/tests/conformance/test_peek_count_cursor.py tree/tests/conformance/test_peek_count_cursor.py
+--- base/tests/conformance/test_peek_count_cursor.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_count_cursor.py	2026-12-02 18:14:06
+@@ -0,0 +1,49 @@
++"""peek --count-lines keeps the cursor and reports eof correctly (cancho-tools issue 68).
++
++With --count-lines the reader runs to the end of the file for the total, and the cursor (next) and eof were
++then wrong for a bounded line range. The answers with the flag must equal the answers without it, apart from
++total_lines.
++"""
++
++import unittest
++
++from harness import Fixture, run, validate
++
++
++def data(doc):
++    return doc["data"] if "data" in doc else doc
++
++
++class PeekCountCursor(unittest.TestCase):
++    def setUp(self):
++        self.fx = Fixture()
++        self.fx.path("five.txt").write_bytes(b"a\nb\nc\nd\ne\n")
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def peek(self, *args):
++        r = run("peek", "--root", self.fx.root, *args, "five.txt", cwd=self.fx.root)
++        self.assertEqual(validate(r), [], r)
++        return data(r.doc())
++
++    def test_a_range_keeps_its_cursor_when_counting_lines(self):
++        plain = self.peek("--lines", "2:3")
++        counted = self.peek("--lines", "2:3", "--count-lines")
++        self.assertFalse(counted["eof"])
++        self.assertEqual(counted["next"], {"line": 4})
++        self.assertFalse(counted["truncated"])
++        self.assertEqual(counted["total_lines"], 5)
++        for key in ("eof", "next", "truncated"):
++            self.assertEqual(counted[key], plain[key], key)
++
++    def test_a_budget_cut_keeps_its_cursor_when_counting_lines(self):
++        counted = self.peek("--lines", "1:5", "--max-bytes", "3", "--count-lines")
++        self.assertTrue(counted["truncated"])
++        self.assertEqual(counted["next"], {"line": 4})
++        self.assertFalse(counted["eof"])
++        self.assertEqual(counted["total_lines"], 5)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-02 18:11:31
++++ tree/tools/peek/peek.cho	2026-12-02 18:14:06
+@@ -143,7 +143,7 @@
+         if status == lines.need() {
+             r = lines.fill_file(r, file);
+         } else if status == lines.done() {
+-            s = Seen { size: s.size, first: s.first, last: s.last, eof: true, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
++            s = Seen { size: s.size, first: s.first, last: s.last, eof: s.next < 0 && !s.truncated, truncated: s.truncated, next: s.next, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             going = false;
+         } else {
+             var n = 0;
+@@ -213,6 +213,9 @@
+                 }
+             } else if past && !count_all {
+                 going = false;
++            } else if count_all && to >= 0 && n > to && s.next < 0 {
++                // --count-lines reads on for the total; the first line past the range is where the next call starts.
++                s = Seen { size: s.size, first: s.first, last: s.last, eof: false, truncated: s.truncated, next: n, total: s.total, long_count: s.long_count, long_first: s.long_first, long_most: s.long_most, binary: s.binary };
+             }
+         }
+     }

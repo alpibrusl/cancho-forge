@@ -1,0 +1,49 @@
+REQUEST
+title: limit.line-too-long: repair the --max-line-bytes=N spelling (issue 70)
+kind: bug
+---
+Fix issue 70 (limit.line-too-long gives a false "past the ceiling" reason for `--max-line-bytes=N`), first slice: the `=` spelling gets the same retry repair as the spaced spelling. Out of scope: anything else in the issue.
+
+Today: in the function `too_long` in the file `contract/limit.cho`, the repair is built in two branches, and the `=` spelling goes to neither:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+        ...
+    } else {
+        w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+    }
+```
+
+`value_is_whole` is false when the value does not start at the beginning of its argument. In `--max-line-bytes=100` the value starts after the `=`, so the first branch is skipped. `at` is the index of the whole argument, and the `at < 0` branch is for when the flag is absent. So an `=` spelling with a longest line within the ceiling falls into the else branch and gets `repair: {"kind": "none", "reason": "the longest line is longer than the ceiling this tool can hold"}`. That reason is false. The spaced form works. The bug is in `too_long`, so it affects seek, peek and tally, since all three call it.
+
+Facts: `cli.value_is_whole` answers false for the `=` spelling. `cli.value_index` gives the index of the argument that holds the flag, which for `--max-line-bytes=100` is that argument itself. `fail.retry_replacing` replaces the argument at an index with a given string and keeps the rest of the invocation.
+
+What to change, in `contract/limit.cho` only: add one branch to `too_long`, between the existing first branch and the `at < 0` branch. The new branch replaces the whole argument with `--max-line-bytes=N`, where N is the longest line. After:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at >= 0 {
+        var spelled = buffer.empty(heap, 40);
+        spelled = buffer.append(heap, spelled, "--max-line-bytes=");
+        borrow n as &r in {
+            spelled = buffer.append(heap, spelled, buffer.bytes(r));
+        }
+        borrow spelled as &s in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(s));
+        }
+        buffer.drop(heap, spelled);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in the file changes. The `at < 0` branch, the else branch, the detail keys and the ceiling check stay as they are.
+
+What must not change: the spaced-form retry (it still replaces only the value argument); the `at < 0` branch (it still adds the flag); the else branch and its reason for a line over the ceiling; the rule name `limit.line-too-long`; the `lines`, `first_line`, `longest` and `limit` detail keys; every other file.
+
+The test to add: a new file `tests/conformance/test_line_limit_equals.py`, imitating `tests/conformance/test_schema.py` (a unittest class with `setUp` that makes a `Fixture()` and a `tearDown` that cleans it up, using the harness helpers `harness.run` and `harness.Fixture`). It makes a fixture directory R containing `long.txt`: one short line `gamma`, then one line of 5006 bytes of `x`, ended by a newline. It runs `harness.run("seek", "--root", R, "--max-line-bytes=100", "gamma", "long.txt")`. It checks that the first error has `rule` equal to `limit.line-too-long` and that its `repair` has `kind` equal to `retry`, and that the `argv` of the repair contains `--max-line-bytes=5006` and does not contain `--max-line-bytes=100`. It must fail before the change (today the repair is `none`).

@@ -1,0 +1,64 @@
+forward: a response whose Connection header names Transfer-Encoding or Content-Length is refused, not relayed without its framing header. Issue 66 in alpibrusl/cancho-gateway; this is the whole issue, in one change.
+
+Today: `rewrite_response` in `src/forward.cho` copies the upstream's headers through `copy_headers`, which skips every header that the upstream's own Connection header names. The relevant line of `copy_headers`:
+
+```
+if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+When Connection names Transfer-Encoding or Content-Length, the header that frames the body is dropped. The body bytes are still relayed as the upstream framed them, so the client gets a head with no framing header and, for a chunked body, raw chunk framing as content. The request side already refuses this case: `rewrite_with` returns 0 - 1 when `connection_lists` finds content-length, transfer-encoding or host in the Connection header. The response side has no such check. Example that loses Transfer-Encoding: chunked today: HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n.
+
+Facts: `pump_response` in `src/proxy.cho` already handles a negative answer from `forward.rewrite_response` by calling `shared.drop_session`, so a refusal ends the client session and nothing else needs to change. `connection_lists` (in `src/forward.cho`) takes the table, the header count and a lowercase token, and is used the same way in `rewrite_with`.
+
+Exactly what to change:
+
+In `src/forward.cho`, function `rewrite_response`, add a refusal as the first statement of its body. Before:
+
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+```
+
+After:
+
+```
+pub fn rewrite_response[&s, &t, &o, &d](src: &s [byte], table: &t [int], out: &!o [byte], id: &d [byte]) -> [] int {
+    if connection_lists(src, table, table[2], "content-length") || connection_lists(src, table, table[2], "transfer-encoding") {
+        return 0 - 1;
+    }
+    var k = out.put(out, 0, src[0..first_line_end(src)]);
+```
+
+Nothing else in `src/forward.cho` changes.
+
+In `tests/forward_test.cho`, add two test functions after `test_a_response_head_that_does_not_fit_is_refused`, imitating it. Each parses a response head with `response.parse` (which must succeed), and asserts that `forward.rewrite_response` answers 0 - 1. The first starts from a chunked response whose Connection names Transfer-Encoding, the second from a response with Content-Length 5 whose Connection is close, content-length:
+
+```
+fn test_a_response_whose_connection_names_transfer_encoding_is_refused() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
+        test.assert(response.parse(resp, table) > 0);
+        test.assert_eq(forward.rewrite_response(resp, table, out, "i-7"), 0 - 1);
+    }
+    return 0;
+}
+
+fn test_a_response_whose_connection_names_content_length_is_refused() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
+        test.assert(response.parse(resp, table) > 0);
+        test.assert_eq(forward.rewrite_response(resp, table, out, "i-7"), 0 - 1);
+    }
+    return 0;
+}
+```
+
+Both fail on the current code, which answers a positive length for each.
+
+What must not change: `rewrite` and `rewrite_auth` and `rewrite_upgrade` on the request side, including the refusal of a request Connection that names a framing header; `copy_headers` and its handling of every other hop-by-hop header; the response head layout (status line, kept headers, Via, X-Request-Id, Connection: close); `src/response.cho`; `src/proxy.cho`; the existing tests in `tests/forward_test.cho`.
+
+Out of scope: refusing or keeping framing headers elsewhere in the gateway, and any change to how the gateway relays a body. The issue's wording offered keeping the header as an alternative; this change takes the refusal only.
