@@ -1075,7 +1075,7 @@ that ended otherwise is compared with the issue's builds in R-14 and R-15.
 
 **25 of 25 accepted, 25 done, none wrong; $0.69 [m]** (no writer). 20 pass the hand check; the five of gateway 71 fail its unit test to compile,
 as R-11's did (`line_full` with an argument the hand change added), and pass the hand e2e test and their own tests (`builds/*.e2e`). The same e2e test fails
-on the unchanged base (`gateway-71-control-base.out`), so it can tell. Tools 67, 68, 69 and 70 are done 3, 8, 5 and 3 times. No build ended refused.
+on the unchanged base (`gateway-71-control-base.out`), so it can tell. Tools 67, 68, 69 and 70 are done 3, 7, 5 and 4 times. No build ended refused.
 
 | | builds |
 |---|---|
