@@ -852,3 +852,22 @@ Section 35 says that if the benchmark fails the numbers are recorded and the per
    failure yet. The probe is measured only when a dictated cancho test traps again.
 4. **Whether the request writer is built into Forge now** (section 32's decision, conditional on a pass) is the person's: on the numbers it
    does better than R-14 on everything except issue 57, which section 20 requires.
+
+## 38. R-16: the writer's variance, measured alone *(designed before the run, 2026-12-02)*
+
+The person chose section 37's item 1 (2026-12-02). R-14 and R-15 each lost issues to the writer, and different ones, so one run's count
+does not say which issues the writer reliably gets wrong. R-16 measures that without building anything.
+
+* **What runs**: `run.sh` with `NOBUILD=1` (a request the selection check fits is recorded as `not built (fitsN:bytes)` and not built),
+  three times over `set.tsv` into three output directories, with R-15's binaries (`run10/binaries.txt`). Everything up to the build is as
+  in R-15: the writer's first try, the selection check, one narrower try after a refusal, and gateway 57's second round after the person's
+  choice. No builder, no hand check, no live lane.
+* **What is recorded**, per issue and per pass: the writer's outcome (a request that fits, on which try; a request refused for its size on
+  both tries; a decline), and the bytes each try selects. With R-14's and R-15's outcomes for the same issues, five writes per issue.
+* **The reading, fixed here**: an issue whose request fits in all three passes is **stable**; in one or two, **unstable**; in none,
+  **unfit**. A size refusal in this run is the writer's, as section 27 says. The count of size refusals across the 27 writes, and how
+  often a second try is larger than its first (R-12, R-14 and R-15 each had one), are reported as numbers, not as a pass or a fail.
+* **What it decides** (proposed, for the person): if the size refusals are spread across issues, section 37's item 2 (a refusal that says
+  what to narrow) comes next; if they sit on one or two issues, those issues' requests are read first; if there are none in 27, R-15's
+  two were bad luck and R-15's rule is run again unchanged.
+* **Cost**: the writer alone, about $0.20 a pass from R-15's writer spend, $1 ceiling a pass.

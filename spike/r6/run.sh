@@ -6,7 +6,7 @@
 # Usage: run.sh <ask binary> <key file> <pilot dir> <forge binary> <ceiling USD> <out dir, empty> <cancho-build with --select-only> <cancho checkout>
 # R-13 (docs/request-writer.md section 29): SET=<file> names the issues (default set.tsv; a row whose hand is `-` has no hand check: the
 # live lane, judged by the audit only and then by a person); TOOLS=<dir> is the builder the scratch companies use (the operator file's
-# `tools`, default the pilot's); env/<repo>.md, when there, is the repository's test environment, shown to the writer and given to the
+# `tools`, default the pilot's); NOBUILD=1 stops after the selection check (R-16, section 38); env/<repo>.md, when there, is the repository's test environment, shown to the writer and given to the
 # builder after the request (the operator file's `script_tests.env`); WORKERS=<dir> is the workers directory (the operator file's `workers`), for a Forge whose workers changed
 set -u
 ask=${1:?ask}; key=${2:?key}; pilot=${3:?pilot}; forge=${4:?forge}; ceiling=${5:?ceiling}; out=${6:?out}; sel=${7:?cancho-build with --select-only}
@@ -187,6 +187,8 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
     DECLINE*) printf '%s\t%s\t%s (try %s)\t-\t-\t%s\t0\n' "$repo" "$issue" "$first" "$try" "$wusd" >> "$tsv"; continue ;;
     *) printf '%s\t%s\tmalformed (try %s)\t-\t-\t%s\t0\n' "$repo" "$issue" "$try" "$wusd" >> "$tsv"; continue ;;
   esac
+  # R-16 (section 38): NOBUILD=1 measures the writer alone: a request the selection check fits is recorded and not built
+  [ -n "${NOBUILD:-}" ] && { printf '%s\t%s\tREQUEST (try %s)\t%s\tnot built (%s)\t%s\t0\n' "$repo" "$issue" "$try" "$kind" "$selnote" "$wusd" >> "$tsv"; continue; }
   case "$kind" in bug) why=defect; ck=bug ;; feature) why=operator; ck=feature ;; *) why=operator; ck=feedback ;; esac
   # a scratch company: the pilot's manifest with each flow cut to its builder step, the pilot's audits and prices; the pilot's operator file
   # with this checkout, and without review, publish, notify or github
