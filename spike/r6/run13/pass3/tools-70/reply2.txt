@@ -1,0 +1,51 @@
+REQUEST
+title: limit.line-too-long: repair the --max-line-bytes=N spelling (issue 70)
+kind: bug
+---
+Fix issue 70, first slice: the `--max-line-bytes=N` spelling gets the same retry repair as the spaced spelling.
+
+Today: in the function `too_long` in the file `contract/limit.cho`, the repair is built in three branches:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+        ...
+    } else {
+        w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+    }
+```
+
+The `=` spelling matches none of the first two conditions. The value does not start at the beginning of its argument, so the first branch is skipped. The argument does exist, so the second branch, which is meant for an absent flag, is skipped too. The request falls into the else branch, which gives `repair: {"kind": "none", "reason": "the longest line is longer than the ceiling this tool can hold"}`. That reason is false, because the longest line is within the ceiling. The spaced form gets a retry. The bug is in `too_long`, which seek, peek and tally all call.
+
+Facts the builder cannot find alone: the index of the argument that holds the flag is the value of the table lookup for the flag, which for `--max-line-bytes=100` is the argument itself. Replacing that whole argument with a new string is the existing helper that the first branch already uses.
+
+What to change, in the file `contract/limit.cho` only: add one branch to `too_long`, between the existing first branch and the branch for an absent flag. After the edit, the chain reads:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at >= 0 {
+        var spelled = buffer.empty(heap, 40);
+        spelled = buffer.append(heap, spelled, "--max-line-bytes=");
+        borrow n as &r in {
+            spelled = buffer.append(heap, spelled, buffer.bytes(r));
+        }
+        borrow spelled as &s in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(s));
+        }
+        buffer.drop(heap, spelled);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in the file changes.
+
+What must not change: the spaced-form retry, which still replaces only the value argument; the branch for an absent flag, which still adds the flag; the else branch and its reason for a line over the ceiling; the rule name limit.line-too-long; the lines, first_line, longest and limit detail keys; every other file.
+
+The test to add: a new file tests/conformance/test_line_limit_equals.py, imitating the existing file tests/conformance/test_schema.py (a unittest class whose setUp makes a Fixture and whose tearDown cleans it up, using the helpers harness.run and harness.Fixture). The test makes a fixture directory R containing a file long.txt with one short line "gamma", then one line of 5006 bytes of "x", each ended by a newline. It runs seek with the arguments --root R, --max-line-bytes=100, then the pattern gamma, then long.txt. It checks that the first error has rule equal to limit.line-too-long, and that its repair has kind equal to retry, and that the argv of the repair contains --max-line-bytes=5006 and does not contain --max-line-bytes=100. It must fail before the change, because today the repair is none.
+
+Out of scope: the rest of issue 70. The issue's other claims, and any other spelling or tool behaviour, are for later changes.

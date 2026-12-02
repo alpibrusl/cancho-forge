@@ -1,0 +1,47 @@
+Issue 57, first slice: the admin listener binds the loopback address 127.0.0.1 instead of every interface. The plain and TLS listeners are unchanged, and there is no `admin_bind` setting yet.
+
+Today: in `src/gateway.cho`, the function `admin_listening` calls the all-interfaces listener:
+
+```
+fn admin_listening[&n](net: &n Net("")) -> [net_in("")] Listening {
+    if deploy.admin_port() == 0 {
+        return Listening::Failed(0);
+    }
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+}
+```
+
+`tcp_listen` binds INADDR_ANY, so `/metrics`, `/healthz` and `/readyz` are reachable from every interface, and they leak route names and counters with no authentication. The file's header is edition 6;.
+
+Exactly what to change, in `src/gateway.cho`:
+
+1. Change the edition line from edition 6; to set edition 9;. Edition 9 is needed for `tcp_listen_on`, which takes a string-literal IPv4 host and is absent before edition 9.
+2. In `admin_listening`, replace the `tcp_listen` line with the literal host form. The host must be written inline as a string literal, because the compiler refuses a host that is a variable or a call:
+
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+
+The Net("") parameter and the row [net_in("")] stay as they are. An unnarrowed `Net` has the empty bound, so the row does not change in its text.
+
+Nothing else in `src/gateway.cho` changes. Do not touch `plain_listening` or `tls_listening`.
+
+What must not change:
+- The plain listener and the TLS listener still use `tcp_listen` on every interface.
+- deploy.admin_port(), `generated/deploy.cho`, `scripts/generate.py` and the deployment files are unchanged, and no `admin_bind` setting is added.
+- `src/proxy.cho`, `src/adminloop.cho`, `src/metrics.cho` and `src/admin.cho` are unchanged. The admin protocol and its answers are the same.
+- The version and the program's exit statuses are unchanged.
+
+The test to add: `tests/e2e/admin_loopback_test.py`, imitating the structure of `tests/admin_test.py`, which imports `proxy_test` as the existing tests do.
+
+It starts a `P.Gateway` with `admin=True` and an upstream, then does this:
+- It finds the host's first non-loopback IPv4 address with socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET). If there is none, it prints one line saying the case is skipped and counts it as passing.
+- Otherwise it tries a TCP connect from the test to that address on `gw.admin`, with a short timeout. It expects the connect to fail (refused or timed out). It also checks that the same request on `127.0.0.1` at `gw.admin` gets an HTTP answer, such as GET /healthz.
+
+Before the change the connect to the non-loopback address succeeds, so the case fails. The sandbox allows only the loopback, so the connect may itself be blocked. If the builder sees that happen, it must report that the test cannot distinguish the two binds. It must not change the test so that it passes.
+
+Out of scope, as later changes:
+- An `admin_bind` setting in the deployment, the generator and the documentation, so that a deployment can choose the admin address.
+- Authentication of `/metrics`, `/healthz` and `/readyz` with the route policies (API key or JWT).
+- Printing in the generator output that an admin port is exposed unauthenticated.
+- Any change to the plain or TLS listeners.

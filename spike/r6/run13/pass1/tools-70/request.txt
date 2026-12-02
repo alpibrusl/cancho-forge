@@ -1,0 +1,43 @@
+Fix the line-too-long repair for `--max-line-bytes=N` (one argument, the value after `=`) in the shared limit error, issue 70, slice 1 of 1: the `=` form gets the same retry as the spaced form.
+
+Today: in `too_long` in contract/limit.cho the retry branch is taken only when the value is a whole argument:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+`cli.value_is_whole` answers false for `--max-line-bytes=100`, because the value starts at offset 17 of the argument, not 0. So the `=` form falls through to the last branch and gets repair: {"kind": "none", "reason": "the longest line is longer than the ceiling this tool can hold"}, which is false: the longest line (5006 bytes) is under the ceiling (16777216). The spaced form --max-line-bytes 100 works. Affected tools: seek, peek and tally.
+
+Facts: `cli.value_is_whole` is true exactly when the value starts at the beginning of its argument, so it is false only for the `=` form. When the flag is in the `=` form, the argument at `at` is the whole `--max-line-bytes=100`, so the replacement must be the whole new argument, `--max-line-bytes=5006`, not just the number. `fail.retry_replacing` replaces the whole argument at `at` with the string given, so the replacement must carry the flag name in that form.
+
+Exactly what to change: in contract/limit.cho, in the function `too_long`, replace the first two branches (the `if` and the else if l.longest <= ceiling && at < 0 line stays as it is) with this, keeping the following `else` branch and everything after it unchanged:
+
+```
+    if l.longest <= ceiling && at >= 0 {
+        var spelled = buffer.empty(heap, 40);
+        if !cli.value_is_whole(parsed, table, "max-line-bytes") {
+            spelled = buffer.append(heap, spelled, "--max-line-bytes=");
+        }
+        borrow n as &r in {
+            spelled = buffer.append(heap, spelled, buffer.bytes(r));
+        }
+        borrow spelled as &s in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(s));
+        }
+        buffer.drop(heap, spelled);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in the file changes. The at < 0 branch (default cap, the repair adds the flag) and the final `else` branch stay as they are.
+
+What must not change: the spaced form --max-line-bytes 100 must still answer a retry whose argv has the number as its own argument, `5006`, after the flag. The ceiling check and its `repair_none` reason are unchanged for a line over the ceiling. The detail object (path, lines, first_line, longest, limit) is unchanged. No file other than contract/limit.cho is edited, and the edition line stays edition 5;. No new source file.
+
+The test to add: tests/conformance/test_limit_equals.py, a new file, imitating the existing tests/conformance/test_dotdot_hint.py, which runs the built tool through harness.run and reads its answer with harness.Result. It makes a fixture with harness.Fixture, writes a file long.txt whose lines are "alpha", a line of 5006 bytes of "x", and "omega", each followed by a newline, and a file root directory R in it. Test 1 runs seek with --root R --max-line-bytes=100 gamma long.txt (so the cap is below the longest line and the pattern is "gamma"). It checks that the error with rule limit.line-too-long has repair kind "retry", and that its argv contains the argument `--max-line-bytes=5006` (and that the argv is otherwise the invocation as given). Test 2 runs the same with the spaced form --max-line-bytes 100 and checks that its argv contains the argument `--max-line-bytes` followed by `5006`. Before the change, test 1 fails, because the repair kind is "none". The test calls harness.Fixture().cleanup() in tearDown.
+
+Out of scope: the rest of issue 70 is the report of the same wording in peek and tally, which this change covers with the same function and needs no further edit. Any other follow-up (for example adding a conformance test for peek and tally with the `=` form) is a later change.
+
+=== END OF REQUEST ===

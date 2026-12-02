@@ -1,0 +1,38 @@
+Fix `replace` so that a run whose replacement leaves the file's content equal to what it holds answers changed: false, with empty diff and equal hashes, and does not rewrite the file (issue 69, the whole of it; no slice is left out).
+
+Today: in tools/replace/replace.cho, the function `apply` computes the new content and, when it is ready to write, always writes it and answers changed true:
+
+```
+                    let result = atomic.replaced(heap, have, old, new);
+                    borrow result as &r in {
+                        let content = buffer.bytes(r);
+                        ...
+                        o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                        if cli.has(parsed, table, "dry-run") {
+                            o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                        } else {
+```
+
+The `else` branch then runs `atomic.replace` and sets o = Outcome { changed: true, ... }. So when --old alpha --new alpha runs on a file holding `alpha`, or --old "no such text" --new x --expect 0 runs (found 0 equals expect 0, so the write path is taken with unchanged content), the file is rewritten and the answer says changed true, with before and after hashes equal and an empty diff. The header of the same file and docs/reference.md say an unchanged result is changed false.
+
+Change only tools/replace/replace.cho, in `apply`. Replace the block quoted above with this (the rest of the block stays as it is):
+
+```
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if bytes.equal(content, have) {
+                        // Nothing to write: the content is already what the replacement makes it.
+                    } else if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+```
+
+`bytes` is already imported in that file. Leave the rest of `apply`, the lock handling, and the `Outcome` values of the other branches unchanged. The file keeps edition 6;.
+
+What must not change: the output schema and field names; the exit codes; the dry-run behaviour for a change that is real (it still reports planned true); the idempotent "already applied" branch above it; the precondition checks (--if-sha256, --expect count mismatch) and their rules; the locking; every other tool.
+
+The test to add: tests/conformance/test_replace_unchanged.py, a new file (under tests/, which the builder may create). It imitates tests/conformance/test_mutation.py: a unittest class with setUp making a harness.Fixture() and tearDown calling its cleanup(), and a helper that runs the tool with harness.run("replace", ...). It writes a file "a.txt" holding "alpha\n" through the fixture's path(), and has two test methods, each asserting on the answer's data object (the parsed document's "data"; use .doc()):
+1. Run replace with --root set to the fixture's root, --old alpha, --new alpha, and a.txt. It must exit 0 and report changed false, diff an empty list, and before_sha256 equal to after_sha256. The file's bytes must still be "alpha\n".
+2. Run with --old "no such text" --new x --expect 0 on the same file. It must exit 0, report changed false, and leave the file's bytes unchanged.
+Both fail on the current code, which reports changed true.
+
+Out of scope: the other `replace` callers and documentation; `write` (already correct); any change to the tool's output shape or rules; the separate question of whether an unchanged dry run should list planned actions. The issue as a whole is one change, so nothing is left for later.

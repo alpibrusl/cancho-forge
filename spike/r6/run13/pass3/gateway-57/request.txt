@@ -1,0 +1,52 @@
+This change makes the admin listener bind the loopback address 127.0.0.1 instead of every interface, for issue 57 (admin port: loopback by default, or authenticated). It is slice 1 of that issue: a fixed loopback bind, with no setting and no authentication.
+
+Today: in `src/gateway.cho`, the function `admin_listening` makes the admin listener with the all-interfaces call:
+
+```
+fn admin_listening[&n](net: &n Net("")) -> [net_in("")] Listening {
+    if deploy.admin_port() == 0 {
+        return Listening::Failed(0);
+    }
+    return tcp_listen(net, deploy.admin_port(), 16, 0);
+}
+```
+
+`tcp_listen` binds INADDR_ANY, so `/metrics`, `/healthz` and `/readyz` (which leak route names and counters) answer on every interface of the machine. The file's `main` destructures `Split` with the eight fields of edition 6, and it is edition 6.
+
+Facts: tcp_listen_on(net, host, port, backlog, flags) exists at edition 9. It is `tcp_listen` with a host that is a string literal holding a dotted-quad IPv4 address. It answers the same `Listening`, and the listener it makes is used by `listener_nonblocking`, `poller_add_listener` and `listener_close` as before. A Net("") is unnarrowed, so any host and port are allowed. Edition 9's `Split` has ten fields: io, ffi, fs, heap, args, net, clock, signals, exec, tty. A program that does not use `exec` and `tty` releases them.
+
+Exactly what to change:
+
+In `src/gateway.cho`, the line set edition 9 goes in this file's section. Do not write an edition 9; line.
+
+In `main`, replace the destructuring line
+
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+```
+
+with
+
+```
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+```
+
+and add release(exec); and release(tty); beside the existing release(ffi); at the top of `main`.
+
+In `admin_listening`, replace the call with the loopback one:
+
+```
+    return tcp_listen_on(net, "127.0.0.1", deploy.admin_port(), 16, 0);
+```
+
+Nothing else in `src/gateway.cho` changes. The `main` branches that release `exec` and `tty` in the `show_version` path do not need to change, because `exec` and `tty` are released once at the top.
+
+What must not change: the plain listener (`plain_listening`) and the TLS listener (`tls_listening`) keep `tcp_listen` and bind every interface. `generated/deploy.cho`, `scripts/generate.py`, the documentation, the admin handlers in `src/admin.cho` and `src/adminloop.cho`, and the authority manifests stay as they are. The deployment format does not change, and no new file is added to `src/`.
+
+The test to add: `tests/e2e/admin_loopback_test.py`, imitating the existing script `tests/e2e/path_truncated_test.py` for its layout: the `sys.path` insert, import proxy_test as P, a main() that prints one line per case and exits 0 or 1. It starts P.Upstream(P.free_port()) and P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(), admin=True), and stops both in `finally`.
+
+It checks two cases:
+1. A client on the loopback address opens a socket to 127.0.0.1 at `gw.admin`, sends GET /healthz HTTP/1.1 with Host: x and Connection: close, and reads until the peer closes. The case passes if the answer starts with HTTP/1.1 200. This case should pass both before and after the change.
+2. A socket bound to 127.0.0.2 at `gw.admin` (a second loopback address) is attempted. After the change the gateway listens only on 127.0.0.1, so the bind succeeds and the case passes. Before the change the gateway listens on every interface, so the bind fails with EADDRINUSE and the case fails. If the host cannot bind 127.0.0.2 (EADDRNOTAVAIL), print the case as SKIP and count it as passed; on such a host the test then checks only case 1.
+
+Out of scope, as later changes: an `admin_bind` setting in the deployment and its generator and documentation; authentication (API key or JWT policy) on `/metrics`, `/healthz` and `/readyz`; the generator's printed warning for an unauthenticated admin port; a non-loopback bind test in `tests/*.cho`, which needs the admin address to be a function the test can import; and IPv6.

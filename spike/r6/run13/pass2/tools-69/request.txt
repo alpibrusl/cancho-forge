@@ -1,0 +1,47 @@
+Fix replace so that when the replacement leaves the file's content unchanged, it answers changed false and does not write the file again. This is the whole of issue 69 in alpibrusl/cancho-tools, as one slice.
+
+Today: in the function apply in tools/replace/replace.cho, the write block runs for every case that is not a dry run:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+On success it sets changed to true unconditionally. So replace with old alpha and new alpha on a file holding alpha (found 1, expect 1) rewrites the file and answers changed true, with equal hashes and an empty diff. Replacing text that does not occur, with expect 0, does the same. The write tool answers changed false in the equal-content case, and the reference says an unchanged replace is unchanged.
+
+Change, in the function apply only: add a branch between the dry-run branch and the write branch, so the write is skipped when the new content is byte-equal to the content already read. Both values are in scope there: have is the borrow of the current file and content is the borrow of the replaced result.
+
+Before:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+After:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else if bytes.equal(content, have) {
+                        // The file already holds this content: nothing to write, changed stays false.
+                    } else {
+                        var failed_errno = 0;
+```
+
+Nothing else in the function changes. The outcome already holds changed false from the line before, and the after hash already equals the before hash, so the diff stays empty. The module bytes is already imported in this file.
+
+What must not change: the answers of every case that does write (changed true, the same hashes, the same diff and the same text line); the dry-run answer; the already-applied branch; the if-sha256 and count-mismatch refusals; the lock and the atomic replacement code; the flag table; the authority (no new label and no new file is reached); the generated manifest and built files, which the builder must not touch.
+
+Test to add: a new file tests/conformance/test_replace_noop.py, which imitates tests/conformance/test_write_create.py in its setup and in its use of the harness: a Fixture, harness.run, the result's doc(), and harness.validate on each answer. It makes a fixture root holding one file a.txt with the content "alpha\n", and runs the replace tool with the root option set to that fixture root:
+
+1. Old "alpha", new "alpha", on a.txt. It checks that the answer's changed is false, that before and after hashes are equal, that the diff is empty, and that the file still reads "alpha\n".
+2. Old "no such text", new "x", expect 0, on a.txt. It checks the same three things, and that the file is unchanged.
+
+It also runs old "alpha", new "beta" on a.txt, checks that changed is true, and reads the file back as "beta\n". Before the fix, cases 1 and 2 fail because changed is true.
+
+Out of scope: the write tool (already correct), the diff and atomic library code, the other tools, and any change to how replace reports a refused call or a dry run. Whether the other tools have the same write-on-no-change pattern is left for a later change.

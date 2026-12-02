@@ -1,0 +1,50 @@
+Fix replace so that an edit which leaves the file's content unchanged answers changed false and writes nothing (issue 69 in cancho-tools, slice 1: the no-op case).
+
+Today: in the function `apply` in tools/replace/replace.cho, the `go` branch computes the new content and always writes it, and the write path sets changed to true whatever the content was:
+
+```
+                if go {
+                    let result = atomic.replaced(heap, have, old, new);
+                    borrow result as &r in {
+                        let content = buffer.bytes(r);
+                        ...
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        ...
+                        if failed_errno == 0 {
+                            atomic.sync_parent(dir);
+                            o = Outcome { changed: true, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+```
+
+So when the old and new text are equal, or when the old text is absent and the expected count is 0, the replaced content is the file's own bytes. The answer then has before_sha256 equal to after_sha256, an empty diff, and changed true, and the file is rewritten. The write tool answers changed false for the same situation, and the reference documentation says the same for content the file already holds. Both the flag and the rewrite are wrong.
+
+Change in tools/replace/replace.cho, in `apply`, inside the if go { block: before the dry-run test, check whether the content equals what the file holds. Replace the line
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+```
+
+(the one directly after the Outcome assignment with changed false and planned false that begins that block) with
+
+```
+                    if bytes.equal(content, have) {
+                        // Nothing changes: nothing is planned or written, and the answer says so.
+                    } else if cli.has(parsed, table, "dry-run") {
+```
+
+Everything else in that block stays as it is. The Outcome assigned just before keeps changed false and planned false, so for an unchanged file the answer has changed false, equal hashes, and no temporary file or rename happens. The name bytes is already imported in this file.
+
+What must not change:
+- The already-applied branch above it, the precondition checks, and the count and hash checks.
+- The write path for every edit that changes the content, including its error handling and the parent sync.
+- The dry-run answer for an edit that does change the content (planned true).
+- The write tool and every other tool, the flag table, the schemas, and the contract directory.
+
+The test to add: tests/conformance/test_replace_unchanged.py, imitating the Apply class in `tests/conformance/test_mutation.py` (its setUp makes a fixture, tearDown cleans it up, and run_tool runs a tool). The test writes a file containing alpha into the fixture, runs replace with the fixture's root, old alpha, new alpha, and the file's name, and checks that data.changed is false, that before_sha256 equals after_sha256, and that the file's bytes are still alpha. It then runs replace with old "no such text", new x, and expect 0 on the same file and checks that changed is false and the file is unchanged. Both checks fail on the current code, which answers changed true.
+
+Out of scope, for later changes:
+- The wording of the text-format line for an edit that changes nothing. It reads "unchanged (already applied)", which is accurate only for the already-applied case.
+- Any change to the write tool, to the reference documentation, or to generated files and manifests.
+- Whether a dry run of an unchanged edit should list a planned action. This change makes it list none, as the write tool does.

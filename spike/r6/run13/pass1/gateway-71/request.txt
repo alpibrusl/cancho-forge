@@ -1,0 +1,46 @@
+Make the access log mark a path cut at 128 bytes with "path_truncated":true, as docs/observability.md section 2 says, for issue 71 (the whole issue; this slice fixes the path key only, and the rest is out of scope).
+
+Today: in `src/proxy.cho`, `head_ready` stores only the first 128 bytes of the path in the client's meta area:
+
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+
+`meta_put` caps at 128 and records the stored length. `log_end` in `src/shared.cho` then passes meta_get(core, k, 124, 3) to `accesslog.line_full`, so the path it sees is never longer than 128. In `src/accesslog.cho`, `line_full` writes `path_truncated` only when used < len(path), which is never true here. A 129-byte path is logged with no `path_truncated` key, which is wrong. The unit test of the line builder passes only because it calls the function with a long path directly.
+
+Facts: the flags word of a client slot is state field 30 (`shared.flag_set` and `shared.flag_has`). Bits 1, 2 and 4 are in use (refused, relayed whole, log line written). Bit 8 is not used anywhere in the code shown. `session_begin` clears field 30 when a client is accepted, so a bit set in `head_ready` is clear for every new session.
+
+Change, in `src/proxy.cho`, in `head_ready`: right after the `meta_put` of the path, add a flag for a path longer than 128 bytes.
+
+Before:
+
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+
+After:
+
+    shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+    if len(http.path(view, tb)) > 128 {
+        shared.flag_set(core, k, 8);
+    }
+
+Change, in `src/accesslog.cho`: add a function `line_cut` that is the body of `line_full` with one more parameter, last, cut: bool, and with the path test widened. `line_full` keeps its exact signature and becomes a call to `line_cut` with `false`.
+
+    pub fn line_cut[&o, &i, &m, &p, &r, &u, &l, &y](out: &!o [byte], t: int, id: &i [byte], method: &m [byte], path: &p [byte], route: &r [byte], upstream: &u [byte], status: int, rule: &l [byte], outcome: int, ms: int, upstream_ms: int, bytes_in: int, bytes_out: int, secure: bool, upgrade: bool, identity: &y [byte], ws_close: int, cut: bool) -> [] int {
+
+In the body of `line_cut`, the test before the key is written becomes:
+
+    if cut || used < len(path) {
+        k = out.put(out, k, ",\"path_truncated\":true");
+    }
+
+and `line_full` is:
+
+    pub fn line_full[...same parameters as before...] -> [] int {
+        return line_cut(out, t, id, method, path, route, upstream, status, rule, outcome, ms, upstream_ms, bytes_in, bytes_out, secure, upgrade, identity, ws_close, false);
+    }
+
+Change, in `src/shared.cho`, in `log_end`: the call to `accesslog.line_full` becomes a call to `accesslog.line_cut`, with the same arguments in the same order, and one more argument last: flag_has(st[p + 30], 8).
+
+What must not change: the key order and every other key of the line; the 128-byte path cut and the 256-byte escaped cut; the `line_full` signature and its unit tests; the metadata layout and sizes (`meta_size`, the path at 124 with its cap of 128); the authority report (no new capability); flag bits 1, 2 and 4; every other file.
+
+Test: add `tests/e2e/path_truncated.py`, imitating the structure of `tests/admin_test.py` (the `main` with `P.Upstream`, `P.Gateway` and gw.stop(), and one line printed per case). Start one gateway with the helpers and send two requests: (a) GET /echo/ followed by 123 `a` characters and a space and version line, a 129-byte path; the response is 200; (b) GET /echo/ followed by 122 `a` characters, a 128-byte path, answered 200. Read the access log with gw.log_lines(), find the line for each request, and check: for (a), `path` equals the first 128 bytes of the target and `path_truncated` is true; for (b), `path` is the whole 128-byte target and there is no `path_truncated` key. The case (a) check fails before the change and passes after it. Each case prints one line and sets `ok`.
+
+Out of scope: the rest of issue 71 (the test in `tests/proxy_test.py` that checks only the length, and the unit test of `line_full` that passes for the wrong reason); a longer stored path; the other keys of the access log.

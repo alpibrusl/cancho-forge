@@ -1,0 +1,48 @@
+Make the 405 that `problem.response` writes for the rule admin.method carry Allow: GET, as RFC 9110 section 15.5.6 requires (issue 68 of alpibrusl/cancho-gateway). This is the first slice, and the only one: the rule route.method is untouched.
+
+Today: in the file `src/problem.cho`, the function `response_challenge` writes the head. Its last lines before the body are:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+    k = out.put(out, k, "\r\nX-Request-Id: ");
+```
+
+Nothing writes an Allow header for any status, so problem.response(buf, 405, "admin.method", "admin") produces a head with no `Allow` line. The admin listener serves GET only, so the value is always `GET`. The file already imports std.bytes, so `bytes.equal` is available.
+
+Facts: the rule tag is the `rule` argument, and the admin rule is the string "admin.method" (in `src/admin.cho`, tag(10)). The route rule "route.method" is a different string and must keep its current head.
+
+What to change: only `src/problem.cho`, in the function `response_challenge`. Insert the following between the closing brace of the if status == 426 block and the line that writes \r\nX-Request-Id: :
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+After the edit the head for this case reads ...Content-Length: N\r\nAllow: GET\r\nX-Request-Id: <id>\r\nConnection: close\r\n\r\n. The body is unchanged, so Content-Length does not change.
+
+What must not change: the body and Content-Length for every status; the head of every other response, including the 405 of "route.method" (no Allow line, as now); the reason, the 401 challenge and the 426 header; the function's signature and the other functions in the file; the edition line.
+
+The test to add: in `tests/problem_test.cho` (edition 5, already imports std.bytes, std.test, gateway.out and gateway.problem), add one new function. It imitates the existing test in that file that checks a 429's Retry-After header, using a 512-byte region buffer and bytes.find. Add this function:
+
+```
+fn test_admin_method_405_names_the_method_it_allows() -> [] int {
+    region a {
+        let buf = alloc_slice[a](512, byte_of(0));
+        let n = problem.response(buf, 405, "admin.method", "admin");
+        test.assert(n > 0);
+        test.assert(bytes.find(buf[0..n], "Allow: GET\r\nX-Request-Id: admin\r\n") > 0);
+        let r = problem.response(buf, 405, "route.method", "admin");
+        test.assert(r > 0);
+        test.assert(bytes.find(buf[0..r], "Allow") < 0);
+    }
+    return 0;
+}
+```
+
+On the current code the first assertion fails, so the test fails before the change. The second assertion pins the route.method 405 as having no Allow line.
+
+Out of scope, for later changes: the Allow value of route.method, which depends on the routes and needs the route table; the 405 responses of any other admin rule (there are none today beyond admin.method); and any change to the admin listener's handling of requests.

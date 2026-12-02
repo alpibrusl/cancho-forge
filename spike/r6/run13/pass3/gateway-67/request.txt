@@ -1,0 +1,32 @@
+Add the Upgrade: websocket header to the 426 response that `problem.response` writes for the rule `ws.version` (cancho-gateway issue 67). This is the whole issue, in one slice.
+
+Today: in src/problem.cho, the function response_challenge writes the 426 extra header like this:
+
+```
+    if status == 426 {
+        // RFC 6455 4.4: the versions the server speaks (docs/websocket.md section 4, row 7).
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+So a 426 head carries Sec-WebSocket-Version: 13 but no Upgrade field. RFC 9110 section 15.5.22 says a 426 response MUST send an Upgrade header field naming the protocol required. Calling problem.response(buf, 426, "ws.version", id) therefore writes a head with no \r\nUpgrade: websocket\r\n.
+
+Facts: `problem.response` calls `response_after`, which calls `response_challenge` with an empty challenge. The 426 branch is the only place a 426 head gets its extra header, so the change belongs there.
+
+Change, in src/problem.cho, in response_challenge, replace the 426 branch with:
+
+```
+    if status == 426 {
+        // RFC 9110 15.5.22: the protocol the server requires, and RFC 6455 4.4: the versions it speaks.
+        k = out.put(out, k, "\r\nUpgrade: websocket");
+        k = out.put(out, k, "\r\nSec-WebSocket-Version: 13");
+    }
+```
+
+Nothing else in src/problem.cho changes. The body, the length and the other statuses are untouched, so Content-Length stays the body's length.
+
+Test, in tests/problem_test.cho: add a function after the last test, imitating test_a_429_names_when_to_come_back_and_no_other_response_does (same file, same region and buffer style). Name it test_a_426_names_the_protocol_it_requires. It starts with a 512-byte buffer from `alloc_slice[a]` inside region a, and calls problem.response(buf, 426, "ws.version", "1a-1f90-0000002a"). It checks that the answer is above 0, that bytes.find(buf[0..n], "\r\nUpgrade: websocket\r\n") is above 0, and that bytes.find(buf[0..n], "\r\nSec-WebSocket-Version: 13\r\n") is above 0. Before the change the Upgrade check finds nothing and the test fails.
+
+What must not change: the reason phrase for 426, every other status's bytes, the `Sec-WebSocket-Version` line, and the rule tags. No new source file is created, and the test file is the existing tests/problem_test.cho.
+
+Out of scope: the rest of the gateway's WebSocket handshake, and whether the Upgrade value should be chosen from the route. Only the fixed `websocket` value for the 426 from `ws.version` is in this slice.

@@ -1,0 +1,49 @@
+This changes `walk` in `tools/list/list.cho` so each directory is read in full, up to the tool's own name cap, before its names are sorted and paged. This is the first slice of issue 67 (list: --max-entries and --skip do not page the sorted listing). The issue's other requirements are listed under Out of scope.
+
+Today: `walk` in tools/list/list.cho asks for only as many names as the current page can use:
+
+```
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+The comment above it says "Never more names than the run could still report, plus one to know it was cut." The library function it calls keeps the first names the kernel returns, up to that cap, and sorts only those. Its own comment reads "Every name beneath `dir`, at most `most`, sorted bytewise". So a capped listing is not a prefix of the sorted listing. With 40 files f00 to f39 and --max-entries 5, the first page shows names the kernel happened to return first (f11, f16, f18, f20, f27) instead of f00 to f04, and --skip then drops or repeats entries. The header of the file promises the output is sorted and the same every time, so this is wrong.
+
+Facts: the fix is to ask for every name the tool can ever report from one directory, which is most_entries(), the tool's own ceiling of 1000000 (already defined in this file and returned by `most_entries`), plus the skip. The page is then taken from the full sorted list. The `dirs.truncated` check and the cursor logic already in `walk` stay as they are.
+
+Edit tools/list/list.cho, in `walk`, replace:
+
+```
+    // Never more names than the run could still report, plus one to know it
+    // was cut.
+    let names = dirs.list(heap, dir, plan.skip + plan.most + 1);
+```
+
+with:
+
+```
+    // Every name the run can ever report from this directory, plus one to
+    // know it was cut: the listing is sorted before it is paged, so the cap
+    // must cover the whole skip and page, not only the first names read.
+    let names = dirs.list(heap, dir, plan.skip + most_entries() + 1);
+```
+
+No other line in tools/list/list.cho changes. The file stays at edition 6, and no set edition line is needed.
+
+What must not change:
+- The flags, their defaults and ceilings, and the record format (type "entry", path, kind, depth, size, mtime, and the end record with entries, errors, truncated, next).
+- The meaning of next: {"skip": N}: it is the count of entries seen, and a following call with --skip N resumes after them.
+- Sorted bytewise order and the depth-first walk.
+- Every other file, including contract/**, generated/**, manifests/** and tools.toml. The authority of list stays as it is, since no new label is used.
+- The existing conformance tests, which must still pass.
+
+The test to add: tests/conformance/test_list_paging.py. It imitates tests/conformance/test_confinement.py: a unittest.TestCase class that uses harness.Fixture() in setUp and fx.cleanup() in tearDown, and harness.run for the tool. It creates the directory many/ under the fixture root and writes 40 empty files named f00 to f39. The helper method runs list --root <fixture root> [extra flags] many and returns the "path" values of the records whose type is "entry", in order.
+- test_first_page_is_the_first_names_in_order: with --max-entries 5, the paths are many/f00 to many/f04. This fails before the change.
+- test_pages_cover_every_name_once_in_order: for k from 0 to 7, the page with --max-entries 5 and --skip 5k is many/f(5k) to many/f(5k+4). Together the eight pages cover all 40 names once, in order.
+
+Out of scope, for later changes:
+- Reading less than a whole directory at once. Holding every name of one directory in memory is the cost the issue accepts, and no bounded-memory claim is made for list (its guarantees are deterministic and idempotent only).
+- Directories with more than skip plus 1000000 names. These are still truncated by the cap and are not paged past it. A change that pages them needs a different read, through the directory-listing builtins rather than the library's capped listing.
+- Any change to std.dirs.list itself, which is in the compiler's standard library and not in the builder's paths.
+- Updating the file's header or the usage text beyond what the fix requires.
+
+DECLINE is not needed here: the change is confined to tools/list/list.cho, the test is a new file under tests/, and the one-line fix is bounded by the issue's own ceiling.

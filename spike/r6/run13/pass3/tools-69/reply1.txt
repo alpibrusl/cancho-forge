@@ -1,0 +1,55 @@
+REQUEST
+title: replace: changed is false, and nothing is written, when the content is unchanged
+kind: bug
+---
+Fix `replace` so that an edit leaving the file's content unchanged answers `changed: false` and writes nothing (issue 69 in cancho-tools, slice 1: the no-op case).
+
+Today: in the `apply` function of `tools/replace/replace.cho`, the `go` branch computes the new content and always writes it. The write path sets `changed: true` whatever the content was:
+
+```
+                if go {
+                    let result = atomic.replaced(heap, have, old, new);
+                    borrow result as &r in {
+                        let content = buffer.bytes(r);
+                        ...
+                    o = Outcome { changed: false, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+                        ...
+                        if failed_errno == 0 {
+                            atomic.sync_parent(dir);
+                            o = Outcome { changed: true, planned: false, replacements: found, bytes: len(content), diff_truncated: cut };
+```
+
+So when `--old` and `--new` are equal (`replace --old alpha --new alpha FILE` on a file containing `alpha`), or when `--old` is absent and `--expect 0` (`replace --old "no such text" --new x --expect 0 FILE`), `atomic.replaced` returns the file's own bytes. The answer then has `before_sha256` equal to `after_sha256`, an empty diff, and `changed: true`, and the file is rewritten. `write` answers `changed: false` for the same situation, and the reference says the same of content the file already holds. Both `changed` and the rewrite are wrong.
+
+Change in `tools/replace/replace.cho`, in `apply`, inside the `if go {` block: the branch that decides what to do with `content` must check first whether the content equals what the file holds. Replace the line
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+```
+
+(the one directly after the `o = Outcome { changed: false, planned: false, replacements: found, ... diff_truncated: cut };` line in that block) with
+
+```
+                    if bytes.equal(content, have) {
+                        // Nothing changes: nothing is planned or written, and the answer says so.
+                    } else if cli.has(parsed, table, "dry-run") {
+```
+
+Everything else in that block stays as it is. The `o` assigned just before keeps `changed: false` and `planned: false`, so the answer for an unchanged file is `changed: false`, the hashes are equal, and no temporary file or rename happens. `bytes` is already imported in this file as `std.bytes`.
+
+What must not change:
+- The "already applied" branch above (`found == 0 && expect > 0 ...`), the precondition checks, and the count and hash checks.
+- The write path for every edit that changes the content, including its error handling and `sync_parent`.
+- The dry-run answer for an edit that does change the content (`planned: true`).
+- `write` and every other tool, and the flag table, the schema and `contract/`.
+
+The test to add: `tests/conformance/test_replace_unchanged.py`, imitating `tests/conformance/test_mutation.py` (its `Apply` class: `setUp` makes `self.fx = Fixture()`, `tearDown` cleans it up, `run_tool` runs a tool). The test starts a file containing `alpha` in the fixture, with `fx.path(...)`. It runs `replace` with `--root` set to the fixture's root, `--old alpha --new alpha` and the file's name, and checks that the answer's `data.changed` is false, that `before_sha256` equals `after_sha256`, and that the file's bytes are still `alpha`. It also runs `replace --old "no such text" --new x --expect 0` on the same file and checks `changed` is false and the file is unchanged. Both checks fail on the current code (which answers `changed: true`).
+
+Out of scope, for later changes:
+- The wording of the `--format text` line for an edit that changes nothing. It currently reads as "unchanged (already applied)", which is accurate only for the already-applied case.
+- Any change to `write`, to `docs/reference.md`, or to the generated files and manifests.
+- Whether a dry run of an unchanged edit should list a planned action. This change makes it list none, as `write` does.

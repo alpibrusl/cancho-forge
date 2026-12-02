@@ -1,0 +1,77 @@
+REQUEST
+title: limit: repair the --max-line-bytes=N form instead of a false 'none'
+kind: bug
+---
+Fix `too_long` in contract/limit.cho so the `--max-line-bytes=N` spelling gets the same `retry` repair as `--max-line-bytes N`, for seek, peek and tally (cancho-tools issue 70, slice 1 of 1).
+
+Today: in the file `contract/limit.cho`, the function `too_long` has this branch order:
+
+```
+if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+    borrow n as &r in {
+        w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+    }
+} else if l.longest <= ceiling && at < 0 {
+    ...
+} else {
+    w = fail.repair_none(heap, w, "the longest line is longer than the ceiling this tool can hold");
+}
+```
+
+For `--max-line-bytes=100`, `at` is the index of the argument that holds the flag, and it is at least 0. But `cli.value_is_whole` is false, because the value starts after the `=` (its offset is not 0). So the first branch is skipped, the second requires `at < 0`, and the code falls to `repair_none`. The error then says the longest line is over the ceiling, which is false: 5006 is under 16777216. The spaced form `--max-line-bytes 100` has offset 0 and works.
+
+Facts about the shown code: `cli.value_index` returns the argument index of the value, and for the `=` form that is the whole argument `--max-line-bytes=100`. `fail.retry_replacing` replaces one whole argument. So the replacement for the `=` form must be the whole argument, `--max-line-bytes=` followed by the number, not the bare number.
+
+Exactly what to change:
+
+File `contract/limit.cho`, function `too_long`. Add one branch between the existing first branch and the existing `else if l.longest <= ceiling && at < 0` branch. Before:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+After:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at >= 0 {
+        var eq = buffer.empty(heap, 32);
+        eq = buffer.append(heap, eq, "--max-line-bytes=");
+        borrow n as &r in {
+            eq = buffer.append(heap, eq, buffer.bytes(r));
+        }
+        borrow eq as &q in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
+        }
+        buffer.drop(heap, eq);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in the file changes. The `at < 0` branch and the `else` branch keep their text.
+
+What must not change:
+- The spaced form `--max-line-bytes N`: it still takes the first branch and gets a retry that replaces only the value argument, as before.
+- The case where the flag is absent (`at < 0`): it still adds the flag and its value, as before.
+- The case where the longest line is over the ceiling: it still gets `repair_none`, with the same reason text.
+- The detail object, which `too_long` builds after the branches, keeps its keys and order.
+- No other file changes, and no `edition` line changes.
+- The retry never adds `--root`, a write flag or `--create`; it only rewrites the one argument that held the cap.
+
+Test to add: a new script test at tests/conformance/test_limit_equals.py. It imitates tests/conformance/test_dotdot_hint.py for its structure and its use of harness.Fixture, harness.run and harness.validate. In `setUp`, make a `harness.Fixture()`, and in `tearDown` call `cleanup()`.
+
+The test writes one file named long.txt into the fixture root. It has a line `gamma` and a second line of 5006 bytes of `x`, so the longest line is 5006. It then runs seek with the arguments `--root`, the fixture root, `--max-line-bytes=100`, `gamma`, `long.txt`. It checks the following:
+- The run reports rule `limit.line-too-long`, read from the error in the output.
+- The error's `repair` is an object with `kind` equal to `retry`.
+- The `argv` of that repair contains the string `--max-line-bytes=5006`, and the repair does not contain `--root` added anywhere beyond the arguments the run had.
+- `harness.validate` accepts the result.
+
+Before the change this test fails, because the repair is `kind` `none`. The test does not check the text of the reason.
+
+Out of scope: nothing else in issue 70. The issue as stated is entirely this one bug, so there are no later slices in it. The conformance test that shows the bug on `cc18da9` in the issue text is not separately required here.

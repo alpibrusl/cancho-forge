@@ -1,0 +1,63 @@
+REQUEST
+title: accesslog: mark a path over 128 bytes as path_truncated
+kind: bug
+---
+Issue 71 (cancho-gateway): the access log must cut a path longer than 128 bytes and write `"path_truncated":true`. Slice 1 of 1: store 129 bytes of the path in the client's meta area, so the log sees a path longer than 128 and writes the key. Nothing else in the issue is changed here.
+
+Today: in `head_ready` of src/proxy.cho the path is kept with
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+
+so `meta_put` cuts it at 128 bytes. `log_end` in src/shared.cho then reads the stored path with `meta_get(core, k, 124, 3)` and passes it to `accesslog.line_full`. That function writes `"path_truncated":true` only when `used < len(path)`, where `used` is the count of input bytes it kept (at most 128). A 129-byte path arrives as 128 bytes, so `used == len(path)` and the key is never written. The unit test of `accesslog.line` passes because it calls the function with a 129-byte path directly, which the gateway never does.
+
+Facts the builder cannot find alone:
+- The meta area of a client is `meta_size()` = 288 ints-worth of bytes per client (src/shared.cho). Its layout is: the id at 4 (64 bytes), the rule tag at 68 (40 bytes), the method at 108 (16 bytes), the path at 124 (cap 128, length byte at 3), then the 28-byte accept value at `ws_accept_at()`, which is 252 today. Storing 129 path bytes at 124 would reach byte 253 and overlap the accept value, so `ws_accept_at()` must move to 256. The accept value then occupies 256 to 283, inside 288.
+- `k_accept` in src/wstunnel.cho is `k * meta_size() + ws_accept_at()`, and `accept_for` writes through it. Both follow the constant; neither has a literal 252.
+- The length byte of the path is at offset 3 and holds at most 129, which fits a byte.
+
+What to change:
+
+1. src/proxy.cho, function `head_ready`. Change the path store from the 128 cap to 129:
+
+```
+shared.meta_put(core, k, 124, 128, 3, http.path(view, tb));
+```
+becomes
+```
+shared.meta_put(core, k, 124, 129, 3, http.path(view, tb));
+```
+
+Also in the header comment of src/proxy.cho, change the layout note "the path up to `?` (128 at 124)" to "(129 at 124)". This is a comment only.
+
+2. src/shared.cho. Change the accept offset:
+
+```
+pub fn ws_accept_at() -> [] int {
+    return 252;
+}
+```
+becomes
+```
+pub fn ws_accept_at() -> [] int {
+    return 256;
+}
+```
+
+In the comment above `meta_size`, change "252 bytes of the request's record" to "256 bytes of the request's record". Leave `meta_size()` at 288.
+
+No other file changes. No edition line changes.
+
+What must not change:
+- src/accesslog.cho stays as it is. The line still keeps 128 input bytes and 256 output bytes of the path, so an unchanged line of a 128-byte path gets no key.
+- The method, id, tag, route, upstream, identity and ws_close positions in the meta area stay as they are.
+- `meta_size()` stays 288.
+- The authority manifests and every capability row stay as they are.
+- Nothing in tests/accesslog_test.cho or the existing unit tests changes.
+
+The test to add: tests/e2e/path_truncated.py, a new script test. Imitate tests/admin_test.py for the layout of its script: the sys.path insert, `import proxy_test as P`, `P.Upstream`, `P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port())`, one line per case, and exit 1 on failure. It starts the gateway and sends two requests with `P.request(gw, raw)`:
+- `GET /echo/` followed by 123 `a` bytes, with `HTTP/1.1` and `Host: x`. The path is 129 bytes. It checks that the answer status is 200, and that the last line of `gw.log_lines()` (decoded if it is bytes) parses as JSON with `path` equal to the first 128 bytes of the target, and `path_truncated` equal to true. Before the change the key is absent and the check fails.
+- `GET /echo/` followed by 122 `a` bytes, a 128-byte path. It checks that the logged `path` is the whole target and that `path_truncated` is absent.
+
+Out of scope: the other access-log issues (client address, a full pipe, the admin listener's bind), the observability document's wording, and any change to the queue or the stdout writing. The longer-than-256-byte escaped-path cut is already correct and is not touched.

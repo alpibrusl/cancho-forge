@@ -1,0 +1,58 @@
+Fix too_long in contract/limit.cho so the equals spelling of the cap flag gets the same retry repair as the spaced spelling, for seek, peek and tally (cancho-tools issue 70, slice 1 of 1).
+
+Today: in contract/limit.cho, too_long picks its repair by branch. The first branch needs cli.value_is_whole to be true, which holds only when the value starts at offset 0 of its argument. For the equals form, the value starts after the equals sign, so the first branch is skipped. The second branch needs the flag to be absent, so the code reaches the else branch and gives a repair of kind none with the reason "the longest line is longer than the ceiling this tool can hold". That reason is false: for `--max-line-bytes=100` on a file whose longest line is 5006 bytes, the ceiling is 16777216.
+
+Facts: the value index names the whole argument that holds the flag, so the retry must replace that whole argument with the flag and the new number joined by an equals sign. Replacing only the number would leave the flag broken.
+
+Exactly what to change, in contract/limit.cho, function too_long. Before:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+After:
+
+```
+    if l.longest <= ceiling && at >= 0 && cli.value_is_whole(parsed, table, "max-line-bytes") {
+        borrow n as &r in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(r));
+        }
+    } else if l.longest <= ceiling && at >= 0 {
+        var eq = buffer.empty(heap, 32);
+        eq = buffer.append(heap, eq, "--max-line-bytes=");
+        borrow n as &r in {
+            eq = buffer.append(heap, eq, buffer.bytes(r));
+        }
+        borrow eq as &q in {
+            w = fail.retry_replacing(heap, w, args, at, buffer.bytes(q));
+        }
+        buffer.drop(heap, eq);
+    } else if l.longest <= ceiling && at < 0 {
+```
+
+Nothing else in the file changes. The at < 0 branch and the else branch keep their text.
+
+What must not change:
+- The spaced form, which still takes the first branch and gets a retry that replaces only the value argument.
+- The case where the flag is absent, which still adds the flag and its value.
+- The case where the longest line is over the ceiling, which still gets the none repair with the same reason text.
+- The detail object built after the branches, with its keys and order.
+- No other file changes, and no edition line changes.
+- The retry only rewrites the one argument that held the cap. It never adds a root option, a write flag or a create flag.
+
+Test to add: a new script test at tests/conformance/test_limit_equals.py. It imitates tests/conformance/test_dotdot_hint.py, using harness.Fixture for its scratch directory, harness.run for the call, and harness.validate for the answer. In setUp make the fixture, and in tearDown call its cleanup.
+
+The test writes one file named long.txt into the fixture root. Its first line is gamma, and its second line is 5006 bytes of x, so the longest line is 5006 bytes. It then runs seek with the arguments: the root option with the fixture root, then the equals form of the cap flag with value 100, then the pattern gamma, then long.txt. It checks:
+- The run reports the rule limit.line-too-long in its error.
+- The error's repair is an object whose kind is retry.
+- The argv of that repair contains the string --max-line-bytes=5006.
+- The argv of that repair has no argument beyond those the run was given, so no root option, write flag or create flag is added.
+- harness.validate accepts the result.
+
+Before the change this test fails, because the repair's kind is none. The test does not check the text of the reason.
+
+Out of scope: nothing else in issue 70. The issue is this one bug, so there are no later slices.

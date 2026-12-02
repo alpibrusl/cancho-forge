@@ -948,9 +948,50 @@ Not changed: the fallback to words, which a request from a person with no backti
 * **R-17**: section 38's three passes again with the new builder and retry text, about $0.65. Reported: how many second tries fit
   (R-16: 7 of 11), how many are read word by word (R-16: 3 of 11, all refused), and how many writes end refused (R-16: 4 of 27). Numbers,
   not a pass: with 11 second tries a difference of one or two is not evidence. The word-by-word count is the direct test of item 1.
+  *(Wrong: the runner asks twice, so a message about a second try reaches no writer. Items 1 and 3 of the change reach one only when its
+  first try is read word by word, which no first try of R-17 was. Section 41.)*
 * **Not tested by R-17**: whether a narrower request is still a right one. Only a benchmark with builds tests that.
 
 **Built and replayed before R-17** (2026-12-02; cancho-code `r17-refusal`, `run13/binaries.txt`, `run13/replay.tsv`): all 62 selections of
 R-14 to R-16 (the 25 refused tries and the 37 that fit) keep their size and verdict; the message differs. The word-by-word functions are
 mostly common words (`line`, `tool`, `text`), as item 4 of the causes says, though the one to change is often among them. The retry text
 of `run.sh` is changed as item 4 of the change says. R-17 is three passes of `run.sh` with `NOBUILD=1`, as section 38, into `run13/`.
+
+## 41. R-17, measured: the message does not help *(2026-12-02; `spike/r6/run13/`)*
+
+Three passes, 27 writes, $0.63 **[m]** (`run13/pass1..3`, `run13/selections.tsv`). No write stopped on the network.
+
+| | R-16 | R-17 |
+|---|---|---|
+| first tries refused | 11 of 27 | 10 of 27 |
+| second tries that fit | 7 of 11 | 4 of 10 |
+| second tries refused, read word by word | 3 | 6 |
+| second tries refused, names between backticks | 1 | 0 |
+| writes refused in the end | 4 of 27 | 6 of 27 |
+
+The six: tools 68 in all three passes, tools 69, gateway 66 and gateway 71 once. Gateway 57 fit on every first try. The numbers are too few to
+say the message makes things worse; they give no sign that it helps.
+
+* **The retry over-strips.** All ten second prompts had "the function to change (at least one, always)". Four second tries kept a name and
+  fit; six kept none that counts (`run13/pass*/*/reply2.txt`): no span at all in three, spans that name no declaration or file
+  (`path_truncated`, `!count_all`) in two, only code spans, which `unquote` strips, in one.
+  The assistant's retry text also told the writer to drop backticks of the names that save most; whether that fed it is not known.
+* **What this run could not test**: items 1 and 3 of the change (section 40, corrected there): the runner has no third try. Items 2 and
+  4 were shown to ten writers.
+
+**A mechanical narrowing, measured without a model** (`run13/drop.tsv`): keep the writer's first request and, in what the builder
+selects by, drop the backticks of the biggest saver, again, until it fits. Of the 28 first tries refused in R-14 to R-17, 25 have a name
+between backticks that counts and **all 25 fit** (at most three drops, most with one); the 3 read word by word have nothing to drop. No model, no
+second try, and the text of the request is the writer's. **What it does not show**: that the shown code is enough. The dropped name is at
+times one the change needs: `apply`, the function tools 69 changes, in one R-17 case; `log_end` or `head_ready` in gateway 71's. The
+function is then only a signature, and the builder adds it back on `item-not-shown` if the selection still fits, which costs an attempt.
+
+## 42. What changes next *(proposed, not decided)*
+
+1. **The builder narrows, instead of the writer**: section 41's drop, in the builder's selection, where the request names more than
+   fits. Design question: what not to drop, so as to keep what the change needs (a name the request writes in its "Exactly what to change"
+   part, or the function a fenced block quotes). To be measured on the 25 requests, then by builds (a benchmark), because only a build
+   says whether the shown code is enough.
+2. **cancho-code#140** (section 40's message): measured as no help to the writer. It still says truer things than the list it replaces,
+   to a person too; whether it is merged is the person's.
+3. **Word-by-word first tries** (3 of 28) have nothing to drop and are still refused.

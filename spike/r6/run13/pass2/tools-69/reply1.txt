@@ -1,0 +1,49 @@
+REQUEST
+title: replace: changed is false, and the file is not rewritten, when nothing changes
+kind: bug
+---
+Fix replace so that when the replacement leaves the file's content unchanged, it answers changed false and does not write the file again (issue 69 in alpibrusl/cancho-tools, the whole of it: this is the one slice).
+
+Today: in `tools/replace/replace.cho`, the function `apply` takes the branch that writes whenever the precondition and the count pass. Its last `else` sets `go = true`, and the write block then runs for any `go` that is not a dry run:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+                        var step = 0;
+                        borrow next as &a in {
+```
+
+and on success it sets `changed: true` unconditionally. So `replace --old alpha --new alpha FILE` on a file holding `alpha` (found 1, expect 1) rewrites the file and answers changed true with equal hashes and an empty diff. `replace --old "no such text" --new x --expect 0 FILE` (found 0, expect 0) does the same. `write` answers changed false in the equal-content case, and the reference says a replace of content the file already holds is unchanged.
+
+Change, in `tools/replace/replace.cho`, function `apply` only: in the write block, put a branch between the dry-run branch and the write branch, so that the write is skipped when the new content is byte-equal to the content already read. The `have` and `content` values are both in scope there (the `have` borrow of the current file, and the `content` borrow of the replaced result). Before:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else {
+                        var failed_errno = 0;
+```
+
+After:
+
+```
+                    if cli.has(parsed, table, "dry-run") {
+                        o = Outcome { changed: false, planned: true, replacements: found, bytes: len(content), diff_truncated: cut };
+                    } else if bytes.equal(content, have) {
+                        // The file already holds this content: nothing to write, changed stays false.
+                    } else {
+                        var failed_errno = 0;
+```
+
+Nothing else in the function changes. `o` already holds `changed: false` from the line before, and `next` already holds the hash of `content`, which equals the hash of `have`, so the answer's before and after hashes stay equal and the diff stays empty.
+
+What must not change: the answers of every case that does write (changed true, the same hashes, the same diff and the same text line); the dry-run answer; the already-applied branch; the `--if-sha256` and count-mismatch refusals; the lock and the atomic replacement code in `contract/atomic.cho`; the flag table; the authority (no new label or file is reached); the file `generated/replace/built.cho` and every manifest, which the builder must not touch.
+
+Test to add: `tests/conformance/test_replace_noop.py`, a new file, which imitates the existing `tests/conformance/test_write_create.py` in its setup and use of the harness (`Fixture`, `harness.run`, `Result.doc()`, and `harness.validate` on the answer). It starts a fixture root holding one file `a.txt` whose content is `alpha\n`, then runs the replace tool twice on it with `--root` set to the fixture's root:
+1. `--old alpha --new alpha a.txt`: it checks the answer's `data.changed` is false, that `data.before_sha256` equals `data.after_sha256`, that `data.diff` is empty, and that the file's bytes are still `alpha\n`.
+2. `--old "no such text" --new x --expect 0 a.txt`: it checks the same, with `data.changed` false and the file unchanged.
+It also checks that a real change still answers changed true, using `--old alpha --new beta` and then reading the file back as `beta\n`. Before the fix, case 1 and case 2 fail on changed being true.
+
+Out of scope: the `write` tool (already correct), the `diff` and `atomic` library code, the other tools, and any change to how `replace` reports a refused or dry-run call. The issue's remaining question, whether to also audit the other tools for the same write-on-no-change pattern, is left for a later change.

@@ -1,0 +1,65 @@
+Fix the response head in `src/forward.cho` so that `copy_headers` keeps `Transfer-Encoding` and `Content-Length` even when the upstream's `Connection` header names them. This is the whole of issue 66; the request side is already correct.
+
+Today: `copy_headers`, called by `rewrite_response`, drops every header that a `Connection` header names:
+
+```
+        if !hop_by_hop(name_of(src, table, i)) && !named_by_connection(src, table, count, i) && !is(name_of(src, table, i), "x-request-id") {
+```
+
+For the upstream head HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n, the framing header is dropped, but `rewrite_response` still relays the body bytes as the upstream framed them. The client gets a head with no framing header and, for a chunked body, the raw chunk framing as content. The same happens to Content-Length: 5 with Connection: close, content-length. The body framing is a property of the message, not of the connection, so a `Connection` header must not remove it from the response.
+
+Facts: `response.parse` accepts both heads above. `connection_lists` and `named_by_connection` already exist in the same file, and `rewrite_response` only calls `copy_headers`.
+
+Exactly what to change:
+
+1. In `src/forward.cho`, in the header comment above `copy_headers`, the sentence "any a `Connection` header names" should read: any a Connection header names, except `Content-Length` and `Transfer-Encoding`, which frame the body the gateway relays and are kept. Write this without the backticks in the file's comment style.
+
+2. In `src/forward.cho`, in `copy_headers`, replace the loop's test line with:
+
+```
+        let name = name_of(src, table, i);
+        let framing = is(name, "content-length") || is(name, "transfer-encoding");
+        if !hop_by_hop(name) && (framing || !named_by_connection(src, table, count, i)) && !is(name, "x-request-id") {
+```
+
+The rest of `copy_headers` stays as it is. `Connection` itself stays dropped because it is hop-by-hop.
+
+3. In `tests/forward_test.cho`, append two functions. Each imitates the existing response test in that file, which uses a region a with response.slots(16), `response.parse`, `forward.rewrite_response` and `bytes.equal`:
+
+```
+fn test_a_response_keeps_transfer_encoding_that_its_connection_header_names() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: Transfer-Encoding\r\n\r\n";
+        let head = response.parse(resp, table);
+        test.assert(head > 0);
+        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
+        let want = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
+        test.assert_eq(n, len(want));
+        test.assert(bytes.equal(out[0..n], want));
+    }
+    return 0;
+}
+
+fn test_a_response_keeps_content_length_that_its_connection_header_names() -> [] int {
+    region a {
+        let table = alloc_slice[a](response.slots(16), 0);
+        let out = alloc_slice[a](1024, byte_of(0));
+        let resp = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close, content-length\r\n\r\nhello";
+        let head = response.parse(resp, table);
+        test.assert(head > 0);
+        let n = forward.rewrite_response(resp[0..head], table, out, "i-7");
+        let want = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVia: 1.1 cancho-gateway\r\nX-Request-Id: i-7\r\nConnection: close\r\n\r\n";
+        test.assert_eq(n, len(want));
+        test.assert(bytes.equal(out[0..n], want));
+    }
+    return 0;
+}
+```
+
+Both tests fail on the current code, because the framing header is missing from the output.
+
+What must not change: the request-side refusal `forward.connection-token` and its tags and statuses; `rewrite`, `rewrite_auth`, `rewrite_upgrade` and their tests; the hop-by-hop list; the `X-Request-Id` rule; the Connection: close written at the end of the response head; and every existing test in `tests/forward_test.cho`.
+
+Out of scope: the other response-side questions in the issue beyond these two headers, such as a `Connection` header that names `Host` or other framing-adjacent names in responses; changes to `src/response.cho`, `src/proxy.cho` or `src/chunked.cho`; and any change to what the request side refuses.
