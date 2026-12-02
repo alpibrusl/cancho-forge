@@ -1057,6 +1057,10 @@ that fit are the same bytes of `bundle.src` and `bundle.files`; the 25 first tri
 the 15 others refused stay refused, and one second try now fits. The slowest selection took 1.0 s. Found while building: section 43's "never the last"
 is not a separate rule (leaving out the last leaves no seed, which is refused), so there is none.
 
+**A limit of step 2, found by a test that failed:** it looks one name ahead. Two heavy names of one file each save little alone, so a light name
+elsewhere can go first; a fixture (`double`, and two names of another file) was refused though leaving out those two would have fitted. It did not
+happen in the 25.
+
 **The run** (`spike/r6/build18.sh`, `run14/cases.txt`): each of the 25 refused first requests, as it was written, built once, by the narrowing
 builder, in a scratch company made as in R-15. No writer. The model, compiler, audit, forge, workers and agent are R-15's.
 
