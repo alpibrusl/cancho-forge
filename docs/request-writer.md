@@ -765,3 +765,11 @@ workers are unchanged.
   the pilot's `cancho-agent`. Only the four items above differ from R-14.
 * If the benchmark passes, the request writer is built into Forge (section 32's decision, unchanged). If it fails, the numbers are
   recorded and the person decides.
+
+**Measured before the run, without a model** (cancho-build `--select-only` from `r15-builder` on R-14's tools 69 checkout and its two
+requests): item 3 does not make tools 69 fit. The request with backticks selects 573,589 bytes before and after (its names come from the
+backtick spans of its prose; a fenced block has none); the one without, 748,578 before and 744,803 after, and still 740,518 with all three
+fenced blocks removed: its prose names the rest. So the expectation, written here before the run, is that tools 69 is refused again for its
+size unless the writer writes a narrower request; item 3 is kept because it is the rule section 34 named, and the rule of the benchmark is
+not changed for it. Item 1, checked by hand with the stand-in agent on gateway 68's base and its dictated test: the note names line 137,
+`bytes.find(buf[0..n], "\r\nAllow: GET\r\n") > 0`, the second of its four assertions and the wrong one.
