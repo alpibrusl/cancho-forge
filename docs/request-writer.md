@@ -729,3 +729,39 @@ From section 33's files, each small:
 4. **The builder is told which files each test set compiles** (gateway 71), so a unit test is not put in a set that cannot see its
    import.
 5. **Gateway #37's patch**: whether it becomes a pull request to the gateway is the person's decision.
+
+## 35. R-15: section 34's first four, and the run *(designed before the run, 2026-12-02)*
+
+The person chose section 34's items 1 to 4 as the next design (2026-12-02), item 1 as a probe in the builder (not a compiler change) and
+item 3 on the builder's side (not a change to the writer's prompt). Item 5 is done: gateway #37's patch was proposed and merged
+(alpibrusl/cancho-gateway#74). All four are in cancho-code's builder (`cancho-build --repo`, docs/repo-patch.md); the writer, Forge and its
+workers are unchanged.
+
+1. **Which assertion failed** (a probe): when a test the change wrote or changed traps, the builder runs that test again cut after its
+   first, second, ... assertion, and the next attempt's feedback names the first assertion that traps, with its line. Nothing is refused
+   by it; a test it cannot cut says nothing. Measured need: gateway 68, eight attempts on a dictated assertion no attempt was told about.
+2. **An error under its own file**: a compiler error the test run prints mid-line inside another set's output is kept from its path, with
+   the work directory removed, under a header of its file. Measured need: gateway 71's feedback filed `tests/accesslog_test.cho`'s error
+   under `== test jwt`.
+3. **Quoted current code does not select**: a name that appears only in a fenced block the request introduces as the code today (a
+   paragraph starting `Today` or `Before`) does not add its declaration to the selection; a name also used anywhere else still does.
+   Measured need: tools 69, 573,589 and 748,578 bytes against a limit of 400,000.
+4. **Which files each test set compiles**: for a project, the task lists each `[[test]]` set with the files it compiles, so a test is put
+   where its imports are seen. Measured need: gateway 71's unit test importing `gateway.shared` in the `accesslog` set.
+
+**R-15**, fixed here before the run:
+
+* **The benchmark**: `set.tsv`, the same nine issues and bases, two builds each, section 26's rule unchanged: an issue is done when one of
+  its builds is done (accepted and passing its hand check), wrong when any accepted build is wrong; issue 57 as section 20 says; **the
+  benchmark passes with at least six of nine done, none wrong, and no refusal the writer's fault.** Section 30's two readings (gateway 66
+  by the issue, gateway 71 by behaviour) apply again where the same shapes recur, and are reported both ways. A refusal stopped by the
+  network before any request was written is run again alone, as in R-14, and reported both ways.
+* **What each item did** is reported from the files, as section 33 did: whether the probe ran and what it named (gateway 68), whether an
+  error was filed under its own file, the selection sizes (tools 69), and whether a test was put in a set that cannot see its import
+  (gateway 71). An item that did not fire is reported as not used, not as a success.
+* **The live lane** as in R-14 (`live.tsv`, not scored), for comparison.
+* **The binaries**, built before the run at the compiler d44389e2: Forge and its workers as in R-14 (main after #163), the request writer
+  `spike/r6/ask` as in R-14, and `cancho-build` from cancho-code's `r15-builder` (named by commit in `spike/r6/run10/binaries.txt`), with
+  the pilot's `cancho-agent`. Only the four items above differ from R-14.
+* If the benchmark passes, the request writer is built into Forge (section 32's decision, unchanged). If it fails, the numbers are
+  recorded and the person decides.
