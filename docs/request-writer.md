@@ -949,3 +949,8 @@ Not changed: the fallback to words, which a request from a person with no backti
   (R-16: 7 of 11), how many are read word by word (R-16: 3 of 11, all refused), and how many writes end refused (R-16: 4 of 27). Numbers,
   not a pass: with 11 second tries a difference of one or two is not evidence. The word-by-word count is the direct test of item 1.
 * **Not tested by R-17**: whether a narrower request is still a right one. Only a benchmark with builds tests that.
+
+**Built and replayed before R-17** (2026-12-02; cancho-code `r17-refusal`, `run13/binaries.txt`, `run13/replay.tsv`): all 62 selections of
+R-14 to R-16 (the 25 refused tries and the 37 that fit) keep their size and verdict; the message differs. The word-by-word functions are
+mostly common words (`line`, `tool`, `text`), as item 4 of the causes says, though the one to change is often among them. The retry text
+of `run.sh` is changed as item 4 of the change says. R-17 is three passes of `run.sh` with `NOBUILD=1`, as section 38, into `run13/`.

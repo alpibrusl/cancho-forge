@@ -164,7 +164,7 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
     [ $try = 2 ] && { first="REQUEST-unfit"; break; }
     mkdir -p "$d/ask2"
     { cat "$d/ask/prompt.txt"; printf '\n=== YOUR FIRST ANSWER ===\n'; cat "$d/ask/reply.txt"; printf '\n=== THE BUILDER'"'"'S CHECK OF IT (the builder refused it before any build) ===\n'; grep '^\[CHANGE_ERROR\]' "$s/out" | head -3
-      printf '\nWrite the request again so that the builder'"'"'s selection fits. The check above lists what each name between backticks selects alone: keep between backticks only the function to change, its file and the test file to imitate, write every other name without backticks, and put code in a fenced block, not in single backticks. Answer in the same form, REQUEST or DECLINE, and nothing else.\n'; } > "$d/ask2/prompt.txt"
+      printf '\nWrite the request again so that the builder'"'"'s selection fits. The check above says what the selection loses without each name between backticks, or, when no name between backticks was a declaration or a file, that every word was read. Keep between backticks the function to change (at least one, always), its file and the test file to imitate; drop the backticks of the names that save the most and that the change does not need shown; a name that saves nothing does not matter. Put code in a fenced block, not in single backticks. Answer in the same form, REQUEST or DECLINE, and nothing else.\n'; } > "$d/ask2/prompt.txt"
     try=2
   done
   # R-10 (section 20): a decline that names the options a person must choose between gets the person's choice (spike/r6/choices/<id>.txt,
