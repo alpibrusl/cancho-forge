@@ -1049,3 +1049,20 @@ to be committed before the run: at least 18 of 25 builds accepted and done by th
 at least one each; and no final failure that is `item-not-shown` or `bundle-too-large`. Expected cost, at R-14 and R-15's $0.02 to $0.17 a build:
 about $1.50, stopped at $4. A pass on these says the shown code is enough; only fresh issues say it generalises, so a writer run on issues not in this
 set is what would follow before anything is claimed for the pilot.
+
+## 44. R-18's rule *(committed before the run, 2026-12-02)*
+
+The builder of section 43 is built (cancho-code branch `r18-narrow`, `selection.narrower`). Replayed on the selections of R-14 to R-17: the 58 tries
+that fit are the same bytes of `bundle.src` and `bundle.files`; the 25 first tries refused with a name are narrowed to the oracle's size and names;
+the 15 others refused stay refused, and one second try now fits. The slowest selection took 1.0 s. Found while building: section 43's "never the last"
+is not a separate rule (leaving out the last leaves no seed, which is refused), so there is none.
+
+**The run** (`spike/r6/build18.sh`, `run14/cases.txt`): each of the 25 refused first requests, as it was written, built once, by the narrowing
+builder, in a scratch company made as in R-15. No writer. The model, compiler, audit, forge, workers and agent are R-15's.
+
+**The pass rule**, all of: at least **18 of 25** accepted and done (the hand check passes; for gateway 71, whose hand unit test is not
+comparable, the hand e2e test passes on the built tree, as in R-11); **none wrong** (accepted, and the behaviour the issue asks for is not
+there by the hand check or, where the hand check is not comparable to what the request asks, by a reading, labelled as the assistant's);
+each of tools 67, 68, 69 and 70 done **at least once**; and **no** build that ends refused with `item-not-shown` or `bundle-too-large` as its last
+error. Ceiling $4. What a failure says is not decided here beyond this: a build that ended for want of shown code is the narrowing's fault; one
+that ended otherwise is compared with the issue's builds in R-14 and R-15.
