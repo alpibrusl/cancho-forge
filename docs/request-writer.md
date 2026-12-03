@@ -1284,7 +1284,7 @@ Section 49 left gateway 03 without a request: the reply was cut at 16,000 output
 **What was measured** (`run16/calls.tsv`; three calls on gateway 03's prompt and one on a short prompt, about $0.08).
 
 * **The bound is spent on thinking, not on the request.** The eleven requests of R-19 are 2,581 to 6,211 bytes of text, and their calls
-  used 2,823 to 11,853 output tokens: the text is a quarter to a half of what is counted, at roughly four bytes a token. The model thinks before it writes, and the worker
+  used 2,823 to 11,853 output tokens: the text is an eighth to a third of what is counted, at roughly four bytes a token. The model thinks before it writes, and the worker
   (`spike/r6/ask.cho`) sets neither `thinking` nor `effort`, so the thinking counts against `max_tokens` and is the model's to size.
 * **Gateway 03 is not a longer request.** The same prompt asked again gave a request of 6,281 bytes for 9,820 output tokens
   (`run16/gateway-03.second-draw.reply.txt`; not built). The first call was the same input and ran to the bound. One draw of thirteen
