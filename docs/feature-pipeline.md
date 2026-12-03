@@ -164,3 +164,47 @@ the builder: that is the next thing to do, and it needs no board.
    (run an image once: proposed yes; write the card: proposed no, until the board has a way back).
 3. Which role is built first. The proposal: **Cut**, measured on this example, because everything after
    it depends on its issues and it can be measured with what exists.
+
+## 8. The first measure: the twelve host steps put to the builder *(designed 2026-12-03; the set and the rule fixed here, before the run; `spike/feature/`)*
+
+**What is run.** The twelve steps of cancho-os `docs/wifi.md` that need no board, each as one request to
+the builder as it is on cancho-code main, model `claude-haiku-5-5`, one build of at most four attempts a
+step, in the order 1 to 12, a ceiling of $6.
+
+**What had to be decided to run it at all**, each a finding about the roles and not about Wi-Fi:
+
+* **The builder cannot work in cancho-os.** Its gate compiles every source file of a repository together
+  and runs every test against them. cancho-os is a kernel: its files build only for the board, each test
+  names its own sources, and the commands that do so are lines of a CI file. A company needs the
+  repository to say how a part of it is built and judged, and this one says it only to a person. So the
+  steps are built in a **staging repository**: `src/` and `tests/` holding one small pure module of
+  cancho-os (`boot.cho`, as the pattern) and what the steps add. Moving the result into cancho-os is a
+  change of its own, by hand, and is not measured here.
+* **The pinned compiler is older than cancho-os** (editions to 12; the kernel's hardware modules are 13
+  and 14). The pure modules need neither, so they are written at edition 12.
+* **The steps of `wifi.md` were not requests.** A row of a table ("the arguments of CMD52 and CMD53") is
+  what a designer writes. What the builder needs is the functions' names and signatures, the rule for
+  every input including the wrong ones, and examples. Writing that for twelve steps took longer than the
+  design did, and it is where the knowledge of the formats is put down: role 5 (Cut) is two roles, one
+  that orders the work and one that **specifies** each piece. The writer is not used: the specified step
+  is the request.
+* **The judge had to exist before the build.** `spike/feature/wifi/oracle.py` is a second implementation
+  of every step, in Python, written from the formats and not from any cancho (there is none). It makes
+  each step's examples: about a third are shown in the request, the rest are a test the builder never
+  sees (`proofs/`). The held-out tests were compiled against empty functions of the specified signatures
+  before the run: all twelve compile and all twelve fail there.
+
+**The rule.**
+
+* A step is **done** when its build is accepted and its held-out test passes on the result. **Wrong**
+  when the build is accepted and the held-out test fails, a held-out test that no longer compiles because
+  the build changed a signature included. A held-out test that fails for a fault of the harness is
+  corrected and judged again, and said.
+* **The run passes with at least eight of twelve done and none wrong.**
+* A step that is not built does not stop the ones after it: later steps of the same module add their
+  functions to the file if it is there and make it if it is not.
+
+**What it cannot show.** That the formats are right: the oracle and the requests were written by the same
+session from the same reading of the sources, so a format misread is in both, passes, and is found on
+the board. That the modules fit the kernel. Anything about the roles before Cut, which were played by a
+larger model and are not measured at all.
