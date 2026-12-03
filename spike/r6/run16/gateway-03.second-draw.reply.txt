@@ -1,0 +1,149 @@
+REQUEST
+title: proxy 405 route.method carries an Allow header naming the matching methods
+kind: bug
+---
+Add the `Allow` header to the proxy listener's `405 route.method` refusal, listing the methods of the routes that match the request's host and path (issue 03, the whole of it as one slice).
+
+Today: the proxy's 405 comes from route selection in `head_ready` (src/proxy.cho). Its refusal goes through `refuse_as` (src/slots.cho), which calls `response_challenge` (src/problem.cho). That response has no `Allow` header. The only 405 that gets one is the admin listener's, and it is hard-wired:
+
+```
+    if status == 405 && bytes.equal(rule, "admin.method") {
+        // RFC 9110 15.5.6: a 405 MUST carry Allow. The admin listener serves GET only, so the value is fixed.
+        k = out.put(out, k, "\r\nAllow: GET");
+    }
+```
+
+The gateway does know the set. `select` in src/route.cho (pass 1 finds the host's route set, pass 2 matches prefixes) answers `0 - 4` (route.method) when a path matches some route but no route allows the method. Each route's method bitmask is the third field of its line: GET 1, HEAD 2, POST 4, PUT 8, DELETE 16, PATCH 32, OPTIONS 64. `route.select` already reads it with `number(bytes.field(line, 9, 3))`.
+
+Facts the builder cannot find alone:
+- `route.select` has a `host_name` check, `path_ok`, a host pass (`named`) and a segment-boundary `prefix_matches`. Reuse them; do not change them.
+- The client slot has field 44 unused. `session_begin` clears fields 40 to 47 for each accepted client, so the field is 0 at the start of every request.
+- `response_challenge` is called from `refuse_as` only in this part of the proxy. Its existing signature must stay, because other callers can't be seen from here.
+
+Exactly what to change:
+
+1. src/route.cho: add a function after `select`:
+
+```
+pub fn allow_mask[&h, &p](host: &h [byte], path: &p [byte]) -> [] int {
+    let name = host_name(host);
+    if len(name) == 0 {
+        return 0;
+    }
+    let blob = routes_table.blob();
+    var named = false;
+    var at = 0;
+    while at < len(blob) {
+        let end = line_end(blob, at);
+        let h = bytes.field(blob[at..end], 9, 1);
+        if !bytes.equal(h, "*") && equal_lower(name, h) {
+            named = true;
+        }
+        at = end + 1;
+    }
+    var mask = 0;
+    at = 0;
+    while at < len(blob) {
+        let end = line_end(blob, at);
+        let line = blob[at..end];
+        let h = bytes.field(line, 9, 1);
+        var in_set = false;
+        if named {
+            in_set = !bytes.equal(h, "*") && equal_lower(name, h);
+        } else {
+            in_set = bytes.equal(h, "*");
+        }
+        if in_set && prefix_matches(path, bytes.field(line, 9, 2)) {
+            mask = mask | number(bytes.field(line, 9, 3));
+        }
+        at = end + 1;
+    }
+    return mask;
+}
+```
+
+2. src/proxy.cho, in `head_ready`: directly after `let sel = route.select(...)` and before the `if sel < 0 {` block, add:
+
+```
+    if sel == 0 - 4 {
+        st[p + 44] = route.allow_mask(http.header(view, tb, "host"), http.path(view, tb));
+    }
+```
+
+3. src/problem.cho: move the body of `response_challenge` into a new function `response_full`, which has one more parameter `allow: int` (a method bitmask, 0 for none). `response_challenge` keeps its exact signature and answers `response_full(out, status, rule, id, retry, challenge, 0)`. In `response_full`, after the `admin.method` block, add:
+
+```
+    if status == 405 && bytes.equal(rule, "route.method") && allow > 0 {
+        k = out.put(out, k, "\r\nAllow: ");
+        k = allow_list(out, k, allow);
+    }
+```
+
+Add two helpers to the same file:
+
+```
+fn allow_name[&o, &s](out: &!o [byte], at: int, sep: int, name: &s [byte]) -> [] int {
+    var k = at;
+    if sep > 0 {
+        k = out.put(out, k, ", ");
+    }
+    return out.put(out, k, name);
+}
+
+fn allow_list[&o](out: &!o [byte], at: int, mask: int) -> [] int {
+    var k = at;
+    var n = 0;
+    if mask / 1 % 2 == 1 {
+        k = allow_name(out, k, n, "GET");
+        n = n + 1;
+    }
+    if mask / 2 % 2 == 1 {
+        k = allow_name(out, k, n, "HEAD");
+        n = n + 1;
+    }
+    if mask / 4 % 2 == 1 {
+        k = allow_name(out, k, n, "POST");
+        n = n + 1;
+    }
+    if mask / 8 % 2 == 1 {
+        k = allow_name(out, k, n, "PUT");
+        n = n + 1;
+    }
+    if mask / 16 % 2 == 1 {
+        k = allow_name(out, k, n, "DELETE");
+        n = n + 1;
+    }
+    if mask / 32 % 2 == 1 {
+        k = allow_name(out, k, n, "PATCH");
+        n = n + 1;
+    }
+    if mask / 64 % 2 == 1 {
+        k = allow_name(out, k, n, "OPTIONS");
+        n = n + 1;
+    }
+    return k;
+}
+```
+
+4. src/slots.cho, in `refuse_as`: change the call to `problem.response_challenge(...)` so that it calls `problem.response_full(...)` with the same arguments and one more, `st[p + 44]`, last. Nothing else in `refuse_as` changes.
+
+Each method is named once and each name is written once, so the list has no repeats. The order does not matter.
+
+What must not change:
+- The `admin.method` 405 and its `Allow: GET`.
+- The 404 `route.none` response, and every other refusal's bytes.
+- The result of `route.select` for every request.
+- The `Content-Length` and body of every response. Only the `Allow` header is added, on a `route.method` 405.
+- Every file other than those four, and every existing test.
+
+The test to add: tests/e2e/route_method_allow_test.py, imitating tests/e2e/admin_loopback_test.py for the imports, the `main()` and the exit code. Read `Gateway.__init__` and the case in `T.refusals` in tests/proxy_test.py to see how the helper writes the deployment's routes, and configure a route with `path_prefix = "/static"` and `methods = ["GET", "HEAD"]` on the upstream the helper uses.
+
+It starts that gateway and checks two things:
+- `DELETE /static/a HTTP/1.1` with `Host: a` gets status 405 whose body has rule `route.method`, and exactly one `Allow` header, whose methods are GET and HEAD (order irrelevant).
+- `GET /nothing HTTP/1.1` gets 404 `route.none` with no `Allow` header.
+
+Before the change the first case has no `Allow` header and fails.
+
+Out of scope: nothing else in the issue. The two-routes-sharing-a-prefix case is a configuration the same code already handles, and it needs no separate change in this slice.
+
+DECLINE is not needed.

@@ -143,13 +143,19 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
   [ -n "${DRY:-}" ] && { printf '%s\t%s\tdry\t%s bytes, named: %s\n' "$repo" "$issue" "$(wc -c < "$d/ask/prompt.txt" | tr -d ' ')" "$(tr '\n' ' ' < "$d/named.txt")"; continue; }
   # R-8 (docs/request-writer.md section 14): the writer, then the builder's own selection check of its request (cancho-build --select-only,
   # framed as Forge frames a change); a request the check refuses goes back to the writer once, with the refusal, for one narrower try
-  try=1; wusd=0; selnote=-; round2=
+  try=1; wusd=0; selnote=-; round2=; BOUND=${MAX_TOKENS:-16000}; bound=$BOUND
   while :; do
   while :; do
     a=$d/ask; [ $try = 2 ] && a=$d/ask2
-    printf '{"contract":"forge-worker/1","verb":"execute","request_id":"r-%s","task":{"id":"t-%s","type":"repo.review","input":{}},"grants":{"execution_dir":"%s","review":{"key_file":"%s","host":"api.anthropic.com","model":"claude-haiku-5-5","max_tokens":16000,"max_diff_bytes":65536}},"limits":{"timeout_ms":300000}}' \
-      "$id" "$id" "$a" "$key" | "$ask" > "$a/answer.json" 2> "$a/err"
+    printf '{"contract":"forge-worker/1","verb":"execute","request_id":"r-%s","task":{"id":"t-%s","type":"repo.review","input":{}},"grants":{"execution_dir":"%s","review":{"key_file":"%s","host":"api.anthropic.com","model":"claude-haiku-5-5","max_tokens":%s,"max_diff_bytes":65536}},"limits":{"timeout_ms":300000}}' \
+      "$id" "$id" "$a" "$key" "$bound" | "$ask" > "$a/answer.json" 2> "$a/err"
     u=$(spent "$a/usage.jsonl"); wusd=$(awk "BEGIN{printf \"%.6f\", $wusd + $u}"); total=$(awk "BEGIN{printf \"%.6f\", $total + $u}")
+    # R-19 (docs/request-writer.md section 50): a reply cut at the bound is asked again once with the bound doubled. The model thinks before
+    # it writes and the thinking counts against the bound; the cut call is paid for and its usage kept (usage.cut.jsonl)
+    if [ "$bound" = "$BOUND" ] && grep -q 'the reply was cut at max_tokens' "$a/answer.json"; then
+      mv "$a/answer.json" "$a/answer.cut.json"; mv "$a/usage.jsonl" "$a/usage.cut.jsonl"; bound=$((BOUND * 2)); continue
+    fi
+    bound=$BOUND
     first=$(head -1 "$a/reply.txt" 2> /dev/null)
     case "$first" in REQUEST*) ;; *) break ;; esac
     title=$(sed -n 's/^title: //p' "$a/reply.txt" | head -1 | cut -c1-120)
