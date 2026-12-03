@@ -1103,3 +1103,41 @@ the writing of a selection into one function, with the 25 narrowings and the 58 
 1. **Merge cancho-code #139 and #141**, if the person agrees. #140 is independent, and weaker now: the message reaches only what is still refused.
 2. **Name the file when widening** (`--touch PATH:NAME`), so that a retry after `item-not-shown` adds the file's functions, not all of that name.
 3. **A run on issues outside this set**, writer and builder, before the pilot is told the size refusals are gone.
+
+## 47. A retry is shown the function alone *(2026-12-02; cancho-code `r19-widen`; `spike/r6/run14/widen.py`, `rewiden.py`)*
+
+Section 46's item 2, built. The readings here are the assistant's, not a person's.
+
+**What was wrong.** A change to a function whose body was not shown is refused as `item-not-shown`, and the refusal says the function "is shown in the next attempt". The builder added the function's bare name to the names of `--touch` and selected again. A name is not a function: `tool`, `built`, `main` and `body` are declared in many files of cancho-tools, every one became a seed, and every seed brought its near step. When that did not fit, the selection stayed as it was, and nothing said so. In R-18 four builds had a first attempt refused this way (tools 68 and 69 of R-16's third run, tools 67 of R-17's first, tools 69 of R-17's third), and in all four the second attempt was shown the same code. They were accepted in the end, on attempts two to four, by the model sending less.
+
+**Section 46's proposal was not enough.** It said: name the file. Measured before anything was built, with the selector's oracle (`widen.py`, limit 400,000):
+
+| build | first selection | by name: declarations, bytes narrowed | by file and name: declarations, bytes, narrowed | by file and name, nothing near them |
+|---|---|---|---|---|
+| R-16.3 tools 68 | 330,999 | 39, 432,839 | 5, 492,877, 423,629 | 343,420 |
+| R-16.3 tools 69 | 377,896 | 54, 436,552 | 8, 526,212, 404,140 | 383,478 |
+| R-17.1 tools 67 | 267,005 | 55, 471,157 | 6, 523,519, 445,483 | 286,379 |
+| R-17.3 tools 69 | 311,297 | 70, 569,423 | 10, 551,598, 477,357 | 348,639 |
+
+Naming the file takes 39 to 70 declarations down to 5 to 10, and still none of the four fits, narrowed or not: the near step of five functions is what costs. Shown alone, all four fit.
+
+**The rule.** After `item-not-shown`, each function the refusal names is added as `PATH:NAME`, and a declaration added so is shown in full **with no near step**: it is not a seed. The reason it may be alone: the model has already written a change to it, so what it asked for is that body, not its neighbours. If the selection with them is still over the limit, the selection is kept, the run says `[CHANGE_SELECTION]<TAB>kept`, and the feedback ends: "Those functions are still not shown: with them the code is over the limit. Send only the items you change, and none whose body says `// body not shown`." The names of `--touch` on the command line are unchanged.
+
+**Measured with the builder itself** (`rewiden.py`: R-18's four first selections again, the first reply a stand-in that sends back the same functions R-18's model did, no model called):
+
+| build | builder | first selection | second selection | of the refused functions, shown in the second |
+|---|---|---|---|---|
+| R-16.3 tools 68 | before (ce300b8) | 330,999 | none | 0 of 5 |
+| R-16.3 tools 68 | after | 330,999 | 333,104 | 5 of 5 |
+| R-16.3 tools 69 | before | 377,896 | none | 0 of 8 |
+| R-16.3 tools 69 | after | 377,896 | 381,070 | 8 of 8 |
+| R-17.1 tools 67 | before | 267,005 | none | 0 of 6 |
+| R-17.1 tools 67 | after | 267,005 | 268,993 | 6 of 6 |
+| R-17.3 tools 69 | before | 311,297 | none | 0 of 10 |
+| R-17.3 tools 69 | after | 311,297 | 319,808 | 10 of 10 |
+
+The stand-in's first attempt was refused for the same functions as R-18's in all eight runs. The builder's second selections are 10,000 to 30,000 bytes under the oracle's last column: the oracle added the functions to the first selection as it stood, the builder selects again and narrows again. The oracle was the estimate; these are the numbers.
+
+**Checked.** cancho-code's gate with a new section (two functions of one name in two files: the refused one shown, the other and its neighbours not; with a `--select-from` list; a function too big to add: the selection kept, said, the model told); 8 new mutants, and with the `narrow`, `never-widened` and `blind` ones 27 run, all red (the other 139 left to CI); the 99 first selections of R-14 to R-17 replayed with the same bytes as before.
+
+**What this does not show.** No model was called. That a model shown the functions changes them rightly, and that builds take fewer attempts, is not measured: R-18's four were accepted without this. A function too big to add is still not shown, and only told. Section 46's item 3, a run on issues outside this set, stands.
