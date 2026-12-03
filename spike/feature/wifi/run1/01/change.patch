@@ -1,0 +1,172 @@
+diff -ruN base/src/sdio.cho tree/src/sdio.cho
+--- base/src/sdio.cho	1970-01-01 01:00:00
++++ tree/src/sdio.cho	2026-12-03 22:16:33
+@@ -0,0 +1,68 @@
++edition 7;
++
++module sdio;
++
++// sdio.cho -- the 32-bit arguments of the two SDIO commands, CMD52 (one byte) and CMD53 (many), and what a
++// card's answer means. Numbers in, numbers out: no capability, no import. No function traps on any input; an
++// argument outside its range is answered with -1.
++
++// 2 to the power k, for k from 0 to 31.
++fn pow2(k: int) -> [] int {
++    var p = 1;
++    var i = 0;
++    while i < k {
++        p = p * 2;
++        i = i + 1;
++    }
++    return p;
++}
++
++// Bit k of x, for x from 0 to 255.
++fn bit(x: int, k: int) -> [] int {
++    return x / pow2(k) % 2;
++}
++
++// The argument of CMD52: bit 31 write, bits 30 to 28 the function, bits 25 to 9 the address, bits 7 to 0 the byte.
++pub fn cmd52(write: bool, func: int, addr: int, data: int) -> [] int {
++    if func < 0 || func > 7 || addr < 0 || addr > 131071 || data < 0 || data > 255 {
++        return 0 - 1;
++    }
++    var w = 0;
++    if write {
++        w = 1;
++    }
++    return w * pow2(31) + func * pow2(28) + addr * pow2(9) + data;
++}
++
++// The argument of CMD53: bit 31 write, bits 30 to 28 the function, bit 27 block, bit 26 incr, bits 25 to 9 the
++// address, bits 8 to 0 the count.
++pub fn cmd53(write: bool, func: int, block: bool, incr: bool, addr: int, count: int) -> [] int {
++    if func < 0 || func > 7 || addr < 0 || addr > 131071 || count < 0 || count > 511 {
++        return 0 - 1;
++    }
++    var w = 0;
++    if write {
++        w = 1;
++    }
++    var b = 0;
++    if block {
++        b = 1;
++    }
++    var c = 0;
++    if incr {
++        c = 1;
++    }
++    return w * pow2(31) + func * pow2(28) + b * pow2(27) + c * pow2(26) + addr * pow2(9) + count;
++}
++
++// The card's answer to either command: -1 if any of the bits 0xcf00 is set, otherwise the low byte.
++// The answer is first reduced to 16 bits, so no input traps and a negative answer is read in two's complement.
++pub fn r5_data(resp: int) -> [] int {
++    let r = (resp % 65536 + 65536) % 65536;
++    let hi = r / 256;
++    let low = r % 256;
++    if bit(hi, 0) + bit(hi, 1) + bit(hi, 2) + bit(hi, 3) + bit(hi, 6) + bit(hi, 7) > 0 {
++        return 0 - 1;
++    }
++    return low;
++}
+diff -ruN base/tests/sdio_step1_test.cho tree/tests/sdio_step1_test.cho
+--- base/tests/sdio_step1_test.cho	1970-01-01 01:00:00
++++ tree/tests/sdio_step1_test.cho	2026-12-03 22:16:33
+@@ -0,0 +1,96 @@
++edition 7;
++
++import std.test;
++import sdio;
++
++// `sdio` with numbers only: the arguments of CMD52 and CMD53, and what a card's answer means.
++
++fn nib(c: int) -> [] int {
++    if c >= 97 {
++        return c - 87;
++    }
++    return c - 48;
++}
++
++// the n bytes of buf from `at` are the bytes `want` spells in lower-case hex
++fn same[&b, &w](buf: &b [byte], at: int, n: int, want: &w [byte]) -> [] bool {
++    if len(want) != n * 2 {
++        return false;
++    }
++    var i = 0;
++    while i < n {
++        if int_of(buf[at + i]) != nib(int_of(want[2 * i])) * 16 + nib(int_of(want[2 * i + 1])) {
++            return false;
++        }
++        i = i + 1;
++    }
++    return true;
++}
++
++// buf's first bytes become the bytes `hex` spells; answers how many
++fn unhex[&b, &w](buf: &!b [byte], hex: &w [byte]) -> [] int {
++    var i = 0;
++    while i * 2 < len(hex) {
++        buf[i] = byte_of(nib(int_of(hex[2 * i])) * 16 + nib(int_of(hex[2 * i + 1])));
++        i = i + 1;
++    }
++    return i;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let b = alloc_slice[r](2048, byte_of(0));
++        let o = alloc_slice[r](2048, byte_of(0));
++        let m = alloc_slice[r](8, 0);
++        test.assert(sdio.cmd52(true, 0, 7, 2) == 0x80000e02);
++        test.assert(sdio.cmd52(true, 0, 0, 0x100) == 0 - 1);
++        test.assert(sdio.cmd52(false, 2, 0x111, 0) == 0x20022200);
++        test.assert(sdio.cmd53(false, 1, false, true, 0x8000, 4) == 0x15000004);
++        test.assert(sdio.cmd53(false, 2, false, false, 0, 12) == 0x2000000c);
++        test.assert(sdio.r5_data(0x8000) == 0 - 1);
++        test.assert(sdio.r5_data(0x4000) == 0 - 1);
++        test.assert(sdio.r5_data(255) == 255);
++        test.assert(sdio.r5_data(0x10ff) == 255);
++        test.assert(sdio.r5_data(0x800) == 0 - 1);
++        test.assert(sdio.r5_data(0x200) == 0 - 1);
++        test.assert(sdio.r5_data(0) == 0);
++    }
++    return 0;
++}
++
++fn test_cmd52_range_edges() -> [] int {
++    test.assert(sdio.cmd52(false, 0, 0x1ffff, 255) == 0x3fffeff);
++    test.assert(sdio.cmd52(false, 7, 0, 0) == 0x70000000);
++    test.assert(sdio.cmd52(false, 0, 0x20000, 0) == 0 - 1);
++    test.assert(sdio.cmd52(false, 8, 0, 0) == 0 - 1);
++    test.assert(sdio.cmd52(false, 0 - 1, 0, 0) == 0 - 1);
++    test.assert(sdio.cmd52(true, 0, 0, 0 - 1) == 0 - 1);
++    test.assert(sdio.cmd52(true, 0, 0, 256) == 0 - 1);
++    return 0;
++}
++
++fn test_cmd53_range_edges() -> [] int {
++    test.assert(sdio.cmd53(true, 0, true, false, 0, 511) == 0x880001ff);
++    test.assert(sdio.cmd53(false, 0, false, false, 0, 512) == 0 - 1);
++    test.assert(sdio.cmd53(false, 0, false, false, 0x20000, 1) == 0 - 1);
++    test.assert(sdio.cmd53(false, 8, false, false, 0, 1) == 0 - 1);
++    return 0;
++}
++
++fn test_r5_answers_outside_the_error_bits() -> [] int {
++    test.assert(sdio.r5_data(0x1000) == 0);
++    test.assert(sdio.r5_data(0x2000) == 0);
++    test.assert(sdio.r5_data(0x4a) == 74);
++    test.assert(sdio.r5_data(0x0100) == 0 - 1);
++    return 0;
++}
++
++fn test_hex_helpers_round_trip() -> [] int {
++    region r {
++        let buf = alloc_slice[r](8, byte_of(0));
++        test.assert_eq(unhex(buf, "80000e02"), 4);
++        test.assert(same(buf, 0, 4, "80000e02"));
++        test.assert(!same(buf, 0, 4, "80000e03"));
++    }
++    return 0;
++}

@@ -449,7 +449,7 @@ def s8(rnd):
               event_frame(12, 0, 8, 0, 0, 0x886d), event_frame(5, 0, 3, 0, 0)[:72], event_frame(1, 0, 0, 3, 4)]
     for fr in frames:
         st, f = event_read(fr)
-        fr2 = fr[:200]
+        fr2 = fr[:96 if FIX else 200]
         c = [load(fr2), "m[0] = 77;", A(call("wl_frame.event_read", "b", 0, len(fr2), "m"), st)]
         c.append(T(" && ".join("m[%d] == %s" % (i, lit(v)) for i, v in enumerate(f))) if st == 1 else T("m[0] == 77"))
         cs.append(c)
@@ -643,6 +643,8 @@ def s12(rnd):
 def body(cases): return FRAME % "\n".join("        " + s for c in cases for s in c)
 
 def main(out):
+    global STEPS
+    if FIX: STEPS = [(n, m, t, x.replace(SEVEN_WAS, SEVEN_IS), f) for n, m, t, x, f in STEPS]
     os.makedirs(out + "/issues", exist_ok=True); os.makedirs(out + "/proofs", exist_ok=True)
     for n, module, title, text, fn in STEPS:
         cases = fn(None)
@@ -662,4 +664,9 @@ def main(out):
         open("%s/proofs/%s_proof%02d_test.cho" % (out, module, n), "w").write("import std.test;\nimport %s;\n\n%s\n%s" % (module, HELPERS, "\n".join(fns)))
         print("%2d %-9s shown %2d held %2d  %s" % (n, module, len(shown), len(held), title))
 
+# The set as first run is `main(out)`. `oracle.py <out> fix` is the set of the second run (docs/feature-pipeline.md, section 9): step 7 says
+# which bytes are not looked at, and no example of step 8 is over 96 bytes. Nothing else differs, the split of shown and held included.
+SEVEN_WAS = "* `data_start`: the `n` bytes at `frame[at]` begin with those four bytes. The answer is"
+SEVEN_IS = "* `data_start`: the `n` bytes at `frame[at]` begin with four such bytes. Only the fourth is looked at: the first three are not\n  examined, whatever they hold (the version byte also carries flags in its low half). The answer is"
+FIX = len(sys.argv) > 2 and sys.argv[2] == "fix"
 main(sys.argv[1])

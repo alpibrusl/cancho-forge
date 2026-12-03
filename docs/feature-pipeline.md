@@ -208,3 +208,47 @@ step, in the order 1 to 12, a ceiling of $6.
 session from the same reading of the sources, so a format misread is in both, passes, and is found on
 the board. That the modules fit the kernel. Anything about the roles before Cut, which were played by a
 larger model and are not measured at all.
+
+## 9. The run, read against the rule *(run 2026-12-03; evidence `spike/feature/wifi/run1/`; the reading is the session's, not a person's)*
+
+**It fails the rule: ten of twelve done, one wrong, one not built.** Eight were needed and ten were done,
+but the rule also says none wrong, and step 7 is wrong.
+
+| step | build | attempts | held-out test |
+|---|---|---|---|
+| 1 | accepted | 3 | passes |
+| 2, 3, 4, 5, 6, 9, 10, 11, 12 | accepted | 1 each | passes |
+| 7 | accepted | 1 | **fails** |
+| 8 | refused (`tests-failed`, four times) | 4 | not run |
+
+Twenty builder calls, 443,945 tokens in and 212,901 out: $0.15 by input and output alone (the column of
+`results.tsv`), $0.16 with the cache's writes and reads counted at 1.25 and 0.1 of the input price. Step 1
+was run alone first to check the harness and the other eleven after it, into the same staging repository;
+no harness fault was found and nothing was judged twice.
+
+**Step 7: the request left an input without an answer, and the two readings differ.** The request said
+the bytes "begin with those four bytes" (a version byte 0x20, a priority, an interface, a count) and gave
+the answer by the fourth. The builder also refused any frame whose first byte is not 0x20. The held-out
+test has a frame that begins 0x21, which a real firmware sends (the low half of that byte is flags), and
+expects it read. The request never said the first three bytes are not examined; the builder guarded what
+it was told was always so. With that one case taken out, the held-out test passes on the build (checked
+after the run, not a second judgement: the step stays wrong). This is what the held-out test is for: the
+build passed its own test and every example shown.
+
+**Step 8: an example too long to copy.** All four attempts failed at the same assertion of the builder's
+own test: the count of bytes of the first example, which is 200 bytes written as 400 hex digits, most of
+them zeros. In the last attempt's test that literal is 439 digits long. The model cannot copy a long run
+of one character, the other four examples (13 to 76 bytes) were copied right, and the function under them
+was never reached. The longest example in any other request is 104 bytes, in a held-out test the model
+never copies.
+
+**Both faults are in the requests, which this session wrote in the role of the specifier.** Neither is a
+harness fault in the sense of the rule, so neither is judged again: the run failed.
+
+**A second run, on the two corrected requests** *(the set and its rule fixed here, before it is run;
+`spike/feature/wifi/fix/`, made by `oracle.py <out> fix`)*. Step 7's request now says that only the
+fourth byte is looked at. No example of step 8 is over 96 bytes. Nothing else differs: the rules, the
+oracle's functions, the split of shown and held. Both are built in the staging repository as it was after
+step 6 (so step 7's first build is not there), one build of at most four attempts each, the same model and
+builder. **It passes if both are done by the rule of section 8.** It is a measure of two corrected
+requests on the two steps the corrections were made for, and says nothing more than that.
