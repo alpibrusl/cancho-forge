@@ -252,3 +252,92 @@ oracle's functions, the split of shown and held. Both are built in the staging r
 step 6 (so step 7's first build is not there), one build of at most four attempts each, the same model and
 builder. **It passes if both are done by the rule of section 8.** It is a measure of two corrected
 requests on the two steps the corrections were made for, and says nothing more than that.
+
+**The second run passes: both done** *(run 2026-12-03; evidence `spike/feature/wifi/run2/`)*. Step 7 was
+accepted at its second attempt (the first was refused `path-duplicate`, a fault of the reply's form) and
+step 8 at its first; both held-out tests pass. Three calls, $0.02. So every one of the twelve steps has
+now been built by the small model and passed a test it never saw, ten at the first request and two after
+the request was corrected. That sentence is not the first run passing: the first run failed, and what it
+measured is that two of twelve requests written by a careful specifier were faulty in ways the specifier
+did not see.
+
+## 10. The process that was followed, and what of it is general *(the session's account of its own work; nothing here is measured beyond sections 8 and 9)*
+
+What was done for Wi-Fi, in order, with what each stage was handed and what it left:
+
+| stage | handed | left | who did it here | what checked it |
+|---|---|---|---|---|
+| Brief | one sentence from the owner | the same sentence, and two answers (firmware files allowed; a board is at hand) | the owner | nothing |
+| Map | the sentence, the repository | where the feature touches the code, what patterns exist, what is missing | an agent, 4 min | nothing |
+| Research | the sentence, the map's questions | the facts, each with its source, and the facts not found | an agent, 13 min | nothing |
+| Design | map and research | `docs/wifi.md`: parts, what each may hold, steps marked host, board or decision | the session | the owner, not yet |
+| Order | the design | twelve host steps in an order where each needs only those before it | the session | the run: no step failed for a missing earlier one |
+| Specify | one step, the facts | a request: signatures, a rule for every input, examples | the session | the second implementation, and the run |
+| Oracle | the facts, not the request's code | a second implementation; shown and held-out examples | the session | all held-out tests fail on empty functions |
+| Build | the request | a change and its own test | the builder, small model | its gate, then the held-out test |
+| Judge | the change, the held-out test | done, wrong or not built | a script | the rule, written before |
+
+Five things carry over to any Forge company, whatever it makes.
+
+**1. Split every feature by what can prove it, before splitting it by anything else.** The first cut was
+not by module or by size but by proof: steps a test on any machine can settle (twelve), steps only the
+thing itself can settle (nine, on the board), steps only the owner can settle (three). The three kinds
+have different costs and different owners: the first is cents and no one waits; the second needs an
+instrument the company has or must ask for; the third is a question. A company in another trade has the
+same three with other names: what a test settles, what only the real system settles (a customer's
+database, a payment provider's sandbox, a device), what only a person may decide. **The design's job is
+to move as much as it can into the first kind.** Here that meant pulling every format and every state
+machine out of the driver into modules that take numbers and bytes and hold nothing, which is also the
+shape the kernel wanted for its own reasons.
+
+**2. A feature needs a second implementation, written before the first.** The builder's own test and
+every example shown passed on a wrong build (step 7). What caught it was a case the builder never saw,
+made by a different program from the same facts. For a format or a rule that is a few lines of a script;
+it is not product logic, so it may be in any language. Where no second implementation can be written (a
+page's look, a prose answer) this stage has no cheap form, and a company whose work is mostly that kind
+should not expect this pipeline's numbers.
+
+**3. The specifier is the role that fails, and it fails silently.** Two of twelve requests were faulty.
+Neither fault was visible to the one who wrote them, and neither was a wrong fact: one left an input
+without an answer, one asked the model to copy what it cannot copy. Both can be checked by a program
+before a cent is spent on building:
+   * *every input has an answer*: the oracle is run on inputs the request's stated conditions exclude; if
+     it answers, the request must say what it answers (step 7);
+   * *no example is past what the model copies*: a bound on a literal's length and on a run of one
+     character (step 8; 104 bytes was copied by no one, 76 was copied right, 200 was not: the bound is
+     somewhere between and is not measured);
+   * *the held-out test fails on empty functions and compiles against the signatures*: done here by hand.
+   These belong in Forge as checks on a request, with rule tags, the way the builder's refusals have them.
+
+**4. A repository must say, to a program, how a part of it is built and judged.** The builder could not
+work in the repository the feature is for, and a staging repository was made by hand. Every company will
+have repositories like that: a kernel, a monorepo, a site. What Forge needs from each is small and can be
+one file: for a path, the command that checks it and the command that tests it. Without it the map can be
+made and the design written, and nothing can be built. This is the first thing to ask of a repository
+when a company takes it on, before any feature.
+
+**5. What a person was needed for, counted.** Four things in this example: the sentence; a policy that
+was not written down (closed firmware files: allowed, as distributions handle them); an instrument (the
+board, and the way to reach it); and the word to merge. None was an approval of work in progress. The
+passphrase of the network will be a fifth, at the first board step that joins. Every one is of the three
+kinds section 3 allows, and each, once answered, is a line the company keeps: the firmware answer is now
+policy for every later driver, and the board's address is now a fact of the company. **An escalation that
+is answered should not be asked twice**, which means the answer is stored where the roles read, not in
+the conversation it was given in.
+
+**What this account cannot claim.** Stages Map to Oracle were done by a larger model in one session that
+knew the whole example, so nothing here shows that separate agents, each handed only its row of the
+table, would leave the same. The Specify and Oracle rows were written by the same hand, so a misread
+format is in both. And twelve pure steps of one feature in one repository are one example: the board
+steps, where the instrument is slow and a wrong step can leave the board unreachable, are the part of
+this pipeline most unlike what Forge already does, and they have not been tried.
+
+**What comes next, in the order that tests the most for the least.**
+
+1. The three request checks of item 3, in Forge, measured by putting the first run's twelve requests
+   through them: they should refuse 7 and 8 and pass the other ten.
+2. The first board step (the controller answers and the chip says what it is), with the staging modules
+   moved into a cancho-os branch by hand. The board is at hand and reachable.
+3. The Specify role given to an agent that is handed one row of `wifi.md` and the research notes, on the
+   twelve steps, judged by the same oracle: the measure of whether the role that failed can be played by
+   something other than this session.
