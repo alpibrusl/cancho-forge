@@ -1,0 +1,1467 @@
+diff -ruN base/contract/path.cho tree/contract/path.cho
+--- base/contract/path.cho	2026-12-03 10:37:00
++++ tree/contract/path.cho	2026-12-03 10:38:47
+@@ -189,16 +189,16 @@
+     return Resolved { full: buffer.empty(heap, 1), shown: 0, ok: false };
+ }
+ 
+-fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
++fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte], from: int) -> [heap, args] fail.Errors {
+     var w = fail.open(heap, rule, message, hint);
+-    if len(repair) > 0 {
++    if len(repair) > 0 && from == 0 {
+         w = fail.retry_replacing(heap, w, args, at, repair);
+     } else {
+         w = fail.no_repair(heap, w);
+     }
+     w = fail.detail_open(heap, w);
+     w = json.put_key(heap, w, "path");
+-    w = json.put_string(heap, w, arg(args, at));
++    w = json.put_string(heap, w, arg(args, at)[from..len(arg(args, at))]);
+     w = json.put_key(heap, w, "position");
+     w = json.put_int(heap, w, at);
+     return fail.add(heap, e, w);
+@@ -212,15 +212,15 @@
+         return (buffer.empty(heap, 1), e);
+     }
+     if len(given) == 0 {
+-        e = path_error(heap, e, args, "path.empty", "--root is empty", "name a directory, or leave --root out", at, "");
++        e = path_error(heap, e, args, "path.empty", "--root is empty", "name a directory, or leave --root out", at, "", 0);
+         return (buffer.empty(heap, 1), e);
+     }
+     if len(given) > longest() {
+-        e = path_error(heap, e, args, "path.too-long", "--root is longer than 4096 bytes", "name a root of at most 4096 bytes", at, "");
++        e = path_error(heap, e, args, "path.too-long", "--root is longer than 4096 bytes", "name a root of at most 4096 bytes", at, "", 0);
+         return (buffer.empty(heap, 1), e);
+     }
+     if has_dotdot(given) {
+-        e = path_error(heap, e, args, "path.dotdot", "--root has a `..` component", "name the root without `..`", at, "");
++        e = path_error(heap, e, args, "path.dotdot", "--root has a `..` component", "name the root without `..`", at, "", 0);
+         return (buffer.empty(heap, 1), e);
+     }
+     let (norm, flagged) = normalise(heap, given, false);
+@@ -239,14 +239,49 @@
+ // Check operand `at` against `root` (normalised, or empty for none) and
+ // answer where to open it.
+ pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
++    return operand_from(heap, args, root, at, 0, errs);
++}
++
++// The normal form of `p` with `..` applied, for tests.
++pub fn lexical[&h, &p](heap: &!h Heap, p: &p [byte]) -> [heap] (buffer.Buffer, bool) {
++    return normalise(heap, p, true);
++}
++
++// The root of a build-time variant (D14, `dev/variant`): the
++// program's `Fs` is narrowed to `baked`, so its authority names the
++// directory, and every path must be under it. `--root` may be omitted or
++// may name `baked` itself; any other value is refused, because a path
++// outside the narrowed prefix would trap rather than answer.
++pub fn baked[&h, &g](heap: &!h Heap, args: &g Args, baked: &static [byte], given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
+     var e = errs;
+-    let given = arg(args, at);
++    if at >= 0 {
++        let (norm, flagged) = normalise(heap, given, false);
++        var same = false;
++        borrow norm as &n in {
++            same = bytes.equal(buffer.bytes(n), baked) && !has_dotdot(given);
++        }
++        buffer.drop(heap, norm);
++        if !same {
++            e = path_error(heap, e, args, "path.outside-root", "this build is confined to one directory, and --root names another", "omit --root: this build's root is fixed (introspect names it)", at, "", 0);
++        }
++    }
++    var out = buffer.empty(heap, len(baked));
++    out = buffer.append(heap, out, baked);
++    return (out, e);
++}
++
++// The same, for an operand whose text starts `from` bytes into argument `at`:
++// the value of `--flag=value`. No retry repair is offered for it, because a
++// retry replaces the whole argument and would drop the flag.
++pub fn operand_from[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, from: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
++    var e = errs;
++    let given = arg(args, at)[from..len(arg(args, at))];
+     if len(given) == 0 {
+-        e = path_error(heap, e, args, "path.empty", "the path is empty", "name a path; an empty argument names nothing", at, "");
++        e = path_error(heap, e, args, "path.empty", "the path is empty", "name a path; an empty argument names nothing", at, "", from);
+         return (refused(heap), e);
+     }
+     if len(given) > longest() {
+-        e = path_error(heap, e, args, "path.too-long", "the path is longer than 4096 bytes", "use a path of at most 4096 bytes", at, "");
++        e = path_error(heap, e, args, "path.too-long", "the path is longer than 4096 bytes", "use a path of at most 4096 bytes", at, "", from);
+         return (refused(heap), e);
+     }
+     let absolute = int_of(given[0]) == slash();
+@@ -267,7 +302,7 @@
+         }
+         buffer.drop(heap, resolved);
+         borrow suggestion as &s in {
+-            e = path_error(heap, e, args, "path.dotdot", "the path has a `..` component", "name the file without `..`: run the tool in the directory that holds it, or give --root DIR and name the file relative to DIR (the tool does not resolve `..`, because a symlink makes `a/link/../b` something other than `a/b`)", at, buffer.bytes(s));
++            e = path_error(heap, e, args, "path.dotdot", "the path has a `..` component", "name the file without `..`: run the tool in the directory that holds it, or give --root DIR and name the file relative to DIR (the tool does not resolve `..`, because a symlink makes `a/link/../b` something other than `a/b`)", at, buffer.bytes(s), from);
+         }
+         buffer.drop(heap, suggestion);
+         return (refused(heap), e);
+@@ -301,10 +336,10 @@
+         buffer.drop(heap, norm);
+         if below >= 0 {
+             borrow suggestion as &s in {
+-                e = path_error(heap, e, args, "path.absolute", "the path is absolute, and paths are relative to --root", "write it relative to --root", at, buffer.bytes(s));
++                e = path_error(heap, e, args, "path.absolute", "the path is absolute, and paths are relative to --root", "write it relative to --root", at, buffer.bytes(s), from);
+             }
+         } else {
+-            e = path_error(heap, e, args, "path.outside-root", "the path is not under --root", "name a path inside --root", at, "");
++            e = path_error(heap, e, args, "path.outside-root", "the path is not under --root", "name a path inside --root", at, "", from);
+         }
+         buffer.drop(heap, suggestion);
+         return (refused(heap), e);
+@@ -328,32 +363,4 @@
+         full = buffer.push(heap, full, byte_of('.'));
+     }
+     return (Resolved { full: full, shown: shown, ok: true }, e);
+-}
+-
+-// The normal form of `p` with `..` applied, for tests.
+-pub fn lexical[&h, &p](heap: &!h Heap, p: &p [byte]) -> [heap] (buffer.Buffer, bool) {
+-    return normalise(heap, p, true);
+-}
+-
+-// The root of a build-time variant (D14, `dev/variant`): the
+-// program's `Fs` is narrowed to `baked`, so its authority names the
+-// directory, and every path must be under it. `--root` may be omitted or
+-// may name `baked` itself; any other value is refused, because a path
+-// outside the narrowed prefix would trap rather than answer.
+-pub fn baked[&h, &g](heap: &!h Heap, args: &g Args, baked: &static [byte], given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
+-    var e = errs;
+-    if at >= 0 {
+-        let (norm, flagged) = normalise(heap, given, false);
+-        var same = false;
+-        borrow norm as &n in {
+-            same = bytes.equal(buffer.bytes(n), baked) && !has_dotdot(given);
+-        }
+-        buffer.drop(heap, norm);
+-        if !same {
+-            e = path_error(heap, e, args, "path.outside-root", "this build is confined to one directory, and --root names another", "omit --root: this build's root is fixed (introspect names it)", at, "");
+-        }
+-    }
+-    var out = buffer.empty(heap, len(baked));
+-    out = buffer.append(heap, out, baked);
+-    return (out, e);
+ }
+diff -ruN base/tests/conformance/test_content_file_equals.py tree/tests/conformance/test_content_file_equals.py
+--- base/tests/conformance/test_content_file_equals.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_content_file_equals.py	2026-12-03 10:38:47
+@@ -0,0 +1,51 @@
++"""`write --content-file=PATH` reads PATH, as the spaced spelling `--content-file PATH` does.
++
++The value of a joined flag starts after the `=`, so the path check must be given that offset. Before the fix it was
++given the whole argument, `--content-file=content.txt`, and the read failed with `io.not-found`.
++
++* With `--root .` and without it, the joined form writes the content file's bytes to the new file.
++* With no such content file, the refusal names the file, `missing.txt`, and not the argument.
++"""
++
++import unittest
++
++from harness import Fixture, run
++
++
++class ContentFileEquals(unittest.TestCase):
++    def setUp(self):
++        self.made = []
++
++    def tearDown(self):
++        for fx in self.made:
++            fx.cleanup()
++
++    def fixture(self, content=None):
++        fx = Fixture()
++        self.made.append(fx)
++        if content is not None:
++            (fx.root / "content.txt").write_bytes(content)
++        return fx
++
++    def test_the_joined_form_reads_the_named_file_under_root(self):
++        fx = self.fixture(b"first line\n")
++        r = run("write", "--root", ".", "--create", "--content-file=content.txt", "joined.txt", cwd=fx.root)
++        self.assertEqual(r.status, 0, r)
++        self.assertEqual((fx.root / "joined.txt").read_bytes(), b"first line\n")
++
++    def test_the_joined_form_reads_the_named_file_without_root(self):
++        fx = self.fixture(b"first line\n")
++        r = run("write", "--create", "--content-file=content.txt", "joined.txt", cwd=fx.root)
++        self.assertEqual(r.status, 0, r)
++        self.assertEqual((fx.root / "joined.txt").read_bytes(), b"first line\n")
++
++    def test_a_missing_joined_content_file_is_named_by_its_path(self):
++        fx = self.fixture()
++        r = run("write", "--create", "--content-file=missing.txt", "out.txt", cwd=fx.root)
++        self.assertEqual(r.first_rule(), "io.not-found", r)
++        self.assertEqual(r.errors()[0]["detail"]["path"], "missing.txt")
++        self.assertFalse((fx.root / "out.txt").exists())
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/write/write.cho tree/tools/write/write.cho
+--- base/tools/write/write.cho	2026-12-03 10:37:00
++++ tree/tools/write/write.cho	2026-12-03 10:38:47
+@@ -484,7 +484,7 @@
+             var content = buffer.empty(heap, 4096);
+             var source_ok = true;
+             if from_file {
+-                let (source, checked2) = path.operand(heap, args, buffer.bytes(rr), cli.value_index(parsed, table, "content-file"), e);
++                let (source, checked2) = path.operand_from(heap, args, buffer.bytes(rr), cli.value_index(parsed, table, "content-file"), cli.value_offset(parsed, table, "content-file"), e);
+                 e = checked2;
+                 borrow source as &sp in {
+                     if path.ok(sp) {
+diff -ruN base/.cancho-vcs/toolbox.path/manifest.json tree/.cancho-vcs/toolbox.path/manifest.json
+--- base/.cancho-vcs/toolbox.path/manifest.json	2026-12-03 10:39:22
++++ tree/.cancho-vcs/toolbox.path/manifest.json	2026-12-03 10:39:32
+@@ -3,97 +3,103 @@
+     "12d487ade50810f5ccc471b57540991508a8491dc5c2a89dcb4fa6fcf906a1cd": {
+       "name": "has_dotdot",
+       "stage_id": "2b50f7a0ae588af7e8aa930e8367bfe3eb82b1d92469f90fe9aafbfa3116dbaf",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "3d85d9a5923359c3ecf55c6821fc245290fb8c519b22a90cbaeb9c4bfd6ad4a4": {
+       "name": "root",
+-      "stage_id": "0608597743db1ac849135e963d67ee6a2271206cd59430c62e6652848728219c",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "stage_id": "daf648b06d626f911f25decdf1311b1b243b374335bdb5d4c23525be79830b85",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "415c5acdc502be274f20a3d7a405e1842aeecd9fadbeca1b4b3cd494dc78ec74": {
+       "name": "under",
+       "stage_id": "d4190fa9e8ae471f8594618a59558647bb2d7e492cd35e4de1465c10c5c28893",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "4ea635bcffe63b5a863c00e94fcc214f25810dd8bac709ad32e6fa2b05026e14": {
+       "name": "longest",
+       "stage_id": "4243821a1968d4004fb7425b4b5f6f5eb59f28f49abe97f08e238f8b69509d0d",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+-    "5617d96aff6de31221bfa077d71848152573dc1c8c0cf3087ca3f6acbceb35e8": {
+-      "name": "path_error",
+-      "stage_id": "a9c49facf5346c3e0fd0e4e7d2d661d4efd41056401a1b4f0df31ef2c14d0ae7",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
+-      "uses_std": true
+-    },
+     "6398d9296db3963f24d91d9d2163514ff829c1664dc374b8d75e4f82878084a9": {
+       "name": "operand",
+-      "stage_id": "c4b60953bf06935433171e3e34b973ed7b54229b93a91572100ae303e6a12ba1",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "stage_id": "b40eaa083666e1cf005ee3dc03ac4c63664dc3ea5f925b5fa15b85f1a21b6bdc",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "739dd1b1db6b91d9152e2adaa178dd2d7e114b6ae59129eb541a43f7334cc43c": {
+       "name": "drop",
+       "stage_id": "11b1d0b2bc698f4c9cb1a977f6d228093ccac548551aa97181fa17cba7c03f6a",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "7a86910cc59eed2f359c5a245943a4101b823f2b678b321a4ea417b05fa5d6ef": {
+       "name": "normalise",
+       "stage_id": "8cf970647910d65269ff082a1f57ad46c7540489000a5206dac50fdb3c496dc7",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "7e1f070aa04af057bbae58585cf346c8e9d797980e5fb7f914b5601367a3f2d3": {
+       "name": "ok",
+       "stage_id": "e11809c7b169f260296db6115041b42f5b8b902d0f0946a42221af13af00f37f",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "957e19b48b52b87c1bc2d103f7b35486d2e024a6156ead482453e1070531fc0b": {
+       "name": "lexical",
+       "stage_id": "9471b2f2d7317d13d36cfe5a1ea36bdc1046c64b580830484ccc1e35cd43ea1a",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "9bfa0bb8219cc89b5eb0be9408334a7ace71ff9395f2d9e4ae151d41ae03fb78": {
+       "name": "refused",
+       "stage_id": "1ca69ad660c00f7df2aff7ca0442e274e7f7189a9cbe91be194dd3885636d30a",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "a1d3e55f723d902ab820d74402733101f0dbac554b2cd46ce2a32b7c0970332f": {
+       "name": "trim_to",
+       "stage_id": "bc9ffc3ed00b3179a8c125dec1170f550430d0a657a162058de69e365fe62e8c",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "ab552dcedcbdf495916dea26abbf2d39d810356177c75a2ec257509acfb43781": {
+       "name": "slash",
+       "stage_id": "076eb3e8d3676298ee8475234b61895a9ad46f419790a6b3ec20514a60f2b641",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
++    "cb45250e1a99ef73fa9561b63de555fac351e72e815bab50adea87198ac55f40": {
++      "name": "operand_from",
++      "stage_id": "0fcc548ab118dd43b3ad3447ccbd6d7f2b52d2a860bd06b1a8a5aa6ee6e2c164",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
++      "uses_std": true
++    },
++    "e2aa2d5f60f6ed41cd9f3515064a82e288eed96b73de89252103ef769c7678fc": {
++      "name": "path_error",
++      "stage_id": "9c22d50c409242623f7b6c7ccb457e58b4a228bc78e3f8aabf044c940e6ea5d2",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
++      "uses_std": true
++    },
+     "e2f4863f0b34782d2c80454a329f6ffef3289c7645e3a1388cb495cd4afdf97d": {
+       "name": "full",
+       "stage_id": "0760fee7c72019decb31a4bd5bea3bd25e11b33af844f1e9f29ddfe342477d6d",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "e5c74c54ccb81d127b2c49c6d3ae01e6b3de3928308976df6b8a73c06963dced": {
+       "name": "shown",
+       "stage_id": "4adc96577a4539c85aa5c462a3d6e8a9dc7e44bea6ac42ece93d73111b059843",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     },
+     "ea9f0d9585ffff6979f9dbb37445a4d4f3b3a9320f8b609a7b4f24ef4cfb7715": {
+       "name": "baked",
+-      "stage_id": "8cf8df11dd17f12f44b174df2a0b626e54722320c7d6dcd23a1230549706bdbe",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "stage_id": "80624ba4409a03a2166065b953ccb41b5c2cf2e67daf197349385ddcaec7e83e",
++      "source_hash": "d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2",
+       "uses_std": true
+     }
+   }
+diff -ruN base/.cancho-vcs/toolbox.path/ops/3fc9286af71acfc2d632a556d85d8d756a6cd40b1cbc26f797ba12d8a8d4fe98.json tree/.cancho-vcs/toolbox.path/ops/3fc9286af71acfc2d632a556d85d8d756a6cd40b1cbc26f797ba12d8a8d4fe98.json
+--- base/.cancho-vcs/toolbox.path/ops/3fc9286af71acfc2d632a556d85d8d756a6cd40b1cbc26f797ba12d8a8d4fe98.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/ops/3fc9286af71acfc2d632a556d85d8d756a6cd40b1cbc26f797ba12d8a8d4fe98.json	2026-12-03 10:39:32
+@@ -0,0 +1,13 @@
++{
++  "op_id": "3fc9286af71acfc2d632a556d85d8d756a6cd40b1cbc26f797ba12d8a8d4fe98",
++  "operation": {
++    "kind": "AddFunction",
++    "sig_id": "e2aa2d5f60f6ed41cd9f3515064a82e288eed96b73de89252103ef769c7678fc",
++    "stage_id": "9c22d50c409242623f7b6c7ccb457e58b4a228bc78e3f8aabf044c940e6ea5d2",
++    "effects": [
++      "args",
++      "heap"
++    ],
++    "edition": 1
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/4915c7a2f9a0c86de1c5990b72b57e05dad29206eb78cfcd7c32b33fa7aeb082.json tree/.cancho-vcs/toolbox.path/ops/4915c7a2f9a0c86de1c5990b72b57e05dad29206eb78cfcd7c32b33fa7aeb082.json
+--- base/.cancho-vcs/toolbox.path/ops/4915c7a2f9a0c86de1c5990b72b57e05dad29206eb78cfcd7c32b33fa7aeb082.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/ops/4915c7a2f9a0c86de1c5990b72b57e05dad29206eb78cfcd7c32b33fa7aeb082.json	2026-12-03 10:39:32
+@@ -0,0 +1,13 @@
++{
++  "op_id": "4915c7a2f9a0c86de1c5990b72b57e05dad29206eb78cfcd7c32b33fa7aeb082",
++  "operation": {
++    "kind": "AddFunction",
++    "sig_id": "6398d9296db3963f24d91d9d2163514ff829c1664dc374b8d75e4f82878084a9",
++    "stage_id": "b40eaa083666e1cf005ee3dc03ac4c63664dc3ea5f925b5fa15b85f1a21b6bdc",
++    "effects": [
++      "args",
++      "heap"
++    ],
++    "edition": 1
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/4c32fac2b8f78733a749b190dbe4071154b8aa9dae45892462baab374a280275.json tree/.cancho-vcs/toolbox.path/ops/4c32fac2b8f78733a749b190dbe4071154b8aa9dae45892462baab374a280275.json
+--- base/.cancho-vcs/toolbox.path/ops/4c32fac2b8f78733a749b190dbe4071154b8aa9dae45892462baab374a280275.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/ops/4c32fac2b8f78733a749b190dbe4071154b8aa9dae45892462baab374a280275.json	2026-12-03 10:39:32
+@@ -0,0 +1,13 @@
++{
++  "op_id": "4c32fac2b8f78733a749b190dbe4071154b8aa9dae45892462baab374a280275",
++  "operation": {
++    "kind": "AddFunction",
++    "sig_id": "cb45250e1a99ef73fa9561b63de555fac351e72e815bab50adea87198ac55f40",
++    "stage_id": "0fcc548ab118dd43b3ad3447ccbd6d7f2b52d2a860bd06b1a8a5aa6ee6e2c164",
++    "effects": [
++      "args",
++      "heap"
++    ],
++    "edition": 1
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/6bacc6bb51d6a102e757d914035f77d7a964aad8e3fe881739c32720413a861f.json tree/.cancho-vcs/toolbox.path/ops/6bacc6bb51d6a102e757d914035f77d7a964aad8e3fe881739c32720413a861f.json
+--- base/.cancho-vcs/toolbox.path/ops/6bacc6bb51d6a102e757d914035f77d7a964aad8e3fe881739c32720413a861f.json	2026-12-03 10:39:22
++++ tree/.cancho-vcs/toolbox.path/ops/6bacc6bb51d6a102e757d914035f77d7a964aad8e3fe881739c32720413a861f.json	1970-01-01 01:00:00
+@@ -1,13 +0,0 @@
+-{
+-  "op_id": "6bacc6bb51d6a102e757d914035f77d7a964aad8e3fe881739c32720413a861f",
+-  "operation": {
+-    "kind": "AddFunction",
+-    "sig_id": "6398d9296db3963f24d91d9d2163514ff829c1664dc374b8d75e4f82878084a9",
+-    "stage_id": "c4b60953bf06935433171e3e34b973ed7b54229b93a91572100ae303e6a12ba1",
+-    "effects": [
+-      "args",
+-      "heap"
+-    ],
+-    "edition": 1
+-  }
+-}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json tree/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json
+--- base/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json	2026-12-03 10:39:22
++++ tree/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json	1970-01-01 01:00:00
+@@ -1,13 +0,0 @@
+-{
+-  "op_id": "722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339",
+-  "operation": {
+-    "kind": "AddFunction",
+-    "sig_id": "5617d96aff6de31221bfa077d71848152573dc1c8c0cf3087ca3f6acbceb35e8",
+-    "stage_id": "a9c49facf5346c3e0fd0e4e7d2d661d4efd41056401a1b4f0df31ef2c14d0ae7",
+-    "effects": [
+-      "args",
+-      "heap"
+-    ],
+-    "edition": 1
+-  }
+-}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/948cbecb076807e9fb1a01e82b0276e7c2dda4858a4e609304d5a2bad80c218b.json tree/.cancho-vcs/toolbox.path/ops/948cbecb076807e9fb1a01e82b0276e7c2dda4858a4e609304d5a2bad80c218b.json
+--- base/.cancho-vcs/toolbox.path/ops/948cbecb076807e9fb1a01e82b0276e7c2dda4858a4e609304d5a2bad80c218b.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/ops/948cbecb076807e9fb1a01e82b0276e7c2dda4858a4e609304d5a2bad80c218b.json	2026-12-03 10:39:32
+@@ -0,0 +1,13 @@
++{
++  "op_id": "948cbecb076807e9fb1a01e82b0276e7c2dda4858a4e609304d5a2bad80c218b",
++  "operation": {
++    "kind": "AddFunction",
++    "sig_id": "ea9f0d9585ffff6979f9dbb37445a4d4f3b3a9320f8b609a7b4f24ef4cfb7715",
++    "stage_id": "80624ba4409a03a2166065b953ccb41b5c2cf2e67daf197349385ddcaec7e83e",
++    "effects": [
++      "args",
++      "heap"
++    ],
++    "edition": 1
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/a6f2f58f4a07cf43e164037209ed7ddc6abd5b1ae30c0f47fc6173e06737b415.json tree/.cancho-vcs/toolbox.path/ops/a6f2f58f4a07cf43e164037209ed7ddc6abd5b1ae30c0f47fc6173e06737b415.json
+--- base/.cancho-vcs/toolbox.path/ops/a6f2f58f4a07cf43e164037209ed7ddc6abd5b1ae30c0f47fc6173e06737b415.json	2026-12-03 10:39:22
++++ tree/.cancho-vcs/toolbox.path/ops/a6f2f58f4a07cf43e164037209ed7ddc6abd5b1ae30c0f47fc6173e06737b415.json	1970-01-01 01:00:00
+@@ -1,13 +0,0 @@
+-{
+-  "op_id": "a6f2f58f4a07cf43e164037209ed7ddc6abd5b1ae30c0f47fc6173e06737b415",
+-  "operation": {
+-    "kind": "AddFunction",
+-    "sig_id": "ea9f0d9585ffff6979f9dbb37445a4d4f3b3a9320f8b609a7b4f24ef4cfb7715",
+-    "stage_id": "8cf8df11dd17f12f44b174df2a0b626e54722320c7d6dcd23a1230549706bdbe",
+-    "effects": [
+-      "args",
+-      "heap"
+-    ],
+-    "edition": 1
+-  }
+-}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/f7bddaa95c4d19e508b8a50e84fc35294a89cdf9d819dd1ec05b7dd02b0045a0.json tree/.cancho-vcs/toolbox.path/ops/f7bddaa95c4d19e508b8a50e84fc35294a89cdf9d819dd1ec05b7dd02b0045a0.json
+--- base/.cancho-vcs/toolbox.path/ops/f7bddaa95c4d19e508b8a50e84fc35294a89cdf9d819dd1ec05b7dd02b0045a0.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/ops/f7bddaa95c4d19e508b8a50e84fc35294a89cdf9d819dd1ec05b7dd02b0045a0.json	2026-12-03 10:39:32
+@@ -0,0 +1,13 @@
++{
++  "op_id": "f7bddaa95c4d19e508b8a50e84fc35294a89cdf9d819dd1ec05b7dd02b0045a0",
++  "operation": {
++    "kind": "AddFunction",
++    "sig_id": "3d85d9a5923359c3ecf55c6821fc245290fb8c519b22a90cbaeb9c4bfd6ad4a4",
++    "stage_id": "daf648b06d626f911f25decdf1311b1b243b374335bdb5d4c23525be79830b85",
++    "effects": [
++      "args",
++      "heap"
++    ],
++    "edition": 1
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/fe99cb62a5f84a0ccbadc64fe7c539e5209409a9a56a2c16f9708ddda0597480.json tree/.cancho-vcs/toolbox.path/ops/fe99cb62a5f84a0ccbadc64fe7c539e5209409a9a56a2c16f9708ddda0597480.json
+--- base/.cancho-vcs/toolbox.path/ops/fe99cb62a5f84a0ccbadc64fe7c539e5209409a9a56a2c16f9708ddda0597480.json	2026-12-03 10:39:22
++++ tree/.cancho-vcs/toolbox.path/ops/fe99cb62a5f84a0ccbadc64fe7c539e5209409a9a56a2c16f9708ddda0597480.json	1970-01-01 01:00:00
+@@ -1,13 +0,0 @@
+-{
+-  "op_id": "fe99cb62a5f84a0ccbadc64fe7c539e5209409a9a56a2c16f9708ddda0597480",
+-  "operation": {
+-    "kind": "AddFunction",
+-    "sig_id": "3d85d9a5923359c3ecf55c6821fc245290fb8c519b22a90cbaeb9c4bfd6ad4a4",
+-    "stage_id": "0608597743db1ac849135e963d67ee6a2271206cd59430c62e6652848728219c",
+-    "effects": [
+-      "args",
+-      "heap"
+-    ],
+-    "edition": 1
+-  }
+-}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/sources/d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2.cho tree/.cancho-vcs/toolbox.path/sources/d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2.cho
+--- base/.cancho-vcs/toolbox.path/sources/d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2.cho	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/sources/d93a5f98b03536a3928d8bcd482e5538968baae8bb316f4fcea961f44413e7e2.cho	2026-12-03 10:39:32
+@@ -0,0 +1,366 @@
++edition 5;
++
++module toolbox.path;
++
++// `toolbox.path` -- D9: paths are checked by the tool before any builtin
++// sees one.
++//
++// The builtins trap on a path they refuse (cancho `docs/agent-toolbox.md`
++// §2.2, A.4): `..` traps even under the unnarrowed `Fs("")`, and a trap
++// carries no tag, so an agent that typed `../src` would get a dead process
++// instead of an error it can act on. Here every operand is checked first:
++//
++// * empty -> `path.empty`; longer than 4096 bytes -> `path.too-long`;
++// * a `..` component -> `path.dotdot`, with a repair when the lexical
++//   normal form stays inside (the repair is a suggestion the agent can
++//   check, not a normalisation the tool performs: with symlinks, `a/l/../b`
++//   is not `a/b`, which is why the tool refuses rather than resolves);
++// * with `--root`, an absolute path under the root -> `path.absolute`
++//   with the relative spelling as the repair, and one that is not under it
++//   (a sibling that shares the prefix, `/rootevil` for `/root`, is not)
++//   -> `path.outside-root`, exit 4;
++// * `.` components, repeated `/` and a trailing `/` are collapsed.
++//
++// **Symlinks are `toolbox.place`'s.** A lexical check cannot see a link,
++// so this one only decides what to open; `place` opens it beneath the root
++// one component at a time with `O_NOFOLLOW` (cancho #227), and a link
++// anywhere below the root is `path.symlink`. `introspect` says
++// `confinement: beneath`, and `tests/conformance/test_confinement.py`
++// asserts that a link to a file and a link to a directory are refused.
++
++import std.buffer;
++import std.bytes;
++import std.json;
++import toolbox.fail;
++
++pub fn longest() -> [] int {
++    return 4096;
++}
++
++fn slash() -> [] int {
++    return '/';
++}
++
++// The components of `p`, lexically normalised: `.` and empty components
++// dropped, `..` kept (or, when `resolve`, applied to the component before
++// it). A leading `/` is kept. Answers the buffer and whether a `..` was
++// seen (when `resolve`, whether one climbed above the start).
++fn normalise[&h, &p](heap: &!h Heap, p: &p [byte], resolve: bool) -> [heap] (buffer.Buffer, bool) {
++    var out = buffer.empty(heap, len(p) + 1);
++    var flagged = false;
++    let absolute = len(p) > 0 && int_of(p[0]) == slash();
++    if absolute {
++        out = buffer.push(heap, out, byte_of(slash()));
++    }
++    let base = len(p) > 0 && absolute;
++    var at = 0;
++    while at < len(p) {
++        var end = at;
++        while end < len(p) && int_of(p[end]) != slash() {
++            end = end + 1;
++        }
++        let part = p[at..end];
++        if len(part) == 0 || bytes.equal(part, ".") {
++            // Nothing.
++        } else if bytes.equal(part, "..") && resolve {
++            // Drop the last component written, if there is one.
++            var count = 0;
++            borrow out as &o in {
++                count = buffer.size(o);
++            }
++            var floor = 0;
++            if base {
++                floor = 1;
++            }
++            if count <= floor {
++                flagged = true;
++            } else {
++                var cut = count;
++                borrow out as &o in {
++                    let b = buffer.bytes(o);
++                    while cut > floor && int_of(b[cut - 1]) != slash() {
++                        cut = cut - 1;
++                    }
++                }
++                // `cut` is just past the separator before the component;
++                // drop the separator too unless it is the root's.
++                var keep = cut;
++                if keep > floor {
++                    keep = keep - 1;
++                }
++                let trimmed = trim_to(heap, out, keep);
++                out = trimmed;
++            }
++        } else {
++            if bytes.equal(part, "..") {
++                flagged = true;
++            }
++            var count = 0;
++            borrow out as &o in {
++                count = buffer.size(o);
++            }
++            if count > 0 && !(base && count == 1) {
++                out = buffer.push(heap, out, byte_of(slash()));
++            }
++            out = buffer.append(heap, out, part);
++        }
++        at = end + 1;
++    }
++    return (out, flagged);
++}
++
++// `b` with only its first `n` bytes.
++fn trim_to[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
++    var out = buffer.empty(heap, n + 1);
++    borrow b as &r in {
++        out = buffer.append(heap, out, buffer.bytes(r)[0..n]);
++    }
++    buffer.drop(heap, b);
++    return out;
++}
++
++// Whether `p` has a `..` component.
++pub fn has_dotdot[&p](p: &p [byte]) -> [] bool {
++    var at = 0;
++    while at < len(p) {
++        var end = at;
++        while end < len(p) && int_of(p[end]) != slash() {
++            end = end + 1;
++        }
++        if bytes.equal(p[at..end], "..") {
++            return true;
++        }
++        at = end + 1;
++    }
++    return false;
++}
++
++// If `abs` is `root` or under it, the offset where the part below `root`
++// starts (past the separator); -1 otherwise. Both are normalised. A
++// sibling sharing the byte prefix is not under it.
++pub fn under[&r, &a](root: &r [byte], abs: &a [byte]) -> [] int {
++    if bytes.equal(root, "/") {
++        if len(abs) > 0 && int_of(abs[0]) == slash() {
++            return 1;
++        }
++        return 0 - 1;
++    }
++    if !bytes.starts_with(abs, root) {
++        return 0 - 1;
++    }
++    if len(abs) == len(root) {
++        return len(abs);
++    }
++    if int_of(abs[len(root)]) == slash() {
++        return len(root) + 1;
++    }
++    return 0 - 1;
++}
++
++// A resolved operand: the path to open, and the spelling to show (the
++// path relative to the root, or as given and normalised when there is no
++// root).
++pub res struct Resolved {
++    full: buffer.Buffer,
++    // `full[shown..]` is what output names it.
++    shown: int,
++    ok: bool,
++}
++
++pub fn full[&r](r: &r Resolved) -> [] &r [byte] {
++    return buffer.bytes(r.full);
++}
++
++pub fn shown[&r](r: &r Resolved) -> [] &r [byte] {
++    let b = buffer.bytes(r.full);
++    return b[r.shown..len(b)];
++}
++
++pub fn ok[&r](r: &r Resolved) -> [] bool {
++    return r.ok;
++}
++
++pub fn drop[&h](heap: &!h Heap, r: Resolved) -> [heap] int {
++    let Resolved { full, shown, ok } = r;
++    return buffer.drop(heap, full);
++}
++
++fn refused[&h](heap: &!h Heap) -> [heap] Resolved {
++    return Resolved { full: buffer.empty(heap, 1), shown: 0, ok: false };
++}
++
++fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte], from: int) -> [heap, args] fail.Errors {
++    var w = fail.open(heap, rule, message, hint);
++    if len(repair) > 0 && from == 0 {
++        w = fail.retry_replacing(heap, w, args, at, repair);
++    } else {
++        w = fail.no_repair(heap, w);
++    }
++    w = fail.detail_open(heap, w);
++    w = json.put_key(heap, w, "path");
++    w = json.put_string(heap, w, arg(args, at)[from..len(arg(args, at))]);
++    w = json.put_key(heap, w, "position");
++    w = json.put_int(heap, w, at);
++    return fail.add(heap, e, w);
++}
++
++// Check a `--root` value: not empty, no `..`, not too long. Answers the
++// normalised root, empty when there was none or it was refused.
++pub fn root[&h, &g](heap: &!h Heap, args: &g Args, given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
++    var e = errs;
++    if at < 0 {
++        return (buffer.empty(heap, 1), e);
++    }
++    if len(given) == 0 {
++        e = path_error(heap, e, args, "path.empty", "--root is empty", "name a directory, or leave --root out", at, "", 0);
++        return (buffer.empty(heap, 1), e);
++    }
++    if len(given) > longest() {
++        e = path_error(heap, e, args, "path.too-long", "--root is longer than 4096 bytes", "name a root of at most 4096 bytes", at, "", 0);
++        return (buffer.empty(heap, 1), e);
++    }
++    if has_dotdot(given) {
++        e = path_error(heap, e, args, "path.dotdot", "--root has a `..` component", "name the root without `..`", at, "", 0);
++        return (buffer.empty(heap, 1), e);
++    }
++    let (norm, flagged) = normalise(heap, given, false);
++    var out = norm;
++    var count = 0;
++    borrow out as &o in {
++        count = buffer.size(o);
++    }
++    if count == 0 {
++        // `--root .` and `--root ./`: the working directory.
++        out = buffer.push(heap, out, byte_of('.'));
++    }
++    return (out, e);
++}
++
++// Check operand `at` against `root` (normalised, or empty for none) and
++// answer where to open it.
++pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
++    return operand_from(heap, args, root, at, 0, errs);
++}
++
++// The normal form of `p` with `..` applied, for tests.
++pub fn lexical[&h, &p](heap: &!h Heap, p: &p [byte]) -> [heap] (buffer.Buffer, bool) {
++    return normalise(heap, p, true);
++}
++
++// The root of a build-time variant (D14, `dev/variant`): the
++// program's `Fs` is narrowed to `baked`, so its authority names the
++// directory, and every path must be under it. `--root` may be omitted or
++// may name `baked` itself; any other value is refused, because a path
++// outside the narrowed prefix would trap rather than answer.
++pub fn baked[&h, &g](heap: &!h Heap, args: &g Args, baked: &static [byte], given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
++    var e = errs;
++    if at >= 0 {
++        let (norm, flagged) = normalise(heap, given, false);
++        var same = false;
++        borrow norm as &n in {
++            same = bytes.equal(buffer.bytes(n), baked) && !has_dotdot(given);
++        }
++        buffer.drop(heap, norm);
++        if !same {
++            e = path_error(heap, e, args, "path.outside-root", "this build is confined to one directory, and --root names another", "omit --root: this build's root is fixed (introspect names it)", at, "", 0);
++        }
++    }
++    var out = buffer.empty(heap, len(baked));
++    out = buffer.append(heap, out, baked);
++    return (out, e);
++}
++
++// The same, for an operand whose text starts `from` bytes into argument `at`:
++// the value of `--flag=value`. No retry repair is offered for it, because a
++// retry replaces the whole argument and would drop the flag.
++pub fn operand_from[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, from: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
++    var e = errs;
++    let given = arg(args, at)[from..len(arg(args, at))];
++    if len(given) == 0 {
++        e = path_error(heap, e, args, "path.empty", "the path is empty", "name a path; an empty argument names nothing", at, "", from);
++        return (refused(heap), e);
++    }
++    if len(given) > longest() {
++        e = path_error(heap, e, args, "path.too-long", "the path is longer than 4096 bytes", "use a path of at most 4096 bytes", at, "", from);
++        return (refused(heap), e);
++    }
++    let absolute = int_of(given[0]) == slash();
++    if has_dotdot(given) {
++        // Suggest the lexical normal form, when it climbs nowhere and (with
++        // a root, for an absolute path) stays under the root.
++        let (resolved, climbed) = normalise(heap, given, true);
++        var suggestion = buffer.empty(heap, 1);
++        borrow resolved as &r2 in {
++            let text = buffer.bytes(r2);
++            var good = !climbed && len(text) > 0;
++            if good && len(root) > 0 && absolute {
++                good = false;
++            }
++            if good {
++                suggestion = buffer.append(heap, suggestion, text);
++            }
++        }
++        buffer.drop(heap, resolved);
++        borrow suggestion as &s in {
++            e = path_error(heap, e, args, "path.dotdot", "the path has a `..` component", "name the file without `..`: run the tool in the directory that holds it, or give --root DIR and name the file relative to DIR (the tool does not resolve `..`, because a symlink makes `a/link/../b` something other than `a/b`)", at, buffer.bytes(s), from);
++        }
++        buffer.drop(heap, suggestion);
++        return (refused(heap), e);
++    }
++    let (norm, flagged) = normalise(heap, given, false);
++    if len(root) == 0 {
++        var count = 0;
++        borrow norm as &n in {
++            count = buffer.size(n);
++        }
++        var out = norm;
++        if count == 0 {
++            out = buffer.push(heap, out, byte_of('.'));
++        }
++        return (Resolved { full: out, shown: 0, ok: true }, e);
++    }
++    if absolute {
++        var below = 0 - 1;
++        var suggestion = buffer.empty(heap, 1);
++        borrow norm as &n in {
++            let text = buffer.bytes(n);
++            below = under(root, text);
++            if below >= 0 {
++                if below < len(text) {
++                    suggestion = buffer.append(heap, suggestion, text[below..len(text)]);
++                } else {
++                    suggestion = buffer.push(heap, suggestion, byte_of('.'));
++                }
++            }
++        }
++        buffer.drop(heap, norm);
++        if below >= 0 {
++            borrow suggestion as &s in {
++                e = path_error(heap, e, args, "path.absolute", "the path is absolute, and paths are relative to --root", "write it relative to --root", at, buffer.bytes(s), from);
++            }
++        } else {
++            e = path_error(heap, e, args, "path.outside-root", "the path is not under --root", "name a path inside --root", at, "", from);
++        }
++        buffer.drop(heap, suggestion);
++        return (refused(heap), e);
++    }
++    var full = buffer.empty(heap, len(root) + len(given) + 2);
++    full = buffer.append(heap, full, root);
++    if !bytes.equal(root, "/") {
++        full = buffer.push(heap, full, byte_of(slash()));
++    }
++    var shown = 0;
++    borrow full as &f in {
++        shown = buffer.size(f);
++    }
++    var count = 0;
++    borrow norm as &n in {
++        count = buffer.size(n);
++        full = buffer.append(heap, full, buffer.bytes(n));
++    }
++    buffer.drop(heap, norm);
++    if count == 0 {
++        full = buffer.push(heap, full, byte_of('.'));
++    }
++    return (Resolved { full: full, shown: shown, ok: true }, e);
++}
+diff -ruN base/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho tree/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho
+--- base/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho	2026-12-03 10:39:22
++++ tree/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho	1970-01-01 01:00:00
+@@ -1,359 +0,0 @@
+-edition 5;
+-
+-module toolbox.path;
+-
+-// `toolbox.path` -- D9: paths are checked by the tool before any builtin
+-// sees one.
+-//
+-// The builtins trap on a path they refuse (cancho `docs/agent-toolbox.md`
+-// §2.2, A.4): `..` traps even under the unnarrowed `Fs("")`, and a trap
+-// carries no tag, so an agent that typed `../src` would get a dead process
+-// instead of an error it can act on. Here every operand is checked first:
+-//
+-// * empty -> `path.empty`; longer than 4096 bytes -> `path.too-long`;
+-// * a `..` component -> `path.dotdot`, with a repair when the lexical
+-//   normal form stays inside (the repair is a suggestion the agent can
+-//   check, not a normalisation the tool performs: with symlinks, `a/l/../b`
+-//   is not `a/b`, which is why the tool refuses rather than resolves);
+-// * with `--root`, an absolute path under the root -> `path.absolute`
+-//   with the relative spelling as the repair, and one that is not under it
+-//   (a sibling that shares the prefix, `/rootevil` for `/root`, is not)
+-//   -> `path.outside-root`, exit 4;
+-// * `.` components, repeated `/` and a trailing `/` are collapsed.
+-//
+-// **Symlinks are `toolbox.place`'s.** A lexical check cannot see a link,
+-// so this one only decides what to open; `place` opens it beneath the root
+-// one component at a time with `O_NOFOLLOW` (cancho #227), and a link
+-// anywhere below the root is `path.symlink`. `introspect` says
+-// `confinement: beneath`, and `tests/conformance/test_confinement.py`
+-// asserts that a link to a file and a link to a directory are refused.
+-
+-import std.buffer;
+-import std.bytes;
+-import std.json;
+-import toolbox.fail;
+-
+-pub fn longest() -> [] int {
+-    return 4096;
+-}
+-
+-fn slash() -> [] int {
+-    return '/';
+-}
+-
+-// The components of `p`, lexically normalised: `.` and empty components
+-// dropped, `..` kept (or, when `resolve`, applied to the component before
+-// it). A leading `/` is kept. Answers the buffer and whether a `..` was
+-// seen (when `resolve`, whether one climbed above the start).
+-fn normalise[&h, &p](heap: &!h Heap, p: &p [byte], resolve: bool) -> [heap] (buffer.Buffer, bool) {
+-    var out = buffer.empty(heap, len(p) + 1);
+-    var flagged = false;
+-    let absolute = len(p) > 0 && int_of(p[0]) == slash();
+-    if absolute {
+-        out = buffer.push(heap, out, byte_of(slash()));
+-    }
+-    let base = len(p) > 0 && absolute;
+-    var at = 0;
+-    while at < len(p) {
+-        var end = at;
+-        while end < len(p) && int_of(p[end]) != slash() {
+-            end = end + 1;
+-        }
+-        let part = p[at..end];
+-        if len(part) == 0 || bytes.equal(part, ".") {
+-            // Nothing.
+-        } else if bytes.equal(part, "..") && resolve {
+-            // Drop the last component written, if there is one.
+-            var count = 0;
+-            borrow out as &o in {
+-                count = buffer.size(o);
+-            }
+-            var floor = 0;
+-            if base {
+-                floor = 1;
+-            }
+-            if count <= floor {
+-                flagged = true;
+-            } else {
+-                var cut = count;
+-                borrow out as &o in {
+-                    let b = buffer.bytes(o);
+-                    while cut > floor && int_of(b[cut - 1]) != slash() {
+-                        cut = cut - 1;
+-                    }
+-                }
+-                // `cut` is just past the separator before the component;
+-                // drop the separator too unless it is the root's.
+-                var keep = cut;
+-                if keep > floor {
+-                    keep = keep - 1;
+-                }
+-                let trimmed = trim_to(heap, out, keep);
+-                out = trimmed;
+-            }
+-        } else {
+-            if bytes.equal(part, "..") {
+-                flagged = true;
+-            }
+-            var count = 0;
+-            borrow out as &o in {
+-                count = buffer.size(o);
+-            }
+-            if count > 0 && !(base && count == 1) {
+-                out = buffer.push(heap, out, byte_of(slash()));
+-            }
+-            out = buffer.append(heap, out, part);
+-        }
+-        at = end + 1;
+-    }
+-    return (out, flagged);
+-}
+-
+-// `b` with only its first `n` bytes.
+-fn trim_to[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+-    var out = buffer.empty(heap, n + 1);
+-    borrow b as &r in {
+-        out = buffer.append(heap, out, buffer.bytes(r)[0..n]);
+-    }
+-    buffer.drop(heap, b);
+-    return out;
+-}
+-
+-// Whether `p` has a `..` component.
+-pub fn has_dotdot[&p](p: &p [byte]) -> [] bool {
+-    var at = 0;
+-    while at < len(p) {
+-        var end = at;
+-        while end < len(p) && int_of(p[end]) != slash() {
+-            end = end + 1;
+-        }
+-        if bytes.equal(p[at..end], "..") {
+-            return true;
+-        }
+-        at = end + 1;
+-    }
+-    return false;
+-}
+-
+-// If `abs` is `root` or under it, the offset where the part below `root`
+-// starts (past the separator); -1 otherwise. Both are normalised. A
+-// sibling sharing the byte prefix is not under it.
+-pub fn under[&r, &a](root: &r [byte], abs: &a [byte]) -> [] int {
+-    if bytes.equal(root, "/") {
+-        if len(abs) > 0 && int_of(abs[0]) == slash() {
+-            return 1;
+-        }
+-        return 0 - 1;
+-    }
+-    if !bytes.starts_with(abs, root) {
+-        return 0 - 1;
+-    }
+-    if len(abs) == len(root) {
+-        return len(abs);
+-    }
+-    if int_of(abs[len(root)]) == slash() {
+-        return len(root) + 1;
+-    }
+-    return 0 - 1;
+-}
+-
+-// A resolved operand: the path to open, and the spelling to show (the
+-// path relative to the root, or as given and normalised when there is no
+-// root).
+-pub res struct Resolved {
+-    full: buffer.Buffer,
+-    // `full[shown..]` is what output names it.
+-    shown: int,
+-    ok: bool,
+-}
+-
+-pub fn full[&r](r: &r Resolved) -> [] &r [byte] {
+-    return buffer.bytes(r.full);
+-}
+-
+-pub fn shown[&r](r: &r Resolved) -> [] &r [byte] {
+-    let b = buffer.bytes(r.full);
+-    return b[r.shown..len(b)];
+-}
+-
+-pub fn ok[&r](r: &r Resolved) -> [] bool {
+-    return r.ok;
+-}
+-
+-pub fn drop[&h](heap: &!h Heap, r: Resolved) -> [heap] int {
+-    let Resolved { full, shown, ok } = r;
+-    return buffer.drop(heap, full);
+-}
+-
+-fn refused[&h](heap: &!h Heap) -> [heap] Resolved {
+-    return Resolved { full: buffer.empty(heap, 1), shown: 0, ok: false };
+-}
+-
+-fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
+-    var w = fail.open(heap, rule, message, hint);
+-    if len(repair) > 0 {
+-        w = fail.retry_replacing(heap, w, args, at, repair);
+-    } else {
+-        w = fail.no_repair(heap, w);
+-    }
+-    w = fail.detail_open(heap, w);
+-    w = json.put_key(heap, w, "path");
+-    w = json.put_string(heap, w, arg(args, at));
+-    w = json.put_key(heap, w, "position");
+-    w = json.put_int(heap, w, at);
+-    return fail.add(heap, e, w);
+-}
+-
+-// Check a `--root` value: not empty, no `..`, not too long. Answers the
+-// normalised root, empty when there was none or it was refused.
+-pub fn root[&h, &g](heap: &!h Heap, args: &g Args, given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
+-    var e = errs;
+-    if at < 0 {
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    if len(given) == 0 {
+-        e = path_error(heap, e, args, "path.empty", "--root is empty", "name a directory, or leave --root out", at, "");
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    if len(given) > longest() {
+-        e = path_error(heap, e, args, "path.too-long", "--root is longer than 4096 bytes", "name a root of at most 4096 bytes", at, "");
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    if has_dotdot(given) {
+-        e = path_error(heap, e, args, "path.dotdot", "--root has a `..` component", "name the root without `..`", at, "");
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    let (norm, flagged) = normalise(heap, given, false);
+-    var out = norm;
+-    var count = 0;
+-    borrow out as &o in {
+-        count = buffer.size(o);
+-    }
+-    if count == 0 {
+-        // `--root .` and `--root ./`: the working directory.
+-        out = buffer.push(heap, out, byte_of('.'));
+-    }
+-    return (out, e);
+-}
+-
+-// Check operand `at` against `root` (normalised, or empty for none) and
+-// answer where to open it.
+-pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
+-    var e = errs;
+-    let given = arg(args, at);
+-    if len(given) == 0 {
+-        e = path_error(heap, e, args, "path.empty", "the path is empty", "name a path; an empty argument names nothing", at, "");
+-        return (refused(heap), e);
+-    }
+-    if len(given) > longest() {
+-        e = path_error(heap, e, args, "path.too-long", "the path is longer than 4096 bytes", "use a path of at most 4096 bytes", at, "");
+-        return (refused(heap), e);
+-    }
+-    let absolute = int_of(given[0]) == slash();
+-    if has_dotdot(given) {
+-        // Suggest the lexical normal form, when it climbs nowhere and (with
+-        // a root, for an absolute path) stays under the root.
+-        let (resolved, climbed) = normalise(heap, given, true);
+-        var suggestion = buffer.empty(heap, 1);
+-        borrow resolved as &r2 in {
+-            let text = buffer.bytes(r2);
+-            var good = !climbed && len(text) > 0;
+-            if good && len(root) > 0 && absolute {
+-                good = false;
+-            }
+-            if good {
+-                suggestion = buffer.append(heap, suggestion, text);
+-            }
+-        }
+-        buffer.drop(heap, resolved);
+-        borrow suggestion as &s in {
+-            e = path_error(heap, e, args, "path.dotdot", "the path has a `..` component", "name the file without `..`: run the tool in the directory that holds it, or give --root DIR and name the file relative to DIR (the tool does not resolve `..`, because a symlink makes `a/link/../b` something other than `a/b`)", at, buffer.bytes(s));
+-        }
+-        buffer.drop(heap, suggestion);
+-        return (refused(heap), e);
+-    }
+-    let (norm, flagged) = normalise(heap, given, false);
+-    if len(root) == 0 {
+-        var count = 0;
+-        borrow norm as &n in {
+-            count = buffer.size(n);
+-        }
+-        var out = norm;
+-        if count == 0 {
+-            out = buffer.push(heap, out, byte_of('.'));
+-        }
+-        return (Resolved { full: out, shown: 0, ok: true }, e);
+-    }
+-    if absolute {
+-        var below = 0 - 1;
+-        var suggestion = buffer.empty(heap, 1);
+-        borrow norm as &n in {
+-            let text = buffer.bytes(n);
+-            below = under(root, text);
+-            if below >= 0 {
+-                if below < len(text) {
+-                    suggestion = buffer.append(heap, suggestion, text[below..len(text)]);
+-                } else {
+-                    suggestion = buffer.push(heap, suggestion, byte_of('.'));
+-                }
+-            }
+-        }
+-        buffer.drop(heap, norm);
+-        if below >= 0 {
+-            borrow suggestion as &s in {
+-                e = path_error(heap, e, args, "path.absolute", "the path is absolute, and paths are relative to --root", "write it relative to --root", at, buffer.bytes(s));
+-            }
+-        } else {
+-            e = path_error(heap, e, args, "path.outside-root", "the path is not under --root", "name a path inside --root", at, "");
+-        }
+-        buffer.drop(heap, suggestion);
+-        return (refused(heap), e);
+-    }
+-    var full = buffer.empty(heap, len(root) + len(given) + 2);
+-    full = buffer.append(heap, full, root);
+-    if !bytes.equal(root, "/") {
+-        full = buffer.push(heap, full, byte_of(slash()));
+-    }
+-    var shown = 0;
+-    borrow full as &f in {
+-        shown = buffer.size(f);
+-    }
+-    var count = 0;
+-    borrow norm as &n in {
+-        count = buffer.size(n);
+-        full = buffer.append(heap, full, buffer.bytes(n));
+-    }
+-    buffer.drop(heap, norm);
+-    if count == 0 {
+-        full = buffer.push(heap, full, byte_of('.'));
+-    }
+-    return (Resolved { full: full, shown: shown, ok: true }, e);
+-}
+-
+-// The normal form of `p` with `..` applied, for tests.
+-pub fn lexical[&h, &p](heap: &!h Heap, p: &p [byte]) -> [heap] (buffer.Buffer, bool) {
+-    return normalise(heap, p, true);
+-}
+-
+-// The root of a build-time variant (D14, `dev/variant`): the
+-// program's `Fs` is narrowed to `baked`, so its authority names the
+-// directory, and every path must be under it. `--root` may be omitted or
+-// may name `baked` itself; any other value is refused, because a path
+-// outside the narrowed prefix would trap rather than answer.
+-pub fn baked[&h, &g](heap: &!h Heap, args: &g Args, baked: &static [byte], given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
+-    var e = errs;
+-    if at >= 0 {
+-        let (norm, flagged) = normalise(heap, given, false);
+-        var same = false;
+-        borrow norm as &n in {
+-            same = bytes.equal(buffer.bytes(n), baked) && !has_dotdot(given);
+-        }
+-        buffer.drop(heap, norm);
+-        if !same {
+-            e = path_error(heap, e, args, "path.outside-root", "this build is confined to one directory, and --root names another", "omit --root: this build's root is fixed (introspect names it)", at, "");
+-        }
+-    }
+-    var out = buffer.empty(heap, len(baked));
+-    out = buffer.append(heap, out, baked);
+-    return (out, e);
+-}
+diff -ruN base/generated/archive/built.cho tree/generated/archive/built.cho
+--- base/generated/archive/built.cho	2026-12-03 10:39:22
++++ tree/generated/archive/built.cho	2026-12-03 10:39:40
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"align_base\",\"all_same\",\"alphabet\",\"authority\",\"back_len\",\"bits_at\",\"body\",\"built\",\"bytes\",\"bytes_ceiling\",\"c_declared\",\"c_failure\",\"c_failure_at\",\"c_flag\",\"c_flagged\",\"c_has_pending\",\"c_header_at\",\"c_held\",\"c_hn\",\"c_kind\",\"c_mode\",\"c_most\",\"c_pad\",\"c_pending_size\",\"c_phase\",\"c_pos\",\"c_remaining\",\"c_seen\",\"c_size\",\"catalogue\",\"check_size\",\"checksum_ok\",\"code_meaning\",\"code_name\",\"code_of\",\"collect_cap\",\"compare\",\"compiler\",\"count\",\"count\",\"count\",\"count\",\"count\",\"count\",\"count_byte\",\"covers\",\"crc_update\",\"cstring\",\"data_range\",\"decimal\",\"decode\",\"decode\",\"default_accuracy\",\"default_norm\",\"default_of\",\"depth_ceiling\",\"digit_of\",\"distance\",\"done\",\"emits\",\"ends_with\",\"enotdir\",\"entries\",\"entries\",\"entries_ceiling\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"extra\",\"fail\",\"failed\",\"failed\",\"failed\",\"failure\",\"failure_at\",\"field\",\"field_of\",\"field_of\",\"file_mode\",\"fill\",\"find\",\"find$int\",\"find_end\",\"find_in\",\"find_slot$int\",\"find_state\",\"finish\",\"flag_table\",\"format_name\",\"full\",\"get$int\",\"get$int\",\"go_on\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has$int\",\"has_body\",\"has_control\",\"has_dotdot\",\"hash\",\"hash3\",\"have\",\"header_name\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"high_bit\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"input\",\"input_size\",\"into_length\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_error\",\"is_flag\",\"is_gzip\",\"is_hex\",\"is_loop\",\"is_match\",\"is_named\",\"is_rep\",\"is_rep0_long\",\"is_rep_g0\",\"is_rep_g1\",\"is_rep_g2\",\"is_tail\",\"is_unmatched\",\"is_utf8\",\"is_valid\",\"is_ws\",\"is_zero\",\"item\",\"kind\",\"kind_directory\",\"kind_directory\",\"kind_file\",\"kind_file\",\"kind_name\",\"kind_of\",\"kind_of\",\"le16\",\"le32\",\"le32\",\"le32\",\"le32\",\"le64\",\"le_n\",\"lead_bits\",\"leaf\",\"len_match\",\"len_rep\",\"literal_base\",\"longest\",\"longest\",\"looks_like\",\"looks_like\",\"looks_like\",\"looks_like\",\"looks_like_tar\",\"low_mask\",\"low_mask64\",\"lshr\",\"lshr64\",\"mask32\",\"mask32\",\"matches\",\"max_accuracy\",\"max_depth\",\"max_symbol\",\"merge\",\"message_of\",\"min_of\",\"mode\",\"mode_executable\",\"mode_file\",\"name\",\"name\",\"name_of\",\"name_room\",\"nearest\",\"needed_directory\",\"not32\",\"not_after\",\"nth\",\"octal\",\"ok\",\"operand_count\",\"operand_index\",\"order_of\",\"output\",\"p1\",\"p2\",\"p3\",\"p4\",\"p5\",\"p_block\",\"p_codes\",\"p_done\",\"p_head\",\"p_stored\",\"p_trailer\",\"parent_of\",\"parse_nat\",\"pax_value\",\"ph_collect\",\"ph_end\",\"ph_failed\",\"ph_header\",\"ph_skip\",\"piece\",\"plain_byte\",\"pos_slot_base\",\"pos_special\",\"probs_size\",\"quantum\",\"rename_unsupported\",\"repairable_in\",\"reversed\",\"rotl\",\"rotr32\",\"rotr64\",\"round_up\",\"rule_of\",\"s_at\",\"s_buf\",\"s_count\",\"s_crc\",\"s_end\",\"s_eof\",\"s_from\",\"s_last\",\"s_limit\",\"s_made\",\"s_name_len\",\"s_phase\",\"s_stored\",\"s_total\",\"scan_failure_at\",\"scan_for\",\"schema\",\"second_range\",\"selector\",\"shell_builtin\",\"shown\",\"shr33\",\"size\",\"size\",\"size$int\",\"slash\",\"slot_count\",\"special_bits\",\"split_point\",\"start\",\"starts_with\",\"starts_zero\",\"status\",\"stop\",\"string_end\",\"summary_in\",\"table_size\",\"take\",\"take\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"unsafe_at\",\"unsafe_name\",\"update\",\"usable\",\"valid\",\"value_index\",\"varint\",\"w_blcount\",\"w_clcode\",\"w_clfreq\",\"w_cllen\",\"w_dcode\",\"w_dfreq\",\"w_dlen\",\"w_hw\",\"w_lcode\",\"w_lens\",\"w_lfreq\",\"w_llen\",\"w_next\",\"w_rles\",\"w_rlex\",\"w_size\",\"was_seen\",\"width_of\",\"window_size\",\"xround\",\"xxh64\"],\"functions\":589}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"align_base\",\"all_same\",\"alphabet\",\"authority\",\"back_len\",\"bits_at\",\"body\",\"built\",\"bytes\",\"bytes_ceiling\",\"c_declared\",\"c_failure\",\"c_failure_at\",\"c_flag\",\"c_flagged\",\"c_has_pending\",\"c_header_at\",\"c_held\",\"c_hn\",\"c_kind\",\"c_mode\",\"c_most\",\"c_pad\",\"c_pending_size\",\"c_phase\",\"c_pos\",\"c_remaining\",\"c_seen\",\"c_size\",\"catalogue\",\"check_size\",\"checksum_ok\",\"code_meaning\",\"code_name\",\"code_of\",\"collect_cap\",\"compare\",\"compiler\",\"count\",\"count\",\"count\",\"count\",\"count\",\"count\",\"count_byte\",\"covers\",\"crc_update\",\"cstring\",\"data_range\",\"decimal\",\"decode\",\"decode\",\"default_accuracy\",\"default_norm\",\"default_of\",\"depth_ceiling\",\"digit_of\",\"distance\",\"done\",\"emits\",\"ends_with\",\"enotdir\",\"entries\",\"entries\",\"entries_ceiling\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"extra\",\"fail\",\"failed\",\"failed\",\"failed\",\"failure\",\"failure_at\",\"field\",\"field_of\",\"field_of\",\"file_mode\",\"fill\",\"find\",\"find$int\",\"find_end\",\"find_in\",\"find_slot$int\",\"find_state\",\"finish\",\"flag_table\",\"format_name\",\"full\",\"get$int\",\"get$int\",\"go_on\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has$int\",\"has_body\",\"has_control\",\"has_dotdot\",\"hash\",\"hash3\",\"have\",\"header_name\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"high_bit\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"input\",\"input_size\",\"into_length\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_error\",\"is_flag\",\"is_gzip\",\"is_hex\",\"is_loop\",\"is_match\",\"is_named\",\"is_rep\",\"is_rep0_long\",\"is_rep_g0\",\"is_rep_g1\",\"is_rep_g2\",\"is_tail\",\"is_unmatched\",\"is_utf8\",\"is_valid\",\"is_ws\",\"is_zero\",\"item\",\"kind\",\"kind_directory\",\"kind_directory\",\"kind_file\",\"kind_file\",\"kind_name\",\"kind_of\",\"kind_of\",\"le16\",\"le32\",\"le32\",\"le32\",\"le32\",\"le64\",\"le_n\",\"lead_bits\",\"leaf\",\"len_match\",\"len_rep\",\"literal_base\",\"longest\",\"longest\",\"looks_like\",\"looks_like\",\"looks_like\",\"looks_like\",\"looks_like_tar\",\"low_mask\",\"low_mask64\",\"lshr\",\"lshr64\",\"mask32\",\"mask32\",\"matches\",\"max_accuracy\",\"max_depth\",\"max_symbol\",\"merge\",\"message_of\",\"min_of\",\"mode\",\"mode_executable\",\"mode_file\",\"name\",\"name\",\"name_of\",\"name_room\",\"nearest\",\"needed_directory\",\"not32\",\"not_after\",\"nth\",\"octal\",\"ok\",\"operand_count\",\"operand_index\",\"order_of\",\"output\",\"p1\",\"p2\",\"p3\",\"p4\",\"p5\",\"p_block\",\"p_codes\",\"p_done\",\"p_head\",\"p_stored\",\"p_trailer\",\"parent_of\",\"parse_nat\",\"pax_value\",\"ph_collect\",\"ph_end\",\"ph_failed\",\"ph_header\",\"ph_skip\",\"piece\",\"plain_byte\",\"pos_slot_base\",\"pos_special\",\"probs_size\",\"quantum\",\"rename_unsupported\",\"repairable_in\",\"reversed\",\"rotl\",\"rotr32\",\"rotr64\",\"round_up\",\"rule_of\",\"s_at\",\"s_buf\",\"s_count\",\"s_crc\",\"s_end\",\"s_eof\",\"s_from\",\"s_last\",\"s_limit\",\"s_made\",\"s_name_len\",\"s_phase\",\"s_stored\",\"s_total\",\"scan_failure_at\",\"scan_for\",\"schema\",\"second_range\",\"selector\",\"shell_builtin\",\"shown\",\"shr33\",\"size\",\"size\",\"size$int\",\"slash\",\"slot_count\",\"special_bits\",\"split_point\",\"start\",\"starts_with\",\"starts_zero\",\"status\",\"stop\",\"string_end\",\"summary_in\",\"table_size\",\"take\",\"take\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"unsafe_at\",\"unsafe_name\",\"update\",\"usable\",\"valid\",\"value_index\",\"varint\",\"w_blcount\",\"w_clcode\",\"w_clfreq\",\"w_cllen\",\"w_dcode\",\"w_dfreq\",\"w_dlen\",\"w_hw\",\"w_lcode\",\"w_lens\",\"w_lfreq\",\"w_llen\",\"w_next\",\"w_rles\",\"w_rlex\",\"w_size\",\"was_seen\",\"width_of\",\"window_size\",\"xround\",\"xxh64\"],\"functions\":590}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/hash/built.cho tree/generated/hash/built.cho
+--- base/generated/hash/built.cho	2026-12-03 10:39:22
++++ tree/generated/hash/built.cho	2026-12-03 10:39:37
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"nth\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\"],\"functions\":224}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"nth\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\"],\"functions\":225}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/jsonq/built.cho tree/generated/jsonq/built.cho
+--- base/generated/jsonq/built.cho	2026-12-03 10:39:22
++++ tree/generated/jsonq/built.cho	2026-12-03 10:39:36
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_read\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_read\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"at\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"error_code\",\"error_message\",\"error_position\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind\",\"kind_of\",\"kind_word\",\"lead_bits\",\"listed\",\"longest\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"next_point\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"point_width\",\"pointer_ok\",\"position\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"skip\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"string_equals\",\"string_length\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"valid\",\"value_index\",\"width_of\"],\"functions\":236}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_read\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_read\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"at\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"error_code\",\"error_message\",\"error_position\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind\",\"kind_of\",\"kind_word\",\"lead_bits\",\"listed\",\"longest\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"next_point\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"point_width\",\"pointer_ok\",\"position\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"skip\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"string_equals\",\"string_length\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"valid\",\"value_index\",\"width_of\"],\"functions\":237}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/list/built.cho tree/generated/list/built.cho
+--- base/generated/list/built.cho	2026-12-03 10:39:22
++++ tree/generated/list/built.cho	2026-12-03 10:39:39
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"code_meaning\",\"code_name\",\"compare\",\"compiler\",\"count\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"failed\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind\",\"kind_directory\",\"kind_file\",\"kind_link\",\"kind_name\",\"kind_of\",\"kind_other\",\"kind_unknown\",\"lead_bits\",\"longest\",\"max_depth\",\"message_of\",\"most_depth\",\"most_entries\",\"name\",\"name_of\",\"nearest\",\"not_after\",\"nth\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"truncated\",\"under\",\"valid\",\"value_index\",\"width_of\"],\"functions\":228}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"code_meaning\",\"code_name\",\"compare\",\"compiler\",\"count\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"failed\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind\",\"kind_directory\",\"kind_file\",\"kind_link\",\"kind_name\",\"kind_of\",\"kind_other\",\"kind_unknown\",\"lead_bits\",\"longest\",\"max_depth\",\"message_of\",\"most_depth\",\"most_entries\",\"name\",\"name_of\",\"nearest\",\"not_after\",\"nth\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"truncated\",\"under\",\"valid\",\"value_index\",\"width_of\"],\"functions\":229}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/move/built.cho tree/generated/move/built.cho
+--- base/generated/move/built.cho	2026-12-03 10:39:22
++++ tree/generated/move/built.cho	2026-12-03 10:39:38
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"bad_name\",\"built\",\"bytes\",\"catalogue\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"discard\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_directory_name\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_directory\",\"kind_file\",\"kind_link\",\"kind_name\",\"kind_of\",\"lead_bits\",\"leaf\",\"listed\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"no_outcome\",\"ok\",\"operand_count\",\"operand_index\",\"parent_of\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\",\"would_block\"],\"functions\":253}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"bad_name\",\"built\",\"bytes\",\"catalogue\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"discard\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_directory_name\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_directory\",\"kind_file\",\"kind_link\",\"kind_name\",\"kind_of\",\"lead_bits\",\"leaf\",\"listed\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"no_outcome\",\"ok\",\"operand_count\",\"operand_index\",\"parent_of\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\",\"would_block\"],\"functions\":254}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/peek/built.cho tree/generated/peek/built.cho
+--- base/generated/peek/built.cho	2026-12-03 10:39:22
++++ tree/generated/peek/built.cho	2026-12-03 10:39:35
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"any_nul\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"chunk_size\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"done\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"failed\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"has_nul\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"length\",\"line\",\"listed\",\"long\",\"longest\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"need\",\"number\",\"offset\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"range\",\"repairable_in\",\"rule_of\",\"saw_nul\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"text\",\"tool\",\"under\",\"valid\",\"value_index\",\"value_offset\",\"width_of\"],\"functions\":234}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"any_nul\",\"authority\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"chunk_size\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"done\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"failed\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"has_nul\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"length\",\"line\",\"listed\",\"long\",\"longest\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"need\",\"number\",\"offset\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"range\",\"repairable_in\",\"rule_of\",\"saw_nul\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"text\",\"tool\",\"under\",\"valid\",\"value_index\",\"value_offset\",\"width_of\"],\"functions\":235}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/replace/built.cho tree/generated/replace/built.cho
+--- base/generated/replace/built.cho	2026-12-03 10:39:22
++++ tree/generated/replace/built.cho	2026-12-03 10:39:34
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"budget\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"diff_ceiling\",\"digit_of\",\"discard\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_directory_name\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"leaf\",\"line_count\",\"listed\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"occurrences\",\"ok\",\"operand_count\",\"operand_index\",\"parent_of\",\"parse_nat\",\"plain_byte\",\"prefix\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_line\",\"starts_with\",\"string_end\",\"suffix\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\",\"would_block\"],\"functions\":254}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"budget\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"diff_ceiling\",\"digit_of\",\"discard\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_directory_name\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"leaf\",\"line_count\",\"listed\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"occurrences\",\"ok\",\"operand_count\",\"operand_index\",\"parent_of\",\"parse_nat\",\"plain_byte\",\"prefix\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_line\",\"starts_with\",\"string_end\",\"suffix\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\",\"would_block\"],\"functions\":255}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/seek/built.cho tree/generated/seek/built.cho
+--- base/generated/seek/built.cho	2026-12-03 10:39:22
++++ tree/generated/seek/built.cho	2026-12-03 10:39:33
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"broken\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"chunk_size\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"counted\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"emitted\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_from\",\"find_in\",\"finish\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"horspool\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"last_newline\",\"lead_bits\",\"line_end\",\"line_start\",\"longest\",\"lower\",\"max_depth\",\"message_of\",\"more\",\"name_of\",\"nearest\",\"none\",\"nth\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"rarest\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"searched\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"truncated\",\"under\",\"upper\",\"valid\",\"value_index\",\"value_offset\",\"width_of\"],\"functions\":237}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"broken\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"chunk_size\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"counted\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"emits\",\"emitted\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_from\",\"find_in\",\"finish\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"horspool\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"last_newline\",\"lead_bits\",\"line_end\",\"line_start\",\"longest\",\"lower\",\"max_depth\",\"message_of\",\"more\",\"name_of\",\"nearest\",\"none\",\"nth\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"rarest\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"searched\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"truncated\",\"under\",\"upper\",\"valid\",\"value_index\",\"value_offset\",\"width_of\"],\"functions\":238}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/tally/built.cho tree/generated/tally/built.cho
+--- base/generated/tally/built.cho	2026-12-03 10:39:22
++++ tree/generated/tally/built.cho	2026-12-03 10:39:36
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_read\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_read\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"any_nul\",\"authority\",\"before\",\"built\",\"bytes\",\"catalogue\",\"chunk_size\",\"code_meaning\",\"code_name\",\"compare\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"done\",\"emits\",\"enotdir\",\"entries\",\"entries$int\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"failed\",\"field\",\"field_of\",\"field_of\",\"find\",\"find$int\",\"find_in\",\"find_slot$int\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hash\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_live$int\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"key_at$int\",\"key_ceiling\",\"key_of\",\"kind_of\",\"lead_bits\",\"length\",\"line\",\"line_ceiling\",\"listed\",\"long\",\"longest\",\"max_depth\",\"message_of\",\"more\",\"name_of\",\"nearest\",\"need\",\"none\",\"number\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"seed\",\"sentences\",\"shell_builtin\",\"shown\",\"shr33\",\"size\",\"size$int\",\"size$int\",\"slash\",\"slot_count\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"text\",\"tool\",\"under\",\"valid\",\"value_at$int\",\"value_index\",\"value_offset\",\"width_of\"],\"functions\":255}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"err_write\",\"file_read\",\"fs_read\",\"heap\",\"io_read\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_read\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"any_nul\",\"authority\",\"before\",\"built\",\"bytes\",\"catalogue\",\"chunk_size\",\"code_meaning\",\"code_name\",\"compare\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"digit_of\",\"distance\",\"done\",\"emits\",\"enotdir\",\"entries\",\"entries$int\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"failed\",\"field\",\"field_of\",\"field_of\",\"find\",\"find$int\",\"find_in\",\"find_slot$int\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hash\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_flag\",\"is_hex\",\"is_live$int\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"key_at$int\",\"key_ceiling\",\"key_of\",\"kind_of\",\"lead_bits\",\"length\",\"line\",\"line_ceiling\",\"listed\",\"long\",\"longest\",\"max_depth\",\"message_of\",\"more\",\"name_of\",\"nearest\",\"need\",\"none\",\"number\",\"ok\",\"operand_count\",\"operand_index\",\"parse_nat\",\"plain_byte\",\"repairable_in\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"seed\",\"sentences\",\"shell_builtin\",\"shown\",\"shr33\",\"size\",\"size$int\",\"size$int\",\"slash\",\"slot_count\",\"start\",\"starts_with\",\"string_end\",\"summary_in\",\"takes_value\",\"tape_len\",\"text\",\"tool\",\"under\",\"valid\",\"value_at$int\",\"value_index\",\"value_offset\",\"width_of\"],\"functions\":256}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/generated/write/built.cho tree/generated/write/built.cho
+--- base/generated/write/built.cho	2026-12-03 10:39:22
++++ tree/generated/write/built.cho	2026-12-03 10:39:33
+@@ -7,7 +7,7 @@
+ // written for, as `introspect` prints them (cancho docs/agent-toolbox.md D12).
+ 
+ pub fn authority() -> [] &static [byte] {
+-    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_read\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_read\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"budget\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"diff_ceiling\",\"digit_of\",\"discard\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_directory_name\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"leaf\",\"line_count\",\"listed\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"ok\",\"operand_count\",\"operand_index\",\"parent_of\",\"parse_nat\",\"plain_byte\",\"prefix\",\"rename_unsupported\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_line\",\"starts_with\",\"string_end\",\"suffix\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"width_of\",\"would_block\"],\"functions\":257}";
++    return "{\"bounded\":true,\"unbounded_by\":[],\"effects\":[\"args\",\"dir_read\",\"dir_write\",\"err_write\",\"file_read\",\"file_write\",\"fs_read\",\"heap\",\"io_read\",\"io_write\"],\"labels\":[{\"name\":\"args\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_read\",\"argument\":null,\"bounded\":true},{\"name\":\"dir_write\",\"argument\":null,\"bounded\":true},{\"name\":\"err_write\",\"argument\":null,\"bounded\":true},{\"name\":\"file_read\",\"argument\":null,\"bounded\":true},{\"name\":\"file_write\",\"argument\":null,\"bounded\":true},{\"name\":\"fs_read\",\"argument\":\"\",\"bounded\":true,\"confinement\":\"lexical\"},{\"name\":\"heap\",\"argument\":null,\"bounded\":true},{\"name\":\"io_read\",\"argument\":null,\"bounded\":true},{\"name\":\"io_write\",\"argument\":null,\"bounded\":true}],\"never_touches\":[\"the network\",\"signals\",\"other programs\",\"foreign code\"],\"foreign_symbols\":[],\"pure\":[\"alphabet\",\"authority\",\"budget\",\"built\",\"bytes\",\"catalogue\",\"ceiling\",\"code_meaning\",\"code_name\",\"compiler\",\"count\",\"count\",\"count\",\"count_byte\",\"decode\",\"default_of\",\"diff_ceiling\",\"digit_of\",\"discard\",\"distance\",\"emits\",\"enotdir\",\"entries\",\"entry\",\"entry\",\"entry_at\",\"entry_end\",\"entry_in\",\"equal\",\"err_control\",\"err_depth\",\"err_end\",\"err_escape\",\"err_full\",\"err_number\",\"err_syntax\",\"err_trailing\",\"err_utf8\",\"escape_width\",\"exit_code\",\"exit_in_entry\",\"exit_of_in\",\"expected\",\"field\",\"field_of\",\"field_of\",\"find\",\"find_in\",\"finish\",\"first\",\"flag_table\",\"full\",\"get$int\",\"guarantee_keys\",\"guarantees_has\",\"has\",\"has_control\",\"has_dotdot\",\"hex4\",\"hex_digit\",\"hex_digit\",\"hex_digit\",\"hex_value\",\"hex_value\",\"in_choice\",\"in_range\",\"index_of\",\"index_of_short\",\"io_rule\",\"is_ascii\",\"is_digit\",\"is_digit\",\"is_directory_name\",\"is_flag\",\"is_hex\",\"is_loop\",\"is_named\",\"is_tail\",\"is_utf8\",\"is_valid\",\"is_ws\",\"item\",\"kind_of\",\"lead_bits\",\"leaf\",\"line_count\",\"listed\",\"longest\",\"low_mask64\",\"lshr64\",\"mask32\",\"max_depth\",\"message_of\",\"name_of\",\"nearest\",\"ok\",\"operand_count\",\"operand_index\",\"parent_of\",\"parse_nat\",\"plain_byte\",\"prefix\",\"rename_unsupported\",\"repairable_in\",\"rotr64\",\"rule_of\",\"scan_for\",\"schema\",\"second_range\",\"sentences\",\"shell_builtin\",\"shown\",\"size\",\"size$int\",\"slash\",\"start\",\"starts_line\",\"starts_with\",\"string_end\",\"suffix\",\"summary_in\",\"takes_value\",\"tape_len\",\"tool\",\"under\",\"update\",\"valid\",\"value_index\",\"value_offset\",\"width_of\",\"would_block\"],\"functions\":259}";
+ }
+ 
+ pub fn schema() -> [] &static [byte] {
+diff -ruN base/manifests/archive.authority.json tree/manifests/archive.authority.json
+--- base/manifests/archive.authority.json	2026-12-03 10:39:22
++++ tree/manifests/archive.authority.json	2026-12-03 10:39:40
+@@ -389,5 +389,5 @@
+     "xround",
+     "xxh64"
+   ],
+-  "functions": 589
++  "functions": 590
+ }
+diff -ruN base/manifests/hash.authority.json tree/manifests/hash.authority.json
+--- base/manifests/hash.authority.json	2026-12-03 10:39:22
++++ tree/manifests/hash.authority.json	2026-12-03 10:39:37
+@@ -173,5 +173,5 @@
+     "value_index",
+     "width_of"
+   ],
+-  "functions": 224
++  "functions": 225
+ }
+diff -ruN base/manifests/jsonq.authority.json tree/manifests/jsonq.authority.json
+--- base/manifests/jsonq.authority.json	2026-12-03 10:39:22
++++ tree/manifests/jsonq.authority.json	2026-12-03 10:39:36
+@@ -191,5 +191,5 @@
+     "value_index",
+     "width_of"
+   ],
+-  "functions": 236
++  "functions": 237
+ }
+diff -ruN base/manifests/list.authority.json tree/manifests/list.authority.json
+--- base/manifests/list.authority.json	2026-12-03 10:39:22
++++ tree/manifests/list.authority.json	2026-12-03 10:39:39
+@@ -176,5 +176,5 @@
+     "value_index",
+     "width_of"
+   ],
+-  "functions": 228
++  "functions": 229
+ }
+diff -ruN base/manifests/move.authority.json tree/manifests/move.authority.json
+--- base/manifests/move.authority.json	2026-12-03 10:39:22
++++ tree/manifests/move.authority.json	2026-12-03 10:39:38
+@@ -197,5 +197,5 @@
+     "width_of",
+     "would_block"
+   ],
+-  "functions": 253
++  "functions": 254
+ }
+diff -ruN base/manifests/peek.authority.json tree/manifests/peek.authority.json
+--- base/manifests/peek.authority.json	2026-12-03 10:39:22
++++ tree/manifests/peek.authority.json	2026-12-03 10:39:35
+@@ -184,5 +184,5 @@
+     "value_offset",
+     "width_of"
+   ],
+-  "functions": 234
++  "functions": 235
+ }
+diff -ruN base/manifests/replace.authority.json tree/manifests/replace.authority.json
+--- base/manifests/replace.authority.json	2026-12-03 10:39:22
++++ tree/manifests/replace.authority.json	2026-12-03 10:39:34
+@@ -199,5 +199,5 @@
+     "width_of",
+     "would_block"
+   ],
+-  "functions": 254
++  "functions": 255
+ }
+diff -ruN base/manifests/seek.authority.json tree/manifests/seek.authority.json
+--- base/manifests/seek.authority.json	2026-12-03 10:39:22
++++ tree/manifests/seek.authority.json	2026-12-03 10:39:33
+@@ -186,5 +186,5 @@
+     "value_offset",
+     "width_of"
+   ],
+-  "functions": 237
++  "functions": 238
+ }
+diff -ruN base/manifests/tally.authority.json tree/manifests/tally.authority.json
+--- base/manifests/tally.authority.json	2026-12-03 10:39:22
++++ tree/manifests/tally.authority.json	2026-12-03 10:39:36
+@@ -203,5 +203,5 @@
+     "value_offset",
+     "width_of"
+   ],
+-  "functions": 255
++  "functions": 256
+ }
+diff -ruN base/manifests/write.authority.json tree/manifests/write.authority.json
+--- base/manifests/write.authority.json	2026-12-03 10:39:22
++++ tree/manifests/write.authority.json	2026-12-03 10:39:33
+@@ -202,8 +202,9 @@
+     "update",
+     "valid",
+     "value_index",
++    "value_offset",
+     "width_of",
+     "would_block"
+   ],
+-  "functions": 257
++  "functions": 259
+ }

@@ -1,0 +1,68 @@
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-12-03 10:09:45
++++ tree/src/proxy.cho	2026-12-03 10:13:33
+@@ -871,8 +871,9 @@
+ }
+ 
+ // Deadlines: a client whose phase or whole request has run out of time is answered 408 or 504, or, if its response has
+-// begun, simply closed.
+-fn sweep[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, now: int) -> [conn_write, poll] int {
++// begun, simply closed. A client whose upstream phase runs out while it still owes request body is answered 504 without
++// counting the upstream as failed: the upstream was waiting for the rest of the request, not failing to answer it.
++pub fn sweep[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, now: int) -> [conn_write, poll] int {
+     let st = contents(core.state);
+     var k = 0;
+     while k < shared.slot_limit() {
+@@ -925,7 +926,9 @@
+                     slots.health_fail(tab, core, st[p + 11], now);
+                     slots.refuse(tab, core, k, 504, "timeout.connect", now);
+                 } else if st[p + 3] == 3 {
+-                    slots.health_fail(tab, core, st[p + 11], now);
++                    if st[p + 10] == 1 {
++                        slots.health_fail(tab, core, st[p + 11], now);
++                    }
+                     slots.refuse(tab, core, k, 504, "timeout.upstream", now);
+                 } else {
+                     shared.drop_session(tab, core, k);
+diff -ruN base/tests/e2e/stalled_upload_test.py tree/tests/e2e/stalled_upload_test.py
+--- base/tests/e2e/stalled_upload_test.py	1970-01-01 01:00:00
++++ tree/tests/e2e/stalled_upload_test.py	2026-12-03 10:13:33
+@@ -0,0 +1,38 @@
++import pathlib
++import sys
++import tempfile
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++
++def text(x):
++    return x.decode() if isinstance(x, bytes) else str(x)
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(),
++                       admin=True, circuit=3)
++        try:
++            # Three uploads that send a partial body and then nothing: each is answered 504 by the upstream timeout.
++            for i in range(3):
++                ans = text(P.request(gw, b"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nab"))
++                case_ok = " 504 " in ans.split("\r\n", 1)[0] and "timeout.upstream" in ans
++                print("stalled upload %d: 504 timeout.upstream: %s" % (i + 1, "ok" if case_ok else "FAIL %r" % (ans[:200],)))
++                ok = ok and case_ok
++
++            # The circuit must still be closed: an ordinary request is answered by the upstream.
++            ans = text(P.request(gw, b"GET /echo HTTP/1.1\r\nHost: a\r\n\r\n"))
++            case_ok = ans.startswith("HTTP/1.1 200") and "proxy.circuit-open" not in ans
++            print("GET after three stalls: 200, circuit closed: %s" % ("ok" if case_ok else "FAIL %r" % (ans[:200],)))
++            ok = ok and case_ok
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++main()

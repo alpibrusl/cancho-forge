@@ -1,0 +1,57 @@
+Issue 08 in cancho-tools, slice 1 of 1: peek --bytes A:B --count-lines is accepted and answers total_lines: null, the same as without the flag. It is refused as `args.conflict` (exit 2), as `--lines` with `--bytes` already is. Making `--count-lines` report `total_lines` beside a byte range is left for a later change (see the end).
+
+Today: in tools/peek/peek.cho, `body` refuses `--lines` with `--bytes` and nothing else. `--count-lines` is read only by `read_lines`, which runs in lines mode. In bytes mode `read_bytes` never reads it, so the flag is silently ignored. The flag table in `flag_table` also says, with no exception, "read to the end and report total_lines". The issue says a flag is either acted on or refused, and this one is neither.
+
+Facts the builder cannot find alone:
+* flag_problem(heap, e, rule, message, hint, flags) already exists in tools/peek/peek.cho. It builds an error with no repair and a detail naming the flags. `body` uses it for the `--lines`/`--bytes` conflict.
+* cli.has(parsed, table, name) is how `body` tests whether a flag was given.
+* The refusal is reached before any read, because `body` only reads the file when no error has been recorded.
+
+Exactly what to change:
+
+1. tools/peek/peek.cho, in `body`, directly after the existing `--lines`/`--bytes` conflict check, add:
+
+Before:
+```
+    if cli.has(parsed, table, "lines") && cli.has(parsed, table, "bytes") {
+        e = flag_problem(heap, e, "args.conflict", "--lines and --bytes exclude each other", "ask for lines or for bytes", "--lines --bytes");
+    }
+```
+After (the same block, then this added):
+```
+    if cli.has(parsed, table, "lines") && cli.has(parsed, table, "bytes") {
+        e = flag_problem(heap, e, "args.conflict", "--lines and --bytes exclude each other", "ask for lines or for bytes", "--lines --bytes");
+    }
+    if cli.has(parsed, table, "bytes") && cli.has(parsed, table, "count-lines") {
+        e = flag_problem(heap, e, "args.conflict", "--bytes and --count-lines exclude each other", "count lines with --lines, or drop --count-lines", "--bytes --count-lines");
+    }
+```
+
+2. tools/peek/peek.cho, in `flag_table`, change only the help text of the `count-lines` entry. Keep the rest of the string as it is.
+
+Before (the entry):
+```
+count-lines||bool|none||read to the end and report total_lines;
+```
+After:
+```
+count-lines||bool|none||read to the end and report total_lines, with --lines only (--bytes refuses it as args.conflict);
+```
+Do not use a `|` or ; in the help text, since both separate table fields and entries.
+
+3. Add a new file tests/conformance/test_peek_bytes_count_lines.py. It imitates tests/conformance/test_peek_count_lines.py, which already tests the lines mode of `peek`. Use `harness` (`harness.run`, `harness.Fixture`, `Result.first_rule`, `Result.doc`) and fx.path(name) in a harness.Fixture(), cleaned up in `tearDown`.
+   * Setup: write `five.txt` with the content `a\nb\nc\nd\ne\n`.
+   * Test one: run peek --root . --bytes 0:3 --count-lines five.txt in the fixture. Check that the status is 2 and that first_rule() is `args.conflict`. This fails before the change, when the status is 0.
+   * Test two: run peek --root . --lines 1:2 --count-lines five.txt. Check that the status is 0 and that doc() gives `total_lines` 5. This pins the lines mode, which must not change.
+   * Test three: run peek introspect, and check that the help of the `--count-lines` flag contains `--bytes`. This keeps the help in step with the refusal.
+
+What must not change:
+* The output of peek --bytes A:B without `--count-lines`, including total_lines: null.
+* The output of peek --lines with or without `--count-lines`.
+* Every other flag, its kind and default, and the rule list.
+* The edition line of tools/peek/peek.cho (it stays edition 5), and the contract/ files.
+* The `--lines` with `--bytes` refusal.
+
+The test to add is the new tests/conformance/test_peek_bytes_count_lines.py described in step 3. It starts a five-line file and checks the refusal, the unchanged lines answer, and the help text.
+
+Out of scope: docs/reference.md says "`--count-lines` fills in `total_lines`" in the `--bytes` sentence. That file is outside the builder's allowed paths, so a person must make that edit. The other alternative, making --bytes --count-lines report `total_lines`, is also left for a later change. This change does not decide between the two, but it does make the current behaviour a refusal, so the issue's "Done when" holds for the refusal branch.

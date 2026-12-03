@@ -1,0 +1,64 @@
+Stop a request that times out while its client still owes request body from counting as an upstream failure, for issue 05 (the circuit opened by stalled uploads). This is the whole issue in one change; no other part of it is touched here.
+
+Today: in `src/proxy.cho`, `sweep` answers a client whose upstream phase has run out of time with a 504, and always counts the upstream as failed first:
+
+```
+                } else if st[p + 3] == 3 {
+                    slots.health_fail(tab, core, st[p + 11], now);
+                    slots.refuse(tab, core, k, 504, "timeout.upstream", now);
+```
+
+The upstream phase starts when the upstream has connected, and the client may still be sending its body then. In that state the upstream is waiting for the rest of the request, so it has not failed to answer. `health_fail` (in `src/slots.cho`) still increments `upstream_failures_total` and, at `circuit_threshold`, opens the circuit. A client that keeps sending nothing after a partial `Content-Length` or chunked body therefore shuts a healthy upstream out.
+
+Facts the builder cannot find alone:
+- The client slot field 10 (in the layout comment at the top of `src/proxy.cho`) is "1 once the whole request body has been forwarded (or there is none)". It is 0 while a `Content-Length` body is not fully received and while a chunked body has no last chunk.
+- `refuse_as` in `src/slots.cho` already calls `release_trial` for the client before it answers, so a stalled client that held the half-open trial hands it back through the existing path. No change is needed there.
+
+Exactly what to change:
+
+File `src/proxy.cho`, in `sweep`, in the branch for st[p + 3] == 3. Before:
+
+```
+                } else if st[p + 3] == 3 {
+                    slots.health_fail(tab, core, st[p + 11], now);
+                    slots.refuse(tab, core, k, 504, "timeout.upstream", now);
+```
+
+After:
+
+```
+                } else if st[p + 3] == 3 {
+                    if st[p + 10] == 1 {
+                        slots.health_fail(tab, core, st[p + 11], now);
+                    }
+                    slots.refuse(tab, core, k, 504, "timeout.upstream", now);
+```
+
+Leave the `timeout.connect` and `timeout.total` branches as they are. Leave the edition 6; line as it is.
+
+Add a new file `tests/e2e/stalled_upload_test.py`. It is a script test in the form of `tests/e2e/path_truncated_test.py`. For how `deploy.toml` is written and how `upstream_timeout_ms` is set, read the `Gateway` class in `tests/proxy_test.py`, and set the upstream timeout short the same way the helper does. Do not start `cancho` or the gateway binary by name.
+
+What it starts: one `P.Upstream` that answers normally, and one `P.Gateway` with `circuit=3` and `admin=True`, using the `P.Gateway` signature shown in the test environment.
+
+What it checks:
+1. Three raw connections, each sending POST /echo with Content-Length: 10 and the body `ab`, then nothing. Each must get `504` with rule `timeout.upstream`, as read from the response or from `gw.log_since`.
+2. An ordinary GET /echo afterwards must return `200`, and the upstream's connection count must have grown for it.
+3. The circuit must be closed: the `GET` above is the proof, because an open circuit would answer 503 proxy.circuit-open.
+
+Print one line per case and exit 1 if any case fails, as in the example in the test environment. The test must fail on the unchanged code: with the change absent, step 2 gets 503 proxy.circuit-open.
+
+Do not change any existing test. `tests/proxy_test.py` (including its stalled-upstream and circuit tests) must still pass, which keeps the rule that a whole request sent to a silent upstream still counts.
+
+What must not change:
+- Any upstream response path. A request whose body was fully forwarded and then gets no answer in time still gets 504 timeout.upstream and still calls `health_fail`.
+- The `timeout.connect` and `timeout.total` branches of `sweep`.
+- `health_fail`, `circuit_admit`, `refuse_as` and `release_trial` in `src/slots.cho`, and the layout comment in `src/proxy.cho`.
+- The response to the client: the status and rule stay 504 timeout.upstream.
+- The file list: only `src/proxy.cho` (edited) and `tests/e2e/stalled_upload_test.py` (new).
+
+The test to add: `tests/e2e/stalled_upload_test.py`, imitating `tests/e2e/path_truncated_test.py`. It starts one normal upstream and one gateway with `circuit=3`, sends three stalled uploads, waits for three 504 timeout.upstream answers, then sends a GET /echo and checks for a `200` and for the upstream seeing that request. It fails before the change because the circuit opens after the third stall.
+
+Out of scope, for later changes:
+- The second and third bullets of "Done when" are covered by the test above only in part. Checking a stalled chunked body (a body with no last chunk) through the same path, and a stalled upload holding the half-open trial, are later slices.
+- Upstream failure visibility (a log line or metric when the circuit opens or closes) and the optional active health check named in `docs/health.md` section 4.
+- Any change to `docs/health.md` or `docs/proxy.md` to describe the new rule.

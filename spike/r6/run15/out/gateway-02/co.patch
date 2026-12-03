@@ -1,0 +1,90 @@
+diff -ruN base/src/shared.cho tree/src/shared.cho
+--- base/src/shared.cho	2026-12-03 09:27:07
++++ tree/src/shared.cho	2026-12-03 09:28:34
+@@ -335,7 +335,7 @@
+     if st[p + 31] > 0 {
+         route_index = st[p + 31] - 1;
+     }
+-    metrics.record(contents(core.stats), contents(core.rnames), st[p + 29], route_index, st[p + 11], now - st[p + 24], wait_ms, st[p + 28], st[p + 27], meta_get(core, k, 68, 1), st[p + 17] == 1);
++    metrics.record(contents(core.stats), contents(core.rnames), st[p + 29], route_index, st[p + 11], now - st[p + 24], wait_ms, st[p + 28], st[p + 27], meta_get(core, k, 68, 1), st[p + 17] == 1 && st[p + ws_mode()] == 0);
+     var at = ids[4];
+     if ids[5] > 0 && logq_size() - at >= accesslog.max_line() * 2 {
+         let announced = accesslog.dropped_line(q[at..at + accesslog.max_line()], ids[2] + now, ids[5]);
+diff -ruN base/tests/e2e/ws_retry_test.py tree/tests/e2e/ws_retry_test.py
+--- base/tests/e2e/ws_retry_test.py	1970-01-01 01:00:00
++++ tree/tests/e2e/ws_retry_test.py	2026-12-03 09:28:34
+@@ -0,0 +1,74 @@
++import pathlib
++import socket
++import sys
++import tempfile
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as pt
++import websocket_test as W
++
++
++def prom_retries(admin_port, name):
++    s = socket.create_connection(("127.0.0.1", admin_port), timeout=5)
++    s.sendall(b"GET /metrics?format=prometheus HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
++    data = b""
++    while True:
++        chunk = s.recv(65536)
++        if not chunk:
++            break
++        data += chunk
++    s.close()
++    body = data.split(b"\r\n\r\n", 1)[1].decode()
++    prefix = 'cancho_gateway_upstream_retries_total{upstream="%s"}' % name
++    for line in body.splitlines():
++        if line.startswith(prefix):
++            return int(line.rsplit(" ", 1)[1])
++    return None
++
++
++def up_counts(m, name):
++    for u in m["upstreams"]:
++        if u.get("name") == name:
++            return u["responses"], u["retries"]
++    return None, None
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = W.WsUpstream(pt.free_port())
++        gw = W.Gateway(tmp, up.port, pt.free_port())
++        try:
++            before = gw.metrics()
++            resp0, retry0 = up_counts(before, "up")
++            prom0 = prom_retries(gw.admin, "up")
++
++            for i in range(3):
++                ws = W.connect_ws(gw, "/v16/CP%d" % i)
++                W.echo_roundtrip(ws)
++                ws.close()
++            W.settle_down(gw)
++
++            after = gw.metrics()
++            resp1, retry1 = up_counts(after, "up")
++            prom1 = prom_retries(gw.admin, "up")
++
++            c1 = resp1 is not None and resp0 is not None and resp1 - resp0 == 3
++            print("responses rose by 3: %s" % ("ok" if c1 else "FAIL"))
++            ok = ok and c1
++
++            c2 = retry1 is not None and retry0 is not None and retry1 == retry0
++            print("json retries unchanged by upgrades: %s" % ("ok" if c2 else "FAIL"))
++            ok = ok and c2
++
++            c3 = prom0 is not None and prom1 is not None and prom1 == prom0
++            print("prometheus upstream_retries_total unchanged: %s" % ("ok" if c3 else "FAIL"))
++            ok = ok and c3
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++if __name__ == "__main__":
++    main()

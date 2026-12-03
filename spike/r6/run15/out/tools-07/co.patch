@@ -1,0 +1,93 @@
+diff -ruN base/tests/conformance/test_peek_bytes_next.py tree/tests/conformance/test_peek_bytes_next.py
+--- base/tests/conformance/test_peek_bytes_next.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_bytes_next.py	2026-12-03 10:58:43
+@@ -0,0 +1,67 @@
++"""`peek --bytes` answers its cursor when the range stops before the end of the file (cancho-tools issue 07).
++
++A byte range that ends before the end of the file has more to read, so `next` must say where to continue, as a line
++range does. A range that reaches the end answers `next: null`, and an open range does too.
++
++Checked on a ten-byte file, by running the built binary:
++
++* `--bytes 2:5` answers `eof` false and `next` {"byte": 5}, and its text is `234`;
++* `--bytes 2:10` answers `eof` true and `next` null;
++* following `next` from 0:4 reads the whole file: the text is `0123456789`, and the last answer has `eof` true;
++* every answer passes the tool's schema.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run, validate
++
++TEN = b"0123456789"
++
++
++class PeekBytesNext(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="peek-bytes-next-")
++        self.root = os.path.join(self.dir, "root")
++        os.makedirs(self.root)
++        with open(os.path.join(self.root, "ten.txt"), "wb") as f:
++            f.write(TEN)
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def peek(self, byte_range):
++        r = run("peek", "--root", self.root, "--bytes", byte_range, "ten.txt")
++        self.assertEqual(r.status, 0, r)
++        self.assertEqual(validate(r), [], r)
++        return r.doc()["data"]
++
++    def test_range_before_the_end_answers_its_cursor(self):
++        d = self.peek("2:5")
++        self.assertFalse(d["eof"])
++        self.assertEqual(d["next"], {"byte": 5})
++        self.assertEqual(d["text"], "234")
++
++    def test_range_to_the_end_answers_no_cursor(self):
++        d = self.peek("2:10")
++        self.assertTrue(d["eof"])
++        self.assertIsNone(d["next"])
++
++    def test_following_next_reads_the_whole_file(self):
++        texts = []
++        cursor = 0
++        while True:
++            d = self.peek("%d:%d" % (cursor, cursor + 4))
++            texts.append(d["text"])
++            if d["next"] is None:
++                break
++            self.assertIsNotNone(d["next"], d)
++            cursor = d["next"]["byte"]
++        self.assertEqual("".join(texts), "0123456789")
++        self.assertTrue(d["eof"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-03 10:57:20
++++ tree/tools/peek/peek.cho	2026-12-03 10:58:43
+@@ -230,8 +230,7 @@
+     return (json.finish(items), plain, s, errno);
+ }
+ 
+-// Bytes `from..to` (to -1: to the end) through `file_pread`, within the
+-// budget.
++// Replaces `read_bytes` only. A byte range that stops before the end of the file now answers its cursor, as line ranges do.
+ fn read_bytes[&h, &f](heap: &!h Heap, file: &!f File, from: int, to: int, budget: int, size: int) -> [heap, file_read] (buffer.Buffer, Seen, int) {
+     var end = size;
+     if to >= 0 && to < end {
+@@ -277,7 +276,7 @@
+         }
+     }
+     var next = 0 - 1;
+-    if truncated {
++    if truncated || to >= 0 && to < size {
+         next = at;
+     }
+     var binary = false;

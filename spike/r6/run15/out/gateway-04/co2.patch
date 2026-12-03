@@ -1,0 +1,79 @@
+diff -ruN base/src/wsframe.cho tree/src/wsframe.cho
+--- base/src/wsframe.cho	2026-12-03 09:47:29
++++ tree/src/wsframe.cho	2026-12-03 10:00:58
+@@ -598,19 +598,20 @@
+                     return at;
+                 }
+                 let b1 = int_of(data[at + 1]);
+-                var want_mask = 0;
+-                if dir == 0 {
+-                    want_mask = 1;
+-                }
+-                if b1 / 128 != want_mask {
+-                    return viol(ws, b, 5, at, 1);
+-                }
++                // The control-frame and Close length checks come before the mask bit: both are read from the first two bytes.
+                 let l7 = b1 & 127;
+                 if op >= 8 && l7 > 125 {
+                     return viol(ws, b, 3, at, 1);
+                 }
+                 if op == 8 && l7 == 1 {
+                     return viol(ws, b, 4, at, 1);
++                }
++                var want_mask = 0;
++                if dir == 0 {
++                    want_mask = 1;
++                }
++                if b1 / 128 != want_mask {
++                    return viol(ws, b, 5, at, 1);
+                 }
+                 var ext = 0;
+                 if l7 == 126 {
+diff -ruN base/tests/wsframe_test.cho tree/tests/wsframe_test.cho
+--- base/tests/wsframe_test.cho	2026-12-03 09:47:29
++++ tree/tests/wsframe_test.cho	2026-12-03 10:00:58
+@@ -1173,3 +1173,44 @@
+     }
+     return 0;
+ }
++
++fn test_control_and_close_length_faults_are_judged_before_the_mask_bit() -> [] int {
++    region a {
++        let ws = alloc_slice[a](wsframe.state_len(), 0);
++        let buf = alloc_slice[a](16, byte_of(0));
++        // Unmasked Ping with a 7-bit length of 126, from the client: the control-frame rule, nothing forwarded.
++        buf[0] = byte_of(137);
++        buf[1] = byte_of(126);
++        wsframe.init(ws, 0);
++        test.assert_eq(wsframe.scan(ws, 0, buf[0..2], 1048576, false, false), 0);
++        test.assert_eq(ws[16 + 14], 1);
++        test.assert_eq(ws[16 + 15], 3);
++        // Unmasked Close of length 1: the Close rule.
++        buf[0] = byte_of(136);
++        buf[1] = byte_of(1);
++        buf[2] = byte_of(7);
++        wsframe.init(ws, 0);
++        test.assert_eq(wsframe.scan(ws, 0, buf[0..3], 1048576, false, false), 0);
++        test.assert_eq(ws[16 + 14], 1);
++        test.assert_eq(ws[16 + 15], 4);
++        // The same two faults with the mask bit set: the same rules.
++        buf[0] = byte_of(137);
++        buf[1] = byte_of(254);
++        wsframe.init(ws, 0);
++        test.assert_eq(wsframe.scan(ws, 0, buf[0..2], 1048576, false, false), 0);
++        test.assert_eq(ws[16 + 15], 3);
++        buf[0] = byte_of(136);
++        buf[1] = byte_of(129);
++        wsframe.init(ws, 0);
++        test.assert_eq(wsframe.scan(ws, 0, buf[0..2], 1048576, false, false), 0);
++        test.assert_eq(ws[16 + 15], 4);
++        // A frame whose only fault is the mask bit is still the mask rule.
++        buf[0] = byte_of(129);
++        buf[1] = byte_of(2);
++        wsframe.init(ws, 0);
++        test.assert_eq(wsframe.scan(ws, 0, buf[0..2], 1048576, false, false), 0);
++        test.assert_eq(ws[16 + 14], 1);
++        test.assert_eq(ws[16 + 15], 5);
++    }
++    return 0;
++}

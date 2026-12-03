@@ -1,0 +1,79 @@
+diff -ruN base/tests/conformance/test_peek_bytes_count_lines.py tree/tests/conformance/test_peek_bytes_count_lines.py
+--- base/tests/conformance/test_peek_bytes_count_lines.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_bytes_count_lines.py	2026-12-03 11:03:48
+@@ -0,0 +1,53 @@
++"""`peek --bytes` refuses `--count-lines` as args.conflict (cancho-tools issue 08).
++
++`--count-lines` is read only in lines mode. With `--bytes` it used to be accepted and silently ignored, answering
++`total_lines: null`. It is now refused before any read, and the lines mode is unchanged.
++
++Checked on a five-line file, by running the built binary:
++
++* `--bytes 0:3 --count-lines` exits 2 with `args.conflict`;
++* `--lines 1:2 --count-lines` exits 0 and counts `total_lines` 5;
++* the `--count-lines` help in `introspect` names `--bytes`, so the help matches the refusal.
++"""
++
++import json
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import introspect, run
++
++FIVE = b"a\nb\nc\nd\ne\n"
++
++
++class PeekBytesCountLines(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="peek-bytes-count-")
++        self.root = os.path.join(self.dir, "root")
++        os.makedirs(self.root)
++        with open(os.path.join(self.root, "five.txt"), "wb") as f:
++            f.write(FIVE)
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def test_bytes_with_count_lines_is_refused(self):
++        r = run("peek", "--root", self.root, "--bytes", "0:3", "--count-lines", "five.txt")
++        self.assertEqual(r.status, 2, r)
++        self.assertEqual(r.first_rule(), "args.conflict", r)
++
++    def test_lines_with_count_lines_still_counts(self):
++        r = run("peek", "--root", self.root, "--lines", "1:2", "--count-lines", "five.txt")
++        self.assertEqual(r.status, 0, r)
++        self.assertEqual(r.doc()["data"]["total_lines"], 5)
++
++    def test_count_lines_help_names_the_refusal(self):
++        flags = introspect("peek")["flags"]
++        counted = [f for f in flags if f["name"] == "--count-lines"]
++        self.assertEqual(len(counted), 1)
++        self.assertIn("--bytes", json.dumps(counted[0]))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-03 11:02:57
++++ tree/tools/peek/peek.cho	2026-12-03 11:03:48
+@@ -38,7 +38,7 @@
+ import toolbox.text;
+ 
+ fn flag_table() -> [] &static [byte] {
+-    return "root||path|root||resolve PATH relative to this directory and refuse paths outside it;lines|n|text|none|1:100|the lines A:B to return, 1-based and inclusive, A: runs to the end of the file or the budget;bytes|c|text|none||the bytes A:B to return, 0-based and end-exclusive;max-bytes||nat|none|65536|the most text returned, past it the answer is truncated with a next cursor (ceiling 16777216);max-line-bytes||nat|none|1048576|the longest line returned whole, a longer one is limit.line-too-long (ceiling 16777216);count-lines||bool|none||read to the end and report total_lines;format||choice:json/text|none|json|json for a program, text (cat -n) for a person";
++    return "root||path|root||resolve PATH relative to this directory and refuse paths outside it;lines|n|text|none|1:100|the lines A:B to return, 1-based and inclusive, A: runs to the end of the file or the budget;bytes|c|text|none||the bytes A:B to return, 0-based and end-exclusive;max-bytes||nat|none|65536|the most text returned, past it the answer is truncated with a next cursor (ceiling 16777216);max-line-bytes||nat|none|1048576|the longest line returned whole, a longer one is limit.line-too-long (ceiling 16777216);count-lines||bool|none||read to the end and report total_lines, with --lines only (--bytes refuses it as args.conflict);format||choice:json/text|none|json|json for a program, text (cat -n) for a person";
+ }
+ 
+ fn tool() -> [] describe.Tool {
+@@ -373,6 +373,9 @@
+     let text_mode = bytes.equal(cli.text(args, parsed, table, "format"), "text");
+     if cli.has(parsed, table, "lines") && cli.has(parsed, table, "bytes") {
+         e = flag_problem(heap, e, "args.conflict", "--lines and --bytes exclude each other", "ask for lines or for bytes", "--lines --bytes");
++    }
++    if cli.has(parsed, table, "bytes") && cli.has(parsed, table, "count-lines") {
++        e = flag_problem(heap, e, "args.conflict", "--bytes and --count-lines exclude each other", "count lines with --lines, or drop --count-lines", "--bytes --count-lines");
+     }
+     if cli.has(parsed, table, "bytes") {
+         let (a, b) = range(cli.text(args, parsed, table, "bytes"), false);

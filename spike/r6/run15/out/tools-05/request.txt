@@ -1,0 +1,32 @@
+This fixes issue 05 of cancho-tools, "archive: --as gz with two PATHs reads both files and prints receipts before refusing the invocation", as one slice: the refusal moves ahead of the reading. The rest of the issue is out of scope.
+
+Today: in `create_archive` in tools/archive/archive.cho, the check that --as gz and --as zst take exactly one file runs after the PATH loop has already read, hashed and reported every PATH. The loop calls `atomic.read_all` and `put_file` for each one, so a `file` record with a sha256 is printed for each, and then the check refuses the invocation. A PATH that does not exist answers `io.not-found` (exit 3) instead of the usage error. The check, as it stands at the end of the if ok { block:
+
+```
+        if (bytes.equal(format, "gz") || bytes.equal(format, "zst")) && cli.operand_count(parsed) != 2 {
+            e = flag_problem(heap, e, "args.too-many-operands", "--as gz and --as zst compress exactly one file", "archive --op create --as gz ARCHIVE FILE", "PATH");
+        }
+```
+
+Fix: test the count before the walk, so that nothing is read when it is wrong. The count includes the ARCHIVE, so more than two operands is the error. Exactly one PATH is still valid, and a count of one (no PATH) stays with `args.missing-operand`, which `body` already reports.
+
+Exactly what to change, in tools/archive/archive.cho, function `create_archive`:
+
+1. Delete the check quoted above from inside the if ok { block, after the while k < cli.operand_count(parsed) && !gathered.broken loop. Leave the borrow e as &er in { count = sync(...) ... } block that follows it as it is.
+
+2. Insert this immediately after the closing brace of the borrow target as &tp in { ... } block and before the line     if ok {:
+
+```
+    if (bytes.equal(format, "gz") || bytes.equal(format, "zst")) && cli.operand_count(parsed) > 2 {
+        e = flag_problem(heap, e, "args.too-many-operands", "--as gz and --as zst compress exactly one file", "archive --op create --as gz ARCHIVE FILE", "PATH");
+        ok = false;
+    }
+```
+
+Setting `ok` to false skips the whole walk, the reading and every `file` record, with or without `--dry-run` and whether or not the PATHs exist. The archive name is still checked before this, so an existing ARCHIVE still gets its `conflict.exists` record as before. The `end` record and exit 2 come from the existing code in `body`.
+
+What must not change: the flag table, the rule catalogue (`args.too-many-operands` is already in the `rules` string of tool()), the `zip`, `tgz`, `tar` and `tzst` paths, the single-PATH `gz` and `zst` behaviour, `tools/archive/archive.cho`'s `body` and `load`, and every other file. Bump nothing else; the edition stays 9.
+
+The test to add: a new file tests/conformance/test_archive_operands.py, which imitates tests/conformance/test_archive.py (its use of harness.Fixture, harness.run, .status, .lines() and .first_rule()). Run it as an ordinary unittest module from the root of the built copy. It creates a fixture with first.txt and second.txt, and runs archive --root ROOT --op create --as gz out.gz first.txt second.txt through harness.run. It checks that the status is 2, that the first rule is args.too-many-operands, that no line has type "file", and that out.gz does not exist. It repeats the call with `--dry-run`, and again with a third operand absent.txt that does not exist, where it must still be status 2 and not 3. Last, it checks that --as gz out.gz first.txt still answers status 0 and creates out.gz. Before the change the first, second and third cases fail, because they print `file` records and answer status 0 or 3.
+
+Out of scope: the rest of the issue, including the --as zst path being checked by the same test (it is covered, but nothing else in it changes), the version and the wording of docs/archive.md, and any change to what `introspect` says about the operands.

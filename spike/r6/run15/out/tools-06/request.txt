@@ -1,0 +1,67 @@
+Make archive --op create refuse PATHs that add the same file twice (the same path given twice, or a file and a directory above it), with `archive.duplicate-entry` and no archive left behind, for --as tar, `tgz` and `zip`. This is the first slice of issue 06 (archive: `create` writes an archive that `extract` refuses when a file is named twice); the rest of the issue is out of scope.
+
+Today: in `tools/archive/archive.cho`, the function `create_archive` gathers each PATH with `gather` and appends the entries to one tar buffer. Its only check of names is the one that the archive itself does not exist. Its finishing step is:
+
+```
+            archive = tar.finish(heap, archive);
+            if bytes.equal(format, "zip") {
+```
+
+Nothing looks at the names that were gathered, so archive --op create --as tgz made.tgz pkg/one.txt pkg writes an archive with `pkg/one.txt` in it twice, and answers ok: true with an `archive_sha256`. `extract` then refuses that archive with `archive.duplicate-entry`. The extract side already has this rule (`extract_entries` refuses two file entries with one name), and `docs/archive.md` section 4.3 says the same. The fix is to apply that rule at create, before anything is written.
+
+Facts you cannot find alone:
+* tar.parse(heap, data, most) returns `tar.Entries`; `tar.count`, tar.name(entries, k), tar.kind(entries, k), tar.kind_file() and `tar.drop` are in `tools/archive/tar.cho`.
+* was_seen(m, key) (in `tools/archive/archive.cho`, above `extract_entries`) takes a `map.Map[int]` by value and answers the map and whether the key is in it. `map.empty`, `map.put` and `map.drop` come from `std.map`, which `archive.cho` already imports.
+* refuse(heap, e, rule, message, hint, shown, key, value) in `archive.cho` builds one error. `Gathered` is the struct already used in `create_archive`; a copy with broken: true stops the write, because every write in `create_archive` is guarded by `!gathered.broken`.
+
+Exactly what to change, all in `tools/archive/archive.cho`, in the function `create_archive`. Replace the two lines
+
+```
+            archive = tar.finish(heap, archive);
+            if bytes.equal(format, "zip") {
+```
+
+with
+
+```
+            archive = tar.finish(heap, archive);
+            var repeated = false;
+            borrow archive as &ar in {
+                let listed = tar.parse(heap, buffer.bytes(ar), most_entries);
+                borrow listed as &en in {
+                    var seen = map.empty(heap, 64, 0, 19);
+                    var k = 0;
+                    while k < tar.count(en) && !repeated {
+                        if tar.kind(en, k) == tar.kind_file() {
+                            let (after, twice) = was_seen(seen, tar.name(en, k));
+                            seen = after;
+                            if twice {
+                                repeated = true;
+                                e = refuse(heap, e, "archive.duplicate-entry", "two entries name the same file; extract would refuse this archive", "give each file once: a path given again, or a directory given beside a file it holds, adds the file twice", tar.name(en, k), "", 0);
+                            } else {
+                                seen = map.put(heap, seen, tar.name(en, k), 1);
+                            }
+                        }
+                        k = k + 1;
+                    }
+                    map.drop(heap, seen);
+                }
+                tar.drop(heap, listed);
+            }
+            if repeated {
+                gathered = Gathered { entries: gathered.entries, bytes: gathered.bytes, held: gathered.held, broken: true };
+            }
+            if bytes.equal(format, "zip") {
+```
+
+The rest of the function stays as it is: the zip and tgz steps still run, but when `repeated` is true the final block that writes the file is skipped (it is guarded by `!gathered.broken`), so no archive is written. Do not change `extract`, the gz and zst paths, the `refuse` helper, or any rule table or the extra() string (the rule `archive.duplicate-entry` already exists there).
+
+Also add a new file `tests/conformance/test_archive_duplicates.py`, imitating `tests/conformance/test_archive.py` (its imports, its use of `harness.run` and `harness.Fixture`, and its unittest layout). It runs from the root of a built copy and needs no Linux-only facts. For each of the formats `tar`, `tgz` and `zip` (file extensions `.tar`, `.tgz`, `.zip`):
+* Make a directory `pkg` with a file `pkg/one.txt` holding `one\n`, and a directory `unpacked`, under the fixture's root. Run the tool with `cwd` set to that root and the arguments --root . --op create --as FORMAT made.EXT pkg/one.txt pkg (then the same with pkg/one.txt pkg/one.txt, and with pkg pkg). Each must exit non-zero, must print an error line whose `rule` is `archive.duplicate-entry`, and must leave no `made.EXT` file in the root (check with `os.path.exists`).
+* A tree with no repeated name must still round trip: create `good.EXT` from `pkg` alone, then run --op extract --into unpacked good.EXT and assert exit 0 and that `unpacked/pkg/one.txt` holds `one\n`.
+
+Use `harness.validate` on the answers, as the existing tests do. The test file fails before the change (the first set of assertions gets exit 0 and no error) and passes after it.
+
+What must not change: the bytes written for any create that is not refused (sorted entries, the same tgz and zip output for the same files), --op list and --op extract, the rule catalogue, the authority row, and the edition of any file.
+
+Out of scope, as later changes: making `create` add a repeated file once instead of refusing (the other answer the issue allows); a refusal of a file and a directory with the same name when no file is repeated; the directory-only repeats, which tars allow; and the `dir_mkdir` and streaming questions in `docs/archive.md`.

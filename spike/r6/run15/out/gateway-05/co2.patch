@@ -1,0 +1,87 @@
+diff -ruN base/src/proxy.cho tree/src/proxy.cho
+--- base/src/proxy.cho	2026-12-03 10:09:45
++++ tree/src/proxy.cho	2026-12-03 10:25:11
+@@ -925,7 +925,10 @@
+                     slots.health_fail(tab, core, st[p + 11], now);
+                     slots.refuse(tab, core, k, 504, "timeout.connect", now);
+                 } else if st[p + 3] == 3 {
+-                    slots.health_fail(tab, core, st[p + 11], now);
++                    // A client that still owes request body is waiting on the client, not the upstream: that is no upstream failure.
++                    if st[p + 10] == 1 {
++                        slots.health_fail(tab, core, st[p + 11], now);
++                    }
+                     slots.refuse(tab, core, k, 504, "timeout.upstream", now);
+                 } else {
+                     shared.drop_session(tab, core, k);
+diff -ruN base/tests/e2e/stalled_upload_test.py tree/tests/e2e/stalled_upload_test.py
+--- base/tests/e2e/stalled_upload_test.py	1970-01-01 01:00:00
++++ tree/tests/e2e/stalled_upload_test.py	2026-12-03 10:25:11
+@@ -0,0 +1,68 @@
++import pathlib
++import sys
++import tempfile
++import threading
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++# A POST whose body is short of its Content-Length: the client then sends nothing more.
++STALLED = b"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nab"
++GET = b"GET /echo HTTP/1.1\r\nHost: a\r\n\r\n"
++
++
++def as_bytes(resp):
++    if isinstance(resp, bytes):
++        return resp
++    if isinstance(resp, str):
++        return resp.encode()
++    return repr(resp).encode()
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(),
++                       circuit=3, admin=True)
++        try:
++            answers = [None, None, None]
++
++            def run(i):
++                try:
++                    answers[i] = P.request(gw, STALLED)
++                except Exception as e:
++                    answers[i] = e
++
++            threads = [threading.Thread(target=run, args=(i,)) for i in range(3)]
++            for t in threads:
++                t.start()
++            for t in threads:
++                t.join(120)
++
++            for i in range(3):
++                got = as_bytes(answers[i]) if answers[i] is not None else b""
++                case_ok = b"504" in got and b"timeout.upstream" in got
++                print("stalled upload %d: 504 timeout.upstream: %s" % (i + 1, "ok" if case_ok else "FAIL %r" % (got[:200],)))
++                ok = ok and case_ok
++
++            resp = None
++            try:
++                resp = P.request(gw, GET)
++            except Exception as e:
++                resp = e
++            got = as_bytes(resp) if not isinstance(resp, Exception) else b""
++            case_ok = got.startswith(b"HTTP/1.1 200")
++            print("GET after three stalls: 200: " + ("ok" if case_ok else "FAIL %r" % (got[:200],)))
++            ok = ok and case_ok
++
++            case_ok = b"proxy.circuit-open" not in got and b" 503 " not in got[:20]
++            print("circuit closed (no proxy.circuit-open): " + ("ok" if case_ok else "FAIL"))
++            ok = ok and case_ok
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++main()
