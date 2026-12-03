@@ -1,0 +1,57 @@
+diff --git a/tests/conformance/test_archive_one_file_refusal.py b/tests/conformance/test_archive_one_file_refusal.py
+new file mode 100644
+index 0000000..9f36834
+--- /dev/null
++++ b/tests/conformance/test_archive_one_file_refusal.py
+@@ -0,0 +1,51 @@
++"""`archive --op create --as gz|zst` with more than one PATH is refused before anything is read or reported.
++
++`--as gz` and `--as zst` compress exactly one file, and two PATHs are `args.too-many-operands`, exit 2. Exit 2 is
++"the invocation is malformed; nothing was read" (`introspect`'s exit codes), and a `file` record is the receipt of a
++file written, or one a dry run would write (docs/archive.md section 4.4). So a refused invocation holds no `file`
++record, and does not open the PATHs: one that does not exist is not reported, because it was never looked at.
++Checked by running the built binary.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++
++class ArchiveOneFileRefusal(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="archive-one-")
++        for name in ("first.txt", "second.txt"):
++            with open(os.path.join(self.dir, name), "wb") as f:
++                f.write(name.encode() + b"\n")
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def check(self, *args):
++        r = run("archive", "--root", self.dir, "--op", "create", *args)
++        records = r.lines()
++        rules = [l["error"]["rule"] for l in records if l.get("type") == "error"]
++        self.assertEqual(r.status, 2, r)
++        self.assertEqual(rules, ["args.too-many-operands"], r)
++        self.assertEqual([l for l in records if l.get("type") == "file"], [], "a receipt for a file that was not written")
++        self.assertFalse(os.path.exists(os.path.join(self.dir, "out.bin")))
++
++    def test_gz_of_two_files_reports_no_file(self):
++        self.check("--as", "gz", "out.bin", "first.txt", "second.txt")
++
++    def test_zst_of_two_files_reports_no_file(self):
++        self.check("--as", "zst", "out.bin", "first.txt", "second.txt")
++
++    def test_a_dry_run_reports_no_file_either(self):
++        self.check("--as", "gz", "--dry-run", "out.bin", "first.txt", "second.txt")
++
++    def test_the_paths_are_not_opened(self):
++        self.check("--as", "gz", "out.bin", "first.txt", "absent.txt")
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,100 @@
+diff --git a/tests/e2e/timeout_total_once_test.py b/tests/e2e/timeout_total_once_test.py
+new file mode 100644
+index 0000000..a187f9e
+--- /dev/null
++++ b/tests/e2e/timeout_total_once_test.py
+@@ -0,0 +1,94 @@
++import os
++import pathlib
++import socket
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++import json
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++# A deployment whose whole-request limit (1 s) is shorter than its upstream limit (3 s), so that a
++# stalled upstream is refused by `timeout.total` and not by `timeout.upstream`.
++DEPLOY = """listen = %d
++header_timeout_ms = 500
++connect_timeout_ms = 500
++upstream_timeout_ms = 3000
++total_timeout_ms = 1000
++
++[[upstream]]
++name = "up"
++addr = "127.0.0.1:%d"
++
++[[route]]
++name = "main"
++path_prefix = "/"
++upstream = "up"
++"""
++
++
++def start(tmp, port, up_port):
++    deploy = pathlib.Path(tmp) / "deploy.toml"
++    deploy.write_text(DEPLOY % (port, up_port))
++    subprocess.run([sys.executable, str(P.ROOT / "scripts" / "generate.py"), str(deploy), "--out", tmp], check=True)
++    files = [os.path.join(tmp, n) for n in ("deploy.cho", "routes.cho", "tlsfiles.cho")] + P.dependencies()
++    files += [str(P.ROOT / "src" / (n + ".cho")) for n in P.SOURCES]
++    built = subprocess.run([P.LEX, "build", "--std", *files, "-o", os.path.join(tmp, "gateway")], capture_output=True, text=True)
++    assert built.returncode == 0, built.stderr[:400]
++    return subprocess.Popen([os.path.join(tmp, "gateway")], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
++
++
++def read_for(sock, seconds):
++    out = b""
++    end = time.time() + seconds
++    sock.settimeout(0.2)
++    while time.time() < end:
++        try:
++            data = sock.recv(65536)
++            if not data:
++                break
++            out += data
++        except socket.timeout:
++            pass
++        except OSError:
++            break
++    return out
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        port = P.free_port()
++        proc = start(tmp, port, up.port)
++        lines = []
++        threading.Thread(target=lambda: [lines.append(l) for l in proc.stdout], daemon=True).start()
++        time.sleep(0.5)
++        try:
++            # The client stays connected and silent after its request, as a client waiting for an answer does.
++            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
++            sock.sendall(b"GET /stall HTTP/1.1\r\nHost: a\r\n\r\n")
++            got = read_for(sock, 2.0)
++            sock.close()
++            time.sleep(1.5)
++
++            count = got.count(b"HTTP/1.1 504")
++            case_ok = b'"rule":"timeout.total"' in got and count == 1
++            print("timeout.total is answered with one 504: " + ("ok" if case_ok else "FAIL %d responses, %d bytes" % (count, len(got))))
++            ok = ok and case_ok
++
++            logged = [json.loads(l) for l in lines if b'"timeout.total"' in l]
++            one = got[:got.find(b"HTTP/1.1 504", 1)] if count > 1 else got
++            case_ok = len(logged) == 1 and logged[0].get("bytes_out") == len(one)
++            print("its log line counts one response's bytes: " + ("ok" if case_ok else "FAIL bytes_out %r, one response is %d bytes" % ([l.get("bytes_out") for l in logged], len(one))))
++            ok = ok and case_ok
++        finally:
++            proc.kill()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++main()

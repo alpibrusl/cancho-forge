@@ -1,0 +1,46 @@
+Fix peek --bytes so that a byte range ending before the end of the file answers next {"byte": B}, from issue 07 (the whole issue, one slice).
+
+Today: in `read_bytes` in tools/peek/peek.cho, the cursor is set only when the budget cut the range short:
+
+```
+    var next = 0 - 1;
+    if truncated {
+        next = at;
+    }
+```
+
+So peek --bytes 2:5 on a ten-byte file answers eof: false, truncated: false and next: null, though there is more to read and no cursor to it. A line range answers {"line": B+1} in the same case (`read_lines`), so the byte mode is inconsistent with it and with docs/reference.md, which says `next` says where to continue.
+
+Facts: `at` is the byte the read stopped at and `to` is the end of the range (-1 when open). `size` is the file's length. `eof` is already computed correctly as at >= size in the same function, so only `next` is wrong.
+
+Change, in tools/peek/peek.cho, in `read_bytes`, replace:
+
+```
+    var next = 0 - 1;
+    if truncated {
+        next = at;
+    }
+```
+
+with:
+
+```
+    var next = 0 - 1;
+    if truncated || (to >= 0 && to < size) {
+        next = at;
+    }
+```
+
+Nothing else in the file changes. The edition stays as it is.
+
+What must not change: `eof` and `truncated` in every mode; the line mode (`read_lines`, `put_seen`); the cursor when the range reaches the end (--bytes 2:10 on a ten-byte file must still answer next: null, and an open range `A:` still answers `null`); the error and budget behaviour; the schema schemas/peek.v1.json; and every other tool.
+
+The test to add: tests/conformance/test_peek_bytes_next.py, imitating tests/conformance/test_peek_count_lines.py for its use of harness.Fixture and harness.run. It writes a ten-byte file `0123456789` into the fixture and runs peek with --root at the fixture's root. It checks:
+- --bytes 2:5 answers `eof` false and `next` {"byte": 5}, and its text is `234`.
+- --bytes 2:10 answers `eof` true and `next` null.
+- Following `next` from --bytes 0:4 (run again with --bytes N: from each returned cursor, until `next` is null) reads the whole file: the concatenated text is `0123456789`, and the last answer has `eof` true.
+- Every answer passes harness.validate, which checks it against schemas/peek.v1.json.
+
+Before the change the first check fails (`next` is null), so the test fails before and passes after.
+
+Out of scope: nothing else in issue 07. Line-mode cursors already behave as the issue asks, and the `--max-bytes` cursor is unchanged.

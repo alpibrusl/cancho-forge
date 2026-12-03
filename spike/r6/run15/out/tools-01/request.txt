@@ -1,0 +1,41 @@
+Stop jsonq refusing a `--pointer` only because it contains `|`. Issue alpibrusl/cancho-tools#01, one slice: the filter check keeps only the leading `.`. Pointers such as `/a|b` and `/plain/x|y/1` are looked up, and jq filters such as `.a[0]` and .a[0] | length stay `query.unsupported-syntax`.
+
+Today: in `body` of `tools/jsonq/jsonq.cho`, the filter test also fires on any `|` anywhere in the pointer:
+
+```
+    if len(given) > 0 && (int_of(given[0]) == '.' || bytes.find(given, "|") >= 0) {
+```
+
+So --pointer '/a|b' on `{"a|b":1,"plain":{"x|y":[10,20]}}` is refused with `query.unsupported-syntax` and exit 2. That is wrong: `/a|b` is valid RFC 6901 syntax (`pointer_ok` accepts it), and the `|` is an ordinary key character. A string that starts with `/` is not a jq filter. A jq filter in this tool always starts with `.`, so the leading-`.` test is enough to catch it.
+
+Change only this in `body` of `tools/jsonq/jsonq.cho`. Before:
+
+```
+    if len(given) > 0 && (int_of(given[0]) == '.' || bytes.find(given, "|") >= 0) {
+```
+
+After:
+
+```
+    if len(given) > 0 && int_of(given[0]) == '.' {
+```
+
+The `bytes` import stays, because `bytes.equal` is still used in the file. Leave the comment above the branch as it is.
+
+What must not change:
+- `pointer_ok`, `resolve`, `unescape`, `index_of`, and the `query.bad-pointer` branch.
+- The `--keys`, `--length`, `--type`, `--exists` paths and their outputs.
+- The `query.no-such-path` and `query.wrong-kind` behaviour.
+- The flag table, the rules list in tool(), and `tools.toml`.
+- No file other than `tools/jsonq/jsonq.cho` and the new test file.
+
+The test to add: a new file `tests/conformance/test_jsonq_pipe_pointer.py`, imitating `tests/conformance/test_dotdot_hint.py` (a unittest module that calls the built tools through `harness.run`). It starts by using harness.Fixture(), writing `doc.json` with the content `{"a|b":1,"plain":{"x|y":[10,20]}}` into the fixture's root, and calling jsonq --root <fixture root> --pointer ... doc.json. It checks three things:
+1. --pointer /a|b gives status 0, and the document's `data.value` is 1.
+2. --pointer /plain/x|y/1 gives status 0, and `data.value` is 20.
+3. --pointer .a[0] and --pointer '.a[0] | length' each give status 2, with first_rule() equal to `query.unsupported-syntax`.
+
+The test fails before the change, because the first two cases currently exit 2 with `query.unsupported-syntax`. The test calls `tearDown` to clean up the fixture.
+
+Out of scope: the rest of the issue's documentation wording (`docs/reference.md`, which the issue quotes, and the `introspect` text for `--pointer`). Those are later changes.
+
+DECLINE is not needed: the fix is one line in one file, plus one test.

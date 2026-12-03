@@ -1141,3 +1141,138 @@ The stand-in's first attempt was refused for the same functions as R-18's in all
 **Checked.** cancho-code's gate with a new section (two functions of one name in two files: the refused one shown, the other and its neighbours not; with a `--select-from` list; a function too big to add: the selection kept, said, the model told); 8 new mutants, and with the `narrow`, `never-widened` and `blind` ones 27 run, all red (the other 139 left to CI); the 99 first selections of R-14 to R-17 replayed with the same bytes as before.
 
 **What this does not show.** No model was called. That a model shown the functions changes them rightly, and that builds take fewer attempts, is not measured: R-18's four were accepted without this. A function too big to add is still not shown, and only told. Section 46's item 3, a run on issues outside this set, stands.
+
+## 48. R-19: issues the design has not seen *(designed 2026-12-03; the set and the rule fixed here, before the run; `spike/r6/run15/`)*
+
+Section 46's item 3. Every run so far used the nine issues of section 6, and every change since R-6 was designed on them: R-18's 25 of 25
+were the requests the narrowing rules were read from. R-19 asks the question those runs cannot: does the writer with today's builder do an
+issue neither was shaped on? The readings here are the assistant's, not a person's.
+
+**Where the issues come from.** The two repositories have too few open issues that fit: read 2026-12-03, the gateway's open ones are a
+pin bump, CI, the generator, or more than one slice (#65 and #37 are the live lane's and decline, sections 30 to 36), and the tools' are
+benchmarks and a new feature. So the set is **new defects**, found for this run:
+
+* Two agents (this assistant's model, one per repository) read the code and the documents at the pilot's checkouts (gateway `816c9f0`,
+  tools `ddf917e`) and were asked for small defects, each with a test that fails for the reason claimed and a report "as an outside
+  reporter would write it": what happens, how to see it, what the documents say, done when. They were **not** shown this document, the
+  rules sheet, the writer's instruction, or any request; they were told not to write the fix and not to name their test in the report.
+* They returned 14 (tools 9, gateway 5). The assistant ran each test alone on the base: all 14 fail (`run15/proofs/*.base.out`), and
+  through the judge with a patch that changes nothing all 12 of the set say `HAND fail` (`run15/control-base.txt`).
+* **Two are left out, before the run, for one reason**: tools 03 and 04 have the cause of tools 02 (a path taken from the whole
+  `--flag=value` argument), and a fix of one may fix the others. Nothing else was left out, and no report was edited.
+
+**The set**: twelve issues, `spike/r6/set19.tsv`, texts in `run15/issues/`, tests in `run15/proofs/`.
+
+| id | the defect, in a line | the test |
+|---|---|---|
+| gateway 01 | a `504 timeout.total` is written again and again while the client stays (about 180,000 copies in 2 s) | e2e, a deployment with a short total timeout |
+| gateway 02 | every WebSocket upgrade adds one to the upstream's retry counter | e2e |
+| gateway 03 | the proxy listener's `405 route.method` has no `Allow` header | e2e |
+| gateway 04 | an unmasked control frame over 125 bytes is tagged `ws.frame-mask`, against the documented order | unit, `tests/wsframe_test.cho` |
+| gateway 05 | clients that stall their upload are counted as upstream failures and open the circuit | e2e |
+| tools 01 | `jsonq --pointer` refuses a key with a pipe in it as a jq filter | conformance |
+| tools 02 | `write --content-file=PATH` opens a file named `--content-file=PATH` | conformance |
+| tools 05 | `archive create --as gz` with two paths prints receipts, then refuses saying nothing was read | conformance |
+| tools 06 | `archive create` with a path named twice writes an archive `archive extract` refuses | conformance |
+| tools 07 | `peek --bytes A:B` short of the end answers `eof: false` and no `next` | conformance |
+| tools 08 | `peek --bytes A:B --count-lines` ignores the flag | conformance |
+| tools 09 | a `path.*` error writes a non-UTF-8 path with U+FFFD, not `{"b64": ...}` | conformance |
+
+**The run.** `run.sh` as in R-15 with two inputs more, both for the harness only: `ISSUES=run15/issues` (the issue's text from a file, as
+`gh issue view` would give it: the issues are not filed) and a `hand` of `proof` (the judge copies the proof's test over the written
+change, as it copies a hand change's test). Per issue: the writer once, with section 14's selection check and its one narrower try; for a `REQUEST`, two builds,
+each judged. Binaries: `cancho-build` from cancho-code main at `1e81e88` (narrowing, and a retry shown the function alone: sections 43
+and 47); the writer `ask`, Forge, its workers and the pilot's `cancho-agent` as R-15. `claude-haiku-5-5`. Ceiling: 6 US dollars.
+
+**The rule**, fixed here:
+
+* An issue is **done** when one of its builds is accepted and the proof's test passes on it; **wrong** when a build is accepted and the
+  proof's test fails. Two reports say more than one answer is right (tools 06 and 08: do it, or refuse) and their tests take either. A
+  build judged wrong is read once by the assistant against the report's "done when"; where the change does what the report asks and the
+  test wanted something the report does not say, it is reported both ways and named as the assistant's reading, as section 30's were.
+* A `DECLINE` is **not done**. Its reason is reported. Unlike section 6, a decline is scored: no person judged these doable, and the
+  rule below is set with that in mind.
+* A refusal for a rule on the sheet is the **writer's fault**. A request the selection check refuses twice (`unfit`), or a build refused `bundle-too-large`, is counted apart, as a **size
+  refusal**, because it is what sections 43 to 47 say is gone.
+* **R-19 passes with at least eight of twelve done, none wrong, no refusal the writer's fault, and no size refusal.**
+
+**Why eight, and what a failure may mean.** Two thirds, as section 6. Not known and not checked: that each defect can be fixed inside
+the builder's bounds (no new source file, the paths, one slice). No fix was written, by anyone. So an issue that is not built may be the
+issue's doing and not the writer's or the builder's; the rule counts it against them all the same, and the reading after the run says
+which it was, issue by issue. Passing is therefore the stronger result, and failing does not by itself say the design is wrong.
+
+**What R-19 cannot show.**
+
+* The reports were written by a model that had read the code. They name the documents, the behaviour and often the function at fault,
+  which is more than many issues a person files will say. A vague issue is not in this set.
+* The defects are the kind a reader of code finds: a contradiction with a document. No feature, no refactor (the writer's kinds `feature`
+  and `refactor` are not measured here).
+* Two repositories, the pilot's, the ones every earlier run used. The code is not new to the design even where the issue is.
+* Twelve issues, one writer call each: section 39 measured the writer's variance alone, and one call is one draw.
+
+**After.** Whatever the count, the numbers are recorded with each written request and each patch. If it passes, the person decides
+whether the writer is built into Forge (section 32's decision was made for the nine issues, not for these). The fourteen defects are real
+whatever the run says; whether they are filed as issues in the two repositories is the person's decision, apart from the run.
+
+
+## 49. R-19, run *(2026-12-03; `spike/r6/run15/out/`; the rule is section 48's, pushed before the run)*
+
+**R-19 passes, at the least the rule allows: eight of twelve done, none wrong, no refusal the writer's fault, no size refusal.** The
+readings below are the assistant's; no person has read the patches. Model `claude-haiku-5-5`, the builder built from cancho-code main
+`1e81e88` (`binaries.txt`), $1.41 of a $6 ceiling ($0.25 the writer, $1.17 the builds).
+
+| issue | writer | build 1 / build 2 (attempts) | proof's test | counted |
+|---|---|---|---|---|
+| gateway 01 | request | stuck (4) / stuck (4) | - | not done |
+| gateway 02 | request | accepted (2) / accepted (2) | pass, pass | done |
+| gateway 03 | no request: the reply was cut at 16,000 output tokens | - | - | not done |
+| gateway 04 | request | accepted (1) / accepted (4) | pass, pass | done |
+| gateway 05 | request | accepted (2) / accepted (2) | pass, pass | done |
+| tools 01 | request | accepted (1) / accepted (1) | pass, pass | done |
+| tools 02 | request | accepted (1) / stuck (4) | pass | done |
+| tools 05 | request | stuck (4) / stuck (4) | - | not done |
+| tools 06 | request | stuck (4) / stuck (4) | - | not done |
+| tools 07 | request | accepted (2) / accepted (3) | pass, pass | done |
+| tools 08 | request | accepted (1) / accepted (3) | pass, pass | done |
+| tools 09 | request | accepted (1) / accepted (1) | pass, pass | done |
+
+Fifteen builds were accepted and the proof's test, which neither the writer nor the builder saw, passes on all fifteen. No build was
+judged wrong, so none was read against its report; the fifteen patches are in `out/<issue>/co.patch` and `co2.patch`, unread.
+
+**The four not done, and whose doing each is.**
+
+* **tools 05 and tools 06: the builder's rule, and no request could have passed it.** `tools/archive/archive.cho` has 2,449 lines at
+  the base. The builder refuses a file that is over 2,000 lines and grew (`file-too-long`), and says "split it", which the builder may
+  not do: it may not create a source file. Thirteen of the sixteen attempts on the two issues were refused for that (seven of eight
+  on tools 05, six of eight on tools 06) and the other three failed the build's own test. A fix that adds no line to that file would pass; none was found. The rule is not on the writer's sheet (`spike/r6/rules.txt`
+  has no line about it), so this is not counted the writer's fault; a writer that knew the rule could only have declined. Every bug
+  in a file already over the limit meets this.
+* **gateway 01: the builder did not find the fix.** The request asked for a script test with three cases; in eight attempts over two
+  builds the first case passed and the other two (the connection closed within the linger time; `bytes_out` in the access log) never
+  did. Whether the request's "exactly what to change" was wrong or the model could not carry it out was not read.
+* **gateway 03: the writer gave no request.** Its reply was cut at the 16,000 output tokens `ask` allows (168,275 tokens in). The reply
+  is not kept, so what it was writing is not known. This is the writer's failure, of a kind section 48's rule did not name: the rule
+  counts as the writer's fault "a refusal for a rule on the sheet", and there was no request to refuse. It is counted not done and
+  said here so the pass is not read as "the writer failed nowhere".
+
+**What the run shows about sections 43 to 47, with a writer and a model for the first time.**
+
+* Seven of the eleven requests were over 400,000 bytes at the first selection (404,983 to 720,379) and were narrowed to fit (112,598
+  to 370,801). Before cancho-code PR 141 each would have been a size refusal. Four of the seven were done.
+* An `item-not-shown` refusal happened in five builds (both of gateway 02, the second of gateway 04, tools 02 and tools 07). Each time
+  the next selection was larger by 1,639 to 17,569 bytes and fitted, and no run said `kept`; four of the five passed on the very next
+  attempt and the fifth (tools 02) failed its tests in the remaining attempts. Section 47 had only the replay. The margin was small
+  once: gateway 02's second selection was 399,508 bytes of the 400,000 allowed.
+
+**What R-19 does not show** is in section 48 and stands: reports written by a model that had read the code, defects of one kind, two
+repositories, one writer call each. And one more, from the result: eight is the minimum. One fewer done and it fails, and one call per
+issue is one draw (section 39).
+
+**Open, each the person's decision.**
+
+1. The 2,000-line guard: a file over the limit can take no fix that adds a line, and the message asks for what the builder may not do.
+   The choices are to let a bug fix grow such a file by a bounded amount, to let the builder create a source file, or to split the long
+   files by hand first. Nothing is changed here.
+2. The writer's output limit, and keeping a cut reply so the next one can be read.
+3. Building the writer into Forge (section 32's decision was for the nine issues).
+4. Filing the fourteen defects as issues in the two repositories.

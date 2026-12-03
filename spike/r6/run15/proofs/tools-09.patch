@@ -1,0 +1,55 @@
+diff --git a/tests/conformance/test_path_detail_bytes.py b/tests/conformance/test_path_detail_bytes.py
+new file mode 100644
+index 0000000..deea341
+--- /dev/null
++++ b/tests/conformance/test_path_detail_bytes.py
+@@ -0,0 +1,49 @@
++"""A refused path that is not UTF-8 is named without loss in `detail.path`.
++
++"Bytes that are not UTF-8 come back as `{"b64": ...}`, so nothing is lost" (README). An `io.*` error names such a
++path that way; a `path.*` error named it as a string with U+FFFD in place of each byte it could not write, so two
++different paths were reported as the same one. Checked by running the built binary with an argument that holds the
++byte 0xE9: the path in a `path.*` detail is the `{"b64": ...}` an `io.not-found` detail gives for the same bytes.
++"""
++
++import base64
++import unittest
++
++from harness import binary, run_argv
++
++
++def b64(data):
++    return {"b64": base64.b64encode(data).decode()}
++
++
++class PathDetailBytes(unittest.TestCase):
++    def error(self, *args):
++        r = run_argv("peek", [binary("peek"), *args])
++        return r.errors()[0]
++
++    def test_io_not_found_names_the_bytes(self):
++        name = b"caf\xe9-absent.txt"
++        err = self.error(name)
++        self.assertEqual(err["rule"], "io.not-found")
++        self.assertEqual(err["detail"]["path"], b64(name))
++
++    def test_path_dotdot_names_the_bytes(self):
++        name = b"caf\xe9/../notes.txt"
++        err = self.error(name)
++        self.assertEqual(err["rule"], "path.dotdot")
++        self.assertEqual(err["detail"]["path"], b64(name))
++
++    def test_path_outside_root_names_the_bytes(self):
++        name = b"/elsewhere/caf\xe9.txt"
++        err = self.error("--root", "/srv/work", name)
++        self.assertEqual(err["rule"], "path.outside-root")
++        self.assertEqual(err["detail"]["path"], b64(name))
++
++    def test_two_different_paths_are_not_reported_as_one(self):
++        first = self.error(b"caf\xe9/../notes.txt")["detail"]["path"]
++        second = self.error(b"caf\xe8/../notes.txt")["detail"]["path"]
++        self.assertNotEqual(first, second)
++
++
++if __name__ == "__main__":
++    unittest.main()

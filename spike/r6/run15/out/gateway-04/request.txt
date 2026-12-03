@@ -1,0 +1,31 @@
+Fix issue 04 in full: an unmasked oversized control frame, or an unmasked one-byte Close, is reported as ws.frame-mask instead of ws.frame-control or ws.frame-close. This slice is the whole fix, since the issue is one ordering bug.
+
+Today: the frame parser is `scan` in `src/wsframe.cho`. docs/websocket-frames.md section 3 says the checks run "in this order", with row 3 (control frames: FIN set, 7-bit length at most 125, a Close of length 1 refused as ws.frame-close) before row 4 (mask bit: ws.frame-mask). The code checks FIN first, then the mask bit, then the control length and the Close length. So a client frame with bytes 0x89 0x7E (a Ping, FIN set, mask clear, 7-bit length 126) is reported as ws.frame-mask, and bytes 0x88 0x01 0x07 (a Close of length 1, mask clear) are reported as ws.frame-mask. The documented answers are ws.frame-control and ws.frame-close. The Close code sent stays 1002; only the rule tag in the access log and the violation counter is wrong.
+
+Facts the builder cannot find alone: section 3 of docs/websocket-frames.md, quoted above, is the order to follow. Both faults can be seen in the first two bytes of the header (the 7-bit length is byte 2 and the Close length is byte 2), so each check can be made as soon as those two bytes are present, as the document already requires. Do not wait for the mask key or any later byte before judging them.
+
+Exactly what to change:
+
+1. In `src/wsframe.cho`, in `scan`, move the control-frame checks so they run before the mask-bit check:
+   - FIN clear on a control frame, and a 7-bit length above 125 on a control frame, both answer the control-frame rule (ws.frame-control, 1002).
+   - A Close frame (opcode 8) with a 7-bit length of 1 answers the Close rule (ws.frame-close, 1002).
+   - Keep the mask-bit check (ws.frame-mask, 1002) where it now follows these, so it is still reached for every frame that passes them.
+   - Keep every other check in place and in its current order: RSV bits, opcode, the length encoding, continuation and sequence, after-Close, size, UTF-8, and truncation.
+   - Do not change the Close code, the tags, or how many bytes are forwarded before a violation. The offending frame's first byte stays the end of what is forwarded.
+
+2. In `tests/wsframe_test.cho`, add the new test functions described in "The test to add" below. Do not change any existing test function.
+
+No other file changes. docs/websocket-frames.md needs no edit, since it already states the order the code must follow.
+
+What must not change:
+- The mask-only fault: a frame whose only fault is the mask bit (for example a valid masked-length frame sent with mask clear) is still ws.frame-mask, with the same bytes forwarded before it.
+- The order of the checks that come before row 3 (RSV and opcode) and after row 4 (length encoding and the rest).
+- The Close codes, the rule tags, the metrics names, the access-log format, and every existing test.
+- The shape of the public parser interface used by the tunnel code.
+
+The test to add: a new function fn test_... in `tests/wsframe_test.cho`, imitating the existing test functions in that file. It starts a parser with one valid masked text frame already consumed, or from a fresh state if that is how the existing tests start. It then feeds the two frames of the issue, one at a time:
+- the two bytes 0x89 0x7E, expecting the rule ws.frame-control (control-frame rule) and not ws.frame-mask;
+- the three bytes 0x88 0x01 0x07, expecting the rule ws.frame-close and not ws.frame-mask.
+It also feeds the same two frames with the mask bit set, plus a mask key, and expects the same control and close rules. Those assertions pass before and after the change. Make the test fail before the change by asserting the unmasked case on both frames: the unmasked frames must produce the control and close rules. The current code produces ws.frame-mask for them, so the test fails before the change. Add a second assertion in the same function for a frame whose only fault is the mask bit, a masked-length frame of opcode 1 with mask clear, expecting ws.frame-mask, so the test pins the rule that the mask check still applies.
+
+Out of scope: the rest of the issue, as later changes. This slice does not cover the Close code choice for these violations, the reason text of a Close, the per-message rate limit, or any change to the upstream-direction (dir 1) behaviour beyond what the same reordering already gives it.

@@ -1,0 +1,107 @@
+Make `--content-file=PATH` read PATH, as the spaced spelling --content-file PATH already does, by giving the path check the value's offset rather than the whole argument.
+
+Today: in `tools/write/write.cho`, `body` checks the content file with
+
+```
+let (source, checked2) = path.operand(heap, args, buffer.bytes(rr), cli.value_index(parsed, table, "content-file"), e);
+```
+
+`cli.value_index` returns the index of the argument that holds the flag's value. For `--content-file=content.txt` that argument is the whole `--content-file=content.txt`, so the value starts 14 bytes in, not at 0. In `contract/path.cho`, `operand` begins with
+
+```
+    var e = errs;
+    let given = arg(args, at);
+```
+
+so it takes the whole argument as the path. The file opened is `--content-file=content.txt`, and the read fails with `io.not-found` (detail.path is the whole argument). The parser has already recorded the right offset: cli.value_offset(parsed, table, "content-file") returns the byte where the value starts, which is 0 for the spaced form and after the `=` for the joined form. The offset is not passed to the path check.
+
+Facts the builder cannot find alone:
+* cli.value_offset[&p, &n](p: &p Parsed, table: &static [byte], name: &n [byte]) -> [] int answers the byte offset in the argument where the value starts, or -1 when the flag was not given. It is in `contract/cli.cho`.
+* `path.operand` is called by other tools as well. Its signature must not change.
+
+Exactly what to change:
+
+1. `contract/path.cho`. Replace the header and the first two lines of `operand`:
+
+Before:
+```
+pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
+    var e = errs;
+    let given = arg(args, at);
+```
+
+After:
+```
+pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
+    return operand_from(heap, args, root, at, 0, errs);
+}
+
+// The same, for an operand whose text starts `from` bytes into argument `at`:
+// the value of `--flag=value`. No retry repair is offered for it, because a
+// retry replaces the whole argument and would drop the flag.
+pub fn operand_from[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, from: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
+    var e = errs;
+    let given = arg(args, at)[from..len(arg(args, at))];
+```
+
+2. `contract/path.cho`, `path_error`. Change its signature and two lines:
+
+Before:
+```
+fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
+    var w = fail.open(heap, rule, message, hint);
+    if len(repair) > 0 {
+```
+and, further down in the same function,
+```
+    w = json.put_string(heap, w, arg(args, at));
+```
+
+After:
+```
+fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte], from: int) -> [heap, args] fail.Errors {
+    var w = fail.open(heap, rule, message, hint);
+    if len(repair) > 0 && from == 0 {
+```
+and
+```
+    w = json.put_string(heap, w, arg(args, at)[from..len(arg(args, at))]);
+```
+
+3. `contract/path.cho`. Every call of `path_error` gets one more final argument. In `root`, the three calls (path.empty, path.too-long, path.dotdot) end ..., at, "") and become ..., at, "", 0). In `operand_from`, the five calls (path.empty, path.too-long, path.dotdot, path.absolute, path.outside-root) get `from` as their final argument: for example ..., at, buffer.bytes(s)) becomes ..., at, buffer.bytes(s), from), and ..., at, "") becomes ..., at, "", from).
+
+4. `tools/write/write.cho`, in `body`, the content-file operand. Replace:
+
+Before:
+```
+let (source, checked2) = path.operand(heap, args, buffer.bytes(rr), cli.value_index(parsed, table, "content-file"), e);
+```
+
+After:
+```
+let (source, checked2) = path.operand_from(heap, args, buffer.bytes(rr), cli.value_index(parsed, table, "content-file"), cli.value_offset(parsed, table, "content-file"), e);
+```
+
+The `--stdin` path, the PATH operand, and every other call are unchanged. The file stays at edition 6;.
+
+5. Add the test at `tests/conformance/test_content_file_equals.py` (new, under tests/), imitating `tests/conformance/test_write_create.py`. Read `tests/conformance/harness.py` for `Fixture`, `run` and `Result` and use them as that file does. The test has two cases, each in a fresh fixture whose root is the working directory:
+
+   a. Write `content.txt` containing first line\n. Run write --root . --create --content-file=content.txt joined.txt. It must exit 0, and `joined.txt` must hold exactly first line\n. Run the same with no `--root` in a second fixture, and check the same result.
+
+   b. With no `content.txt`, run write --create --content-file=missing.txt out.txt. It must fail with first rule `io.not-found`, and its detail `path` must be `missing.txt`, not the argument.
+
+   Test (a) fails before the change, which is the bug. Test (b) also fails before it.
+
+What must not change:
+* The spaced spelling --content-file PATH behaves exactly as now, in both cases above and with `--root`.
+* `path.operand` keeps its signature and behaviour for every other caller and every other tool.
+* The refusals of `path.empty`, `path.too-long`, `path.dotdot`, `path.absolute` and `path.outside-root` keep their rules and exit codes. Their repairs are unchanged for the spaced and the operand forms.
+* No new flag, label or edition, and no change to any authority manifest.
+
+Out of scope: the rest of the issue's surface, including whether other tools' `--flag=value` forms need the same offset, and whether a joined form should offer a repair. Those are later changes.
+
+Out of scope: the rest of the issue, as later changes.
+
+---
+
+Refined for review: step 3 depends on counting the `path_error` calls in `contract/path.cho`. Inspect every call, and keep the argument order exactly as written in step 2.

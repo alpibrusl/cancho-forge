@@ -1,0 +1,1018 @@
+diff -ruN base/contract/path.cho tree/contract/path.cho
+--- base/contract/path.cho	2026-12-03 11:07:11
++++ tree/contract/path.cho	2026-12-03 11:10:21
+@@ -32,6 +32,7 @@
+ import std.bytes;
+ import std.json;
+ import toolbox.fail;
++import toolbox.text;
+ 
+ pub fn longest() -> [] int {
+     return 4096;
+@@ -189,7 +190,7 @@
+     return Resolved { full: buffer.empty(heap, 1), shown: 0, ok: false };
+ }
+ 
+-fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
++pub fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
+     var w = fail.open(heap, rule, message, hint);
+     if len(repair) > 0 {
+         w = fail.retry_replacing(heap, w, args, at, repair);
+@@ -198,7 +199,7 @@
+     }
+     w = fail.detail_open(heap, w);
+     w = json.put_key(heap, w, "path");
+-    w = json.put_string(heap, w, arg(args, at));
++    w = text.put(heap, w, arg(args, at));
+     w = json.put_key(heap, w, "position");
+     w = json.put_int(heap, w, at);
+     return fail.add(heap, e, w);
+diff -ruN base/tests/conformance/test_path_bytes.py tree/tests/conformance/test_path_bytes.py
+--- base/tests/conformance/test_path_bytes.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_path_bytes.py	2026-12-03 11:10:21
+@@ -0,0 +1,42 @@
++"""path.* errors give a non-UTF-8 detail.path as {"b64": ...}, not U+FFFD.
++
++A path operand that is not UTF-8 is written by `toolbox.text` (a JSON string when the bytes are UTF-8, else
++{"b64": ...}), as io.* errors already are, so two different non-UTF-8 paths are not reported as one.
++"""
++
++import base64
++import json
++import unittest
++
++from harness import Fixture, binary, run_argv, validate
++
++
++class PathBytes(unittest.TestCase):
++    def test_a_non_utf8_path_is_reported_as_b64(self):
++        raw = b"caf\xe9/../notes.txt"
++        fx = Fixture()
++        try:
++            r = run_argv("peek", [binary("peek"), raw], cwd=fx.dir)
++            self.assertEqual(validate(r), [])
++            err = r.doc()["error"]
++            self.assertEqual(err["rule"], "path.dotdot")
++            detail = err["detail"]["path"]
++            self.assertEqual(detail, {"b64": base64.b64encode(raw).decode("ascii")})
++            self.assertNotEqual(detail, "caf\ufffd/../notes.txt")
++        finally:
++            fx.cleanup()
++
++    def test_a_utf8_path_is_still_a_plain_string(self):
++        fx = Fixture()
++        try:
++            r = run_argv("peek", [binary("peek"), "caf/../notes.txt"], cwd=fx.dir)
++            self.assertEqual(validate(r), [])
++            err = r.doc()["error"]
++            self.assertEqual(err["rule"], "path.dotdot")
++            self.assertEqual(err["detail"]["path"], "caf/../notes.txt")
++        finally:
++            fx.cleanup()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/.cancho-vcs/toolbox.path/manifest.json tree/.cancho-vcs/toolbox.path/manifest.json
+--- base/.cancho-vcs/toolbox.path/manifest.json	2026-12-03 11:10:56
++++ tree/.cancho-vcs/toolbox.path/manifest.json	2026-12-03 11:11:06
+@@ -3,97 +3,97 @@
+     "12d487ade50810f5ccc471b57540991508a8491dc5c2a89dcb4fa6fcf906a1cd": {
+       "name": "has_dotdot",
+       "stage_id": "2b50f7a0ae588af7e8aa930e8367bfe3eb82b1d92469f90fe9aafbfa3116dbaf",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "3d85d9a5923359c3ecf55c6821fc245290fb8c519b22a90cbaeb9c4bfd6ad4a4": {
+       "name": "root",
+       "stage_id": "0608597743db1ac849135e963d67ee6a2271206cd59430c62e6652848728219c",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "415c5acdc502be274f20a3d7a405e1842aeecd9fadbeca1b4b3cd494dc78ec74": {
+       "name": "under",
+       "stage_id": "d4190fa9e8ae471f8594618a59558647bb2d7e492cd35e4de1465c10c5c28893",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "4ea635bcffe63b5a863c00e94fcc214f25810dd8bac709ad32e6fa2b05026e14": {
+       "name": "longest",
+       "stage_id": "4243821a1968d4004fb7425b4b5f6f5eb59f28f49abe97f08e238f8b69509d0d",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "5617d96aff6de31221bfa077d71848152573dc1c8c0cf3087ca3f6acbceb35e8": {
+       "name": "path_error",
+-      "stage_id": "a9c49facf5346c3e0fd0e4e7d2d661d4efd41056401a1b4f0df31ef2c14d0ae7",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "stage_id": "0fbeff91b8c5be40131bbdf6a2e26e2a1d3ab368f5d2c8e20ea79ae2d985009b",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "6398d9296db3963f24d91d9d2163514ff829c1664dc374b8d75e4f82878084a9": {
+       "name": "operand",
+       "stage_id": "c4b60953bf06935433171e3e34b973ed7b54229b93a91572100ae303e6a12ba1",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "739dd1b1db6b91d9152e2adaa178dd2d7e114b6ae59129eb541a43f7334cc43c": {
+       "name": "drop",
+       "stage_id": "11b1d0b2bc698f4c9cb1a977f6d228093ccac548551aa97181fa17cba7c03f6a",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "7a86910cc59eed2f359c5a245943a4101b823f2b678b321a4ea417b05fa5d6ef": {
+       "name": "normalise",
+       "stage_id": "8cf970647910d65269ff082a1f57ad46c7540489000a5206dac50fdb3c496dc7",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "7e1f070aa04af057bbae58585cf346c8e9d797980e5fb7f914b5601367a3f2d3": {
+       "name": "ok",
+       "stage_id": "e11809c7b169f260296db6115041b42f5b8b902d0f0946a42221af13af00f37f",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "957e19b48b52b87c1bc2d103f7b35486d2e024a6156ead482453e1070531fc0b": {
+       "name": "lexical",
+       "stage_id": "9471b2f2d7317d13d36cfe5a1ea36bdc1046c64b580830484ccc1e35cd43ea1a",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "9bfa0bb8219cc89b5eb0be9408334a7ace71ff9395f2d9e4ae151d41ae03fb78": {
+       "name": "refused",
+       "stage_id": "1ca69ad660c00f7df2aff7ca0442e274e7f7189a9cbe91be194dd3885636d30a",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "a1d3e55f723d902ab820d74402733101f0dbac554b2cd46ce2a32b7c0970332f": {
+       "name": "trim_to",
+       "stage_id": "bc9ffc3ed00b3179a8c125dec1170f550430d0a657a162058de69e365fe62e8c",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "ab552dcedcbdf495916dea26abbf2d39d810356177c75a2ec257509acfb43781": {
+       "name": "slash",
+       "stage_id": "076eb3e8d3676298ee8475234b61895a9ad46f419790a6b3ec20514a60f2b641",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "e2f4863f0b34782d2c80454a329f6ffef3289c7645e3a1388cb495cd4afdf97d": {
+       "name": "full",
+       "stage_id": "0760fee7c72019decb31a4bd5bea3bd25e11b33af844f1e9f29ddfe342477d6d",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "e5c74c54ccb81d127b2c49c6d3ae01e6b3de3928308976df6b8a73c06963dced": {
+       "name": "shown",
+       "stage_id": "4adc96577a4539c85aa5c462a3d6e8a9dc7e44bea6ac42ece93d73111b059843",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     },
+     "ea9f0d9585ffff6979f9dbb37445a4d4f3b3a9320f8b609a7b4f24ef4cfb7715": {
+       "name": "baked",
+       "stage_id": "8cf8df11dd17f12f44b174df2a0b626e54722320c7d6dcd23a1230549706bdbe",
+-      "source_hash": "f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d",
++      "source_hash": "2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763",
+       "uses_std": true
+     }
+   }
+diff -ruN base/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json tree/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json
+--- base/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json	2026-12-03 11:10:56
++++ tree/.cancho-vcs/toolbox.path/ops/722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339.json	1970-01-01 01:00:00
+@@ -1,13 +0,0 @@
+-{
+-  "op_id": "722d1b4170a443dd7c55a3f67c8369508adb6c2fc4acd101d438550548a63339",
+-  "operation": {
+-    "kind": "AddFunction",
+-    "sig_id": "5617d96aff6de31221bfa077d71848152573dc1c8c0cf3087ca3f6acbceb35e8",
+-    "stage_id": "a9c49facf5346c3e0fd0e4e7d2d661d4efd41056401a1b4f0df31ef2c14d0ae7",
+-    "effects": [
+-      "args",
+-      "heap"
+-    ],
+-    "edition": 1
+-  }
+-}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/ops/d3614f4b1adfa6a8bd9773e9a3f114893763d5eb9a1dbb0b3f0515e301531ca5.json tree/.cancho-vcs/toolbox.path/ops/d3614f4b1adfa6a8bd9773e9a3f114893763d5eb9a1dbb0b3f0515e301531ca5.json
+--- base/.cancho-vcs/toolbox.path/ops/d3614f4b1adfa6a8bd9773e9a3f114893763d5eb9a1dbb0b3f0515e301531ca5.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/ops/d3614f4b1adfa6a8bd9773e9a3f114893763d5eb9a1dbb0b3f0515e301531ca5.json	2026-12-03 11:11:06
+@@ -0,0 +1,13 @@
++{
++  "op_id": "d3614f4b1adfa6a8bd9773e9a3f114893763d5eb9a1dbb0b3f0515e301531ca5",
++  "operation": {
++    "kind": "AddFunction",
++    "sig_id": "5617d96aff6de31221bfa077d71848152573dc1c8c0cf3087ca3f6acbceb35e8",
++    "stage_id": "0fbeff91b8c5be40131bbdf6a2e26e2a1d3ab368f5d2c8e20ea79ae2d985009b",
++    "effects": [
++      "args",
++      "heap"
++    ],
++    "edition": 1
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/requires/1.json tree/.cancho-vcs/toolbox.path/requires/1.json
+--- base/.cancho-vcs/toolbox.path/requires/1.json	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/requires/1.json	2026-12-03 11:11:06
+@@ -0,0 +1,57 @@
++{
++  "store": "../toolbox.text",
++  "lock": {
++    "entries": {
++      "alphabet": {
++        "sig_id": "b385f478086bcb0719ac2959ead53e6ab729fde2bd236c3220dac9548a23f025",
++        "stage_id": "df6acf71c44399118a978142a06a815bfc798c36c5286d7b1ae42a1851271b37",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "append_json": {
++        "sig_id": "6fb896a41cea9a5b1ceca0fda1a3335d1cf36c36789c0a73c41da7a73b839581",
++        "stage_id": "d24a0938409a9f29ee17f4f64b19b9742bdfe2ad12a01b55e81fdfcf8180ee0a",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "append_nat": {
++        "sig_id": "34065c12628222183b52eea4c91079e821873ee0aa38fcc7c4714eb31a21f45d",
++        "stage_id": "79e2f748ae629f976c9c81926979fac09d7537a18839086055eb8d4a58ba5039",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "base64": {
++        "sig_id": "c3892ae0c5f13a0fc7c1c984b92f0c699c3de7824498ee5da8daa0ba0420d483",
++        "stage_id": "7a58e1ba9f9b1fbb8a00cc5c88ec5a76fc7662420c6575128e978ac882a1c996",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "has_nul": {
++        "sig_id": "24800e3358437c5d6d1d9a638c086c41114f603d2bdb9f57045d46d9f5321ca1",
++        "stage_id": "30d1e2d5c1efd64f195227bf890c18846298f9e11e3d8ef078bdf498707f2d9a",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "hex_digit": {
++        "sig_id": "3c2a2303f6797550ec1b7e2fddd572dd3fb29118c1bfd9e2f888377093f3cc15",
++        "stage_id": "87934e672230281707e9e42cefd029308722839c64b2fed01931c6d78e514ec7",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "is_ascii": {
++        "sig_id": "8f6c6bc8aacb377103aa74381ea2367885ed731429f51a71ac3689583724d431",
++        "stage_id": "79a6b082a5b5c371a92917a8a58f9c97c306e0736e5bf11878db4303684b8258",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "is_utf8": {
++        "sig_id": "7d92db5f98f7ad8b3e34c39caebe953901fa8b8bd0ef44b886a7a23e9b570f3d",
++        "stage_id": "6b27124b0fa8cb3c5c21c9045654be952af3811bc935912ad97baf35a9f700a5",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "json_plain": {
++        "sig_id": "4cb71b284847b31aea94dcd068d6a07f2e3c048f58fdd6aa6d6aab38014c19b5",
++        "stage_id": "d646c1b6800c0dd223e6912595c76eed5583a80d31d74a4ebe26adb2971ecefb",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      },
++      "put": {
++        "sig_id": "79e545d414fe15fbb00fe4d2e8a3d8553658bef8fd007ff522b24665c5265d9c",
++        "stage_id": "f71680e4579b92bd9f3f22ae12fd0ab1d10269cef81dd13a3f41704beeb49bb2",
++        "source_hash": "aaabca21d2744cd9dd44af041cfb4b71626151fcbbd995ac976f8d959c9b0d3c"
++      }
++    }
++  }
++}
+\ No newline at end of file
+diff -ruN base/.cancho-vcs/toolbox.path/sources/2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763.cho tree/.cancho-vcs/toolbox.path/sources/2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763.cho
+--- base/.cancho-vcs/toolbox.path/sources/2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763.cho	1970-01-01 01:00:00
++++ tree/.cancho-vcs/toolbox.path/sources/2c8b00aac8f0092792befe30f8bd21104bd1bbfa7ddcdb84e14fda0c43959763.cho	2026-12-03 11:11:06
+@@ -0,0 +1,360 @@
++edition 5;
++
++module toolbox.path;
++
++// `toolbox.path` -- D9: paths are checked by the tool before any builtin
++// sees one.
++//
++// The builtins trap on a path they refuse (cancho `docs/agent-toolbox.md`
++// §2.2, A.4): `..` traps even under the unnarrowed `Fs("")`, and a trap
++// carries no tag, so an agent that typed `../src` would get a dead process
++// instead of an error it can act on. Here every operand is checked first:
++//
++// * empty -> `path.empty`; longer than 4096 bytes -> `path.too-long`;
++// * a `..` component -> `path.dotdot`, with a repair when the lexical
++//   normal form stays inside (the repair is a suggestion the agent can
++//   check, not a normalisation the tool performs: with symlinks, `a/l/../b`
++//   is not `a/b`, which is why the tool refuses rather than resolves);
++// * with `--root`, an absolute path under the root -> `path.absolute`
++//   with the relative spelling as the repair, and one that is not under it
++//   (a sibling that shares the prefix, `/rootevil` for `/root`, is not)
++//   -> `path.outside-root`, exit 4;
++// * `.` components, repeated `/` and a trailing `/` are collapsed.
++//
++// **Symlinks are `toolbox.place`'s.** A lexical check cannot see a link,
++// so this one only decides what to open; `place` opens it beneath the root
++// one component at a time with `O_NOFOLLOW` (cancho #227), and a link
++// anywhere below the root is `path.symlink`. `introspect` says
++// `confinement: beneath`, and `tests/conformance/test_confinement.py`
++// asserts that a link to a file and a link to a directory are refused.
++
++import std.buffer;
++import std.bytes;
++import std.json;
++import toolbox.fail;
++import toolbox.text;
++
++pub fn longest() -> [] int {
++    return 4096;
++}
++
++fn slash() -> [] int {
++    return '/';
++}
++
++// The components of `p`, lexically normalised: `.` and empty components
++// dropped, `..` kept (or, when `resolve`, applied to the component before
++// it). A leading `/` is kept. Answers the buffer and whether a `..` was
++// seen (when `resolve`, whether one climbed above the start).
++fn normalise[&h, &p](heap: &!h Heap, p: &p [byte], resolve: bool) -> [heap] (buffer.Buffer, bool) {
++    var out = buffer.empty(heap, len(p) + 1);
++    var flagged = false;
++    let absolute = len(p) > 0 && int_of(p[0]) == slash();
++    if absolute {
++        out = buffer.push(heap, out, byte_of(slash()));
++    }
++    let base = len(p) > 0 && absolute;
++    var at = 0;
++    while at < len(p) {
++        var end = at;
++        while end < len(p) && int_of(p[end]) != slash() {
++            end = end + 1;
++        }
++        let part = p[at..end];
++        if len(part) == 0 || bytes.equal(part, ".") {
++            // Nothing.
++        } else if bytes.equal(part, "..") && resolve {
++            // Drop the last component written, if there is one.
++            var count = 0;
++            borrow out as &o in {
++                count = buffer.size(o);
++            }
++            var floor = 0;
++            if base {
++                floor = 1;
++            }
++            if count <= floor {
++                flagged = true;
++            } else {
++                var cut = count;
++                borrow out as &o in {
++                    let b = buffer.bytes(o);
++                    while cut > floor && int_of(b[cut - 1]) != slash() {
++                        cut = cut - 1;
++                    }
++                }
++                // `cut` is just past the separator before the component;
++                // drop the separator too unless it is the root's.
++                var keep = cut;
++                if keep > floor {
++                    keep = keep - 1;
++                }
++                let trimmed = trim_to(heap, out, keep);
++                out = trimmed;
++            }
++        } else {
++            if bytes.equal(part, "..") {
++                flagged = true;
++            }
++            var count = 0;
++            borrow out as &o in {
++                count = buffer.size(o);
++            }
++            if count > 0 && !(base && count == 1) {
++                out = buffer.push(heap, out, byte_of(slash()));
++            }
++            out = buffer.append(heap, out, part);
++        }
++        at = end + 1;
++    }
++    return (out, flagged);
++}
++
++// `b` with only its first `n` bytes.
++fn trim_to[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
++    var out = buffer.empty(heap, n + 1);
++    borrow b as &r in {
++        out = buffer.append(heap, out, buffer.bytes(r)[0..n]);
++    }
++    buffer.drop(heap, b);
++    return out;
++}
++
++// Whether `p` has a `..` component.
++pub fn has_dotdot[&p](p: &p [byte]) -> [] bool {
++    var at = 0;
++    while at < len(p) {
++        var end = at;
++        while end < len(p) && int_of(p[end]) != slash() {
++            end = end + 1;
++        }
++        if bytes.equal(p[at..end], "..") {
++            return true;
++        }
++        at = end + 1;
++    }
++    return false;
++}
++
++// If `abs` is `root` or under it, the offset where the part below `root`
++// starts (past the separator); -1 otherwise. Both are normalised. A
++// sibling sharing the byte prefix is not under it.
++pub fn under[&r, &a](root: &r [byte], abs: &a [byte]) -> [] int {
++    if bytes.equal(root, "/") {
++        if len(abs) > 0 && int_of(abs[0]) == slash() {
++            return 1;
++        }
++        return 0 - 1;
++    }
++    if !bytes.starts_with(abs, root) {
++        return 0 - 1;
++    }
++    if len(abs) == len(root) {
++        return len(abs);
++    }
++    if int_of(abs[len(root)]) == slash() {
++        return len(root) + 1;
++    }
++    return 0 - 1;
++}
++
++// A resolved operand: the path to open, and the spelling to show (the
++// path relative to the root, or as given and normalised when there is no
++// root).
++pub res struct Resolved {
++    full: buffer.Buffer,
++    // `full[shown..]` is what output names it.
++    shown: int,
++    ok: bool,
++}
++
++pub fn full[&r](r: &r Resolved) -> [] &r [byte] {
++    return buffer.bytes(r.full);
++}
++
++pub fn shown[&r](r: &r Resolved) -> [] &r [byte] {
++    let b = buffer.bytes(r.full);
++    return b[r.shown..len(b)];
++}
++
++pub fn ok[&r](r: &r Resolved) -> [] bool {
++    return r.ok;
++}
++
++pub fn drop[&h](heap: &!h Heap, r: Resolved) -> [heap] int {
++    let Resolved { full, shown, ok } = r;
++    return buffer.drop(heap, full);
++}
++
++fn refused[&h](heap: &!h Heap) -> [heap] Resolved {
++    return Resolved { full: buffer.empty(heap, 1), shown: 0, ok: false };
++}
++
++pub fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
++    var w = fail.open(heap, rule, message, hint);
++    if len(repair) > 0 {
++        w = fail.retry_replacing(heap, w, args, at, repair);
++    } else {
++        w = fail.no_repair(heap, w);
++    }
++    w = fail.detail_open(heap, w);
++    w = json.put_key(heap, w, "path");
++    w = text.put(heap, w, arg(args, at));
++    w = json.put_key(heap, w, "position");
++    w = json.put_int(heap, w, at);
++    return fail.add(heap, e, w);
++}
++
++// Check a `--root` value: not empty, no `..`, not too long. Answers the
++// normalised root, empty when there was none or it was refused.
++pub fn root[&h, &g](heap: &!h Heap, args: &g Args, given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
++    var e = errs;
++    if at < 0 {
++        return (buffer.empty(heap, 1), e);
++    }
++    if len(given) == 0 {
++        e = path_error(heap, e, args, "path.empty", "--root is empty", "name a directory, or leave --root out", at, "");
++        return (buffer.empty(heap, 1), e);
++    }
++    if len(given) > longest() {
++        e = path_error(heap, e, args, "path.too-long", "--root is longer than 4096 bytes", "name a root of at most 4096 bytes", at, "");
++        return (buffer.empty(heap, 1), e);
++    }
++    if has_dotdot(given) {
++        e = path_error(heap, e, args, "path.dotdot", "--root has a `..` component", "name the root without `..`", at, "");
++        return (buffer.empty(heap, 1), e);
++    }
++    let (norm, flagged) = normalise(heap, given, false);
++    var out = norm;
++    var count = 0;
++    borrow out as &o in {
++        count = buffer.size(o);
++    }
++    if count == 0 {
++        // `--root .` and `--root ./`: the working directory.
++        out = buffer.push(heap, out, byte_of('.'));
++    }
++    return (out, e);
++}
++
++// Check operand `at` against `root` (normalised, or empty for none) and
++// answer where to open it.
++pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
++    var e = errs;
++    let given = arg(args, at);
++    if len(given) == 0 {
++        e = path_error(heap, e, args, "path.empty", "the path is empty", "name a path; an empty argument names nothing", at, "");
++        return (refused(heap), e);
++    }
++    if len(given) > longest() {
++        e = path_error(heap, e, args, "path.too-long", "the path is longer than 4096 bytes", "use a path of at most 4096 bytes", at, "");
++        return (refused(heap), e);
++    }
++    let absolute = int_of(given[0]) == slash();
++    if has_dotdot(given) {
++        // Suggest the lexical normal form, when it climbs nowhere and (with
++        // a root, for an absolute path) stays under the root.
++        let (resolved, climbed) = normalise(heap, given, true);
++        var suggestion = buffer.empty(heap, 1);
++        borrow resolved as &r2 in {
++            let text = buffer.bytes(r2);
++            var good = !climbed && len(text) > 0;
++            if good && len(root) > 0 && absolute {
++                good = false;
++            }
++            if good {
++                suggestion = buffer.append(heap, suggestion, text);
++            }
++        }
++        buffer.drop(heap, resolved);
++        borrow suggestion as &s in {
++            e = path_error(heap, e, args, "path.dotdot", "the path has a `..` component", "name the file without `..`: run the tool in the directory that holds it, or give --root DIR and name the file relative to DIR (the tool does not resolve `..`, because a symlink makes `a/link/../b` something other than `a/b`)", at, buffer.bytes(s));
++        }
++        buffer.drop(heap, suggestion);
++        return (refused(heap), e);
++    }
++    let (norm, flagged) = normalise(heap, given, false);
++    if len(root) == 0 {
++        var count = 0;
++        borrow norm as &n in {
++            count = buffer.size(n);
++        }
++        var out = norm;
++        if count == 0 {
++            out = buffer.push(heap, out, byte_of('.'));
++        }
++        return (Resolved { full: out, shown: 0, ok: true }, e);
++    }
++    if absolute {
++        var below = 0 - 1;
++        var suggestion = buffer.empty(heap, 1);
++        borrow norm as &n in {
++            let text = buffer.bytes(n);
++            below = under(root, text);
++            if below >= 0 {
++                if below < len(text) {
++                    suggestion = buffer.append(heap, suggestion, text[below..len(text)]);
++                } else {
++                    suggestion = buffer.push(heap, suggestion, byte_of('.'));
++                }
++            }
++        }
++        buffer.drop(heap, norm);
++        if below >= 0 {
++            borrow suggestion as &s in {
++                e = path_error(heap, e, args, "path.absolute", "the path is absolute, and paths are relative to --root", "write it relative to --root", at, buffer.bytes(s));
++            }
++        } else {
++            e = path_error(heap, e, args, "path.outside-root", "the path is not under --root", "name a path inside --root", at, "");
++        }
++        buffer.drop(heap, suggestion);
++        return (refused(heap), e);
++    }
++    var full = buffer.empty(heap, len(root) + len(given) + 2);
++    full = buffer.append(heap, full, root);
++    if !bytes.equal(root, "/") {
++        full = buffer.push(heap, full, byte_of(slash()));
++    }
++    var shown = 0;
++    borrow full as &f in {
++        shown = buffer.size(f);
++    }
++    var count = 0;
++    borrow norm as &n in {
++        count = buffer.size(n);
++        full = buffer.append(heap, full, buffer.bytes(n));
++    }
++    buffer.drop(heap, norm);
++    if count == 0 {
++        full = buffer.push(heap, full, byte_of('.'));
++    }
++    return (Resolved { full: full, shown: shown, ok: true }, e);
++}
++
++// The normal form of `p` with `..` applied, for tests.
++pub fn lexical[&h, &p](heap: &!h Heap, p: &p [byte]) -> [heap] (buffer.Buffer, bool) {
++    return normalise(heap, p, true);
++}
++
++// The root of a build-time variant (D14, `dev/variant`): the
++// program's `Fs` is narrowed to `baked`, so its authority names the
++// directory, and every path must be under it. `--root` may be omitted or
++// may name `baked` itself; any other value is refused, because a path
++// outside the narrowed prefix would trap rather than answer.
++pub fn baked[&h, &g](heap: &!h Heap, args: &g Args, baked: &static [byte], given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
++    var e = errs;
++    if at >= 0 {
++        let (norm, flagged) = normalise(heap, given, false);
++        var same = false;
++        borrow norm as &n in {
++            same = bytes.equal(buffer.bytes(n), baked) && !has_dotdot(given);
++        }
++        buffer.drop(heap, norm);
++        if !same {
++            e = path_error(heap, e, args, "path.outside-root", "this build is confined to one directory, and --root names another", "omit --root: this build's root is fixed (introspect names it)", at, "");
++        }
++    }
++    var out = buffer.empty(heap, len(baked));
++    out = buffer.append(heap, out, baked);
++    return (out, e);
++}
+diff -ruN base/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho tree/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho
+--- base/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho	2026-12-03 11:10:56
++++ tree/.cancho-vcs/toolbox.path/sources/f472fa2246540a58767f9760553d7c4d02de913fc7eb20d7fe2dc2a8d2064e5d.cho	1970-01-01 01:00:00
+@@ -1,359 +0,0 @@
+-edition 5;
+-
+-module toolbox.path;
+-
+-// `toolbox.path` -- D9: paths are checked by the tool before any builtin
+-// sees one.
+-//
+-// The builtins trap on a path they refuse (cancho `docs/agent-toolbox.md`
+-// §2.2, A.4): `..` traps even under the unnarrowed `Fs("")`, and a trap
+-// carries no tag, so an agent that typed `../src` would get a dead process
+-// instead of an error it can act on. Here every operand is checked first:
+-//
+-// * empty -> `path.empty`; longer than 4096 bytes -> `path.too-long`;
+-// * a `..` component -> `path.dotdot`, with a repair when the lexical
+-//   normal form stays inside (the repair is a suggestion the agent can
+-//   check, not a normalisation the tool performs: with symlinks, `a/l/../b`
+-//   is not `a/b`, which is why the tool refuses rather than resolves);
+-// * with `--root`, an absolute path under the root -> `path.absolute`
+-//   with the relative spelling as the repair, and one that is not under it
+-//   (a sibling that shares the prefix, `/rootevil` for `/root`, is not)
+-//   -> `path.outside-root`, exit 4;
+-// * `.` components, repeated `/` and a trailing `/` are collapsed.
+-//
+-// **Symlinks are `toolbox.place`'s.** A lexical check cannot see a link,
+-// so this one only decides what to open; `place` opens it beneath the root
+-// one component at a time with `O_NOFOLLOW` (cancho #227), and a link
+-// anywhere below the root is `path.symlink`. `introspect` says
+-// `confinement: beneath`, and `tests/conformance/test_confinement.py`
+-// asserts that a link to a file and a link to a directory are refused.
+-
+-import std.buffer;
+-import std.bytes;
+-import std.json;
+-import toolbox.fail;
+-
+-pub fn longest() -> [] int {
+-    return 4096;
+-}
+-
+-fn slash() -> [] int {
+-    return '/';
+-}
+-
+-// The components of `p`, lexically normalised: `.` and empty components
+-// dropped, `..` kept (or, when `resolve`, applied to the component before
+-// it). A leading `/` is kept. Answers the buffer and whether a `..` was
+-// seen (when `resolve`, whether one climbed above the start).
+-fn normalise[&h, &p](heap: &!h Heap, p: &p [byte], resolve: bool) -> [heap] (buffer.Buffer, bool) {
+-    var out = buffer.empty(heap, len(p) + 1);
+-    var flagged = false;
+-    let absolute = len(p) > 0 && int_of(p[0]) == slash();
+-    if absolute {
+-        out = buffer.push(heap, out, byte_of(slash()));
+-    }
+-    let base = len(p) > 0 && absolute;
+-    var at = 0;
+-    while at < len(p) {
+-        var end = at;
+-        while end < len(p) && int_of(p[end]) != slash() {
+-            end = end + 1;
+-        }
+-        let part = p[at..end];
+-        if len(part) == 0 || bytes.equal(part, ".") {
+-            // Nothing.
+-        } else if bytes.equal(part, "..") && resolve {
+-            // Drop the last component written, if there is one.
+-            var count = 0;
+-            borrow out as &o in {
+-                count = buffer.size(o);
+-            }
+-            var floor = 0;
+-            if base {
+-                floor = 1;
+-            }
+-            if count <= floor {
+-                flagged = true;
+-            } else {
+-                var cut = count;
+-                borrow out as &o in {
+-                    let b = buffer.bytes(o);
+-                    while cut > floor && int_of(b[cut - 1]) != slash() {
+-                        cut = cut - 1;
+-                    }
+-                }
+-                // `cut` is just past the separator before the component;
+-                // drop the separator too unless it is the root's.
+-                var keep = cut;
+-                if keep > floor {
+-                    keep = keep - 1;
+-                }
+-                let trimmed = trim_to(heap, out, keep);
+-                out = trimmed;
+-            }
+-        } else {
+-            if bytes.equal(part, "..") {
+-                flagged = true;
+-            }
+-            var count = 0;
+-            borrow out as &o in {
+-                count = buffer.size(o);
+-            }
+-            if count > 0 && !(base && count == 1) {
+-                out = buffer.push(heap, out, byte_of(slash()));
+-            }
+-            out = buffer.append(heap, out, part);
+-        }
+-        at = end + 1;
+-    }
+-    return (out, flagged);
+-}
+-
+-// `b` with only its first `n` bytes.
+-fn trim_to[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+-    var out = buffer.empty(heap, n + 1);
+-    borrow b as &r in {
+-        out = buffer.append(heap, out, buffer.bytes(r)[0..n]);
+-    }
+-    buffer.drop(heap, b);
+-    return out;
+-}
+-
+-// Whether `p` has a `..` component.
+-pub fn has_dotdot[&p](p: &p [byte]) -> [] bool {
+-    var at = 0;
+-    while at < len(p) {
+-        var end = at;
+-        while end < len(p) && int_of(p[end]) != slash() {
+-            end = end + 1;
+-        }
+-        if bytes.equal(p[at..end], "..") {
+-            return true;
+-        }
+-        at = end + 1;
+-    }
+-    return false;
+-}
+-
+-// If `abs` is `root` or under it, the offset where the part below `root`
+-// starts (past the separator); -1 otherwise. Both are normalised. A
+-// sibling sharing the byte prefix is not under it.
+-pub fn under[&r, &a](root: &r [byte], abs: &a [byte]) -> [] int {
+-    if bytes.equal(root, "/") {
+-        if len(abs) > 0 && int_of(abs[0]) == slash() {
+-            return 1;
+-        }
+-        return 0 - 1;
+-    }
+-    if !bytes.starts_with(abs, root) {
+-        return 0 - 1;
+-    }
+-    if len(abs) == len(root) {
+-        return len(abs);
+-    }
+-    if int_of(abs[len(root)]) == slash() {
+-        return len(root) + 1;
+-    }
+-    return 0 - 1;
+-}
+-
+-// A resolved operand: the path to open, and the spelling to show (the
+-// path relative to the root, or as given and normalised when there is no
+-// root).
+-pub res struct Resolved {
+-    full: buffer.Buffer,
+-    // `full[shown..]` is what output names it.
+-    shown: int,
+-    ok: bool,
+-}
+-
+-pub fn full[&r](r: &r Resolved) -> [] &r [byte] {
+-    return buffer.bytes(r.full);
+-}
+-
+-pub fn shown[&r](r: &r Resolved) -> [] &r [byte] {
+-    let b = buffer.bytes(r.full);
+-    return b[r.shown..len(b)];
+-}
+-
+-pub fn ok[&r](r: &r Resolved) -> [] bool {
+-    return r.ok;
+-}
+-
+-pub fn drop[&h](heap: &!h Heap, r: Resolved) -> [heap] int {
+-    let Resolved { full, shown, ok } = r;
+-    return buffer.drop(heap, full);
+-}
+-
+-fn refused[&h](heap: &!h Heap) -> [heap] Resolved {
+-    return Resolved { full: buffer.empty(heap, 1), shown: 0, ok: false };
+-}
+-
+-fn path_error[&h, &g, &r](heap: &!h Heap, e: fail.Errors, args: &g Args, rule: &static [byte], message: &static [byte], hint: &static [byte], at: int, repair: &r [byte]) -> [heap, args] fail.Errors {
+-    var w = fail.open(heap, rule, message, hint);
+-    if len(repair) > 0 {
+-        w = fail.retry_replacing(heap, w, args, at, repair);
+-    } else {
+-        w = fail.no_repair(heap, w);
+-    }
+-    w = fail.detail_open(heap, w);
+-    w = json.put_key(heap, w, "path");
+-    w = json.put_string(heap, w, arg(args, at));
+-    w = json.put_key(heap, w, "position");
+-    w = json.put_int(heap, w, at);
+-    return fail.add(heap, e, w);
+-}
+-
+-// Check a `--root` value: not empty, no `..`, not too long. Answers the
+-// normalised root, empty when there was none or it was refused.
+-pub fn root[&h, &g](heap: &!h Heap, args: &g Args, given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
+-    var e = errs;
+-    if at < 0 {
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    if len(given) == 0 {
+-        e = path_error(heap, e, args, "path.empty", "--root is empty", "name a directory, or leave --root out", at, "");
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    if len(given) > longest() {
+-        e = path_error(heap, e, args, "path.too-long", "--root is longer than 4096 bytes", "name a root of at most 4096 bytes", at, "");
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    if has_dotdot(given) {
+-        e = path_error(heap, e, args, "path.dotdot", "--root has a `..` component", "name the root without `..`", at, "");
+-        return (buffer.empty(heap, 1), e);
+-    }
+-    let (norm, flagged) = normalise(heap, given, false);
+-    var out = norm;
+-    var count = 0;
+-    borrow out as &o in {
+-        count = buffer.size(o);
+-    }
+-    if count == 0 {
+-        // `--root .` and `--root ./`: the working directory.
+-        out = buffer.push(heap, out, byte_of('.'));
+-    }
+-    return (out, e);
+-}
+-
+-// Check operand `at` against `root` (normalised, or empty for none) and
+-// answer where to open it.
+-pub fn operand[&h, &g, &r](heap: &!h Heap, args: &g Args, root: &r [byte], at: int, errs: fail.Errors) -> [heap, args] (Resolved, fail.Errors) {
+-    var e = errs;
+-    let given = arg(args, at);
+-    if len(given) == 0 {
+-        e = path_error(heap, e, args, "path.empty", "the path is empty", "name a path; an empty argument names nothing", at, "");
+-        return (refused(heap), e);
+-    }
+-    if len(given) > longest() {
+-        e = path_error(heap, e, args, "path.too-long", "the path is longer than 4096 bytes", "use a path of at most 4096 bytes", at, "");
+-        return (refused(heap), e);
+-    }
+-    let absolute = int_of(given[0]) == slash();
+-    if has_dotdot(given) {
+-        // Suggest the lexical normal form, when it climbs nowhere and (with
+-        // a root, for an absolute path) stays under the root.
+-        let (resolved, climbed) = normalise(heap, given, true);
+-        var suggestion = buffer.empty(heap, 1);
+-        borrow resolved as &r2 in {
+-            let text = buffer.bytes(r2);
+-            var good = !climbed && len(text) > 0;
+-            if good && len(root) > 0 && absolute {
+-                good = false;
+-            }
+-            if good {
+-                suggestion = buffer.append(heap, suggestion, text);
+-            }
+-        }
+-        buffer.drop(heap, resolved);
+-        borrow suggestion as &s in {
+-            e = path_error(heap, e, args, "path.dotdot", "the path has a `..` component", "name the file without `..`: run the tool in the directory that holds it, or give --root DIR and name the file relative to DIR (the tool does not resolve `..`, because a symlink makes `a/link/../b` something other than `a/b`)", at, buffer.bytes(s));
+-        }
+-        buffer.drop(heap, suggestion);
+-        return (refused(heap), e);
+-    }
+-    let (norm, flagged) = normalise(heap, given, false);
+-    if len(root) == 0 {
+-        var count = 0;
+-        borrow norm as &n in {
+-            count = buffer.size(n);
+-        }
+-        var out = norm;
+-        if count == 0 {
+-            out = buffer.push(heap, out, byte_of('.'));
+-        }
+-        return (Resolved { full: out, shown: 0, ok: true }, e);
+-    }
+-    if absolute {
+-        var below = 0 - 1;
+-        var suggestion = buffer.empty(heap, 1);
+-        borrow norm as &n in {
+-            let text = buffer.bytes(n);
+-            below = under(root, text);
+-            if below >= 0 {
+-                if below < len(text) {
+-                    suggestion = buffer.append(heap, suggestion, text[below..len(text)]);
+-                } else {
+-                    suggestion = buffer.push(heap, suggestion, byte_of('.'));
+-                }
+-            }
+-        }
+-        buffer.drop(heap, norm);
+-        if below >= 0 {
+-            borrow suggestion as &s in {
+-                e = path_error(heap, e, args, "path.absolute", "the path is absolute, and paths are relative to --root", "write it relative to --root", at, buffer.bytes(s));
+-            }
+-        } else {
+-            e = path_error(heap, e, args, "path.outside-root", "the path is not under --root", "name a path inside --root", at, "");
+-        }
+-        buffer.drop(heap, suggestion);
+-        return (refused(heap), e);
+-    }
+-    var full = buffer.empty(heap, len(root) + len(given) + 2);
+-    full = buffer.append(heap, full, root);
+-    if !bytes.equal(root, "/") {
+-        full = buffer.push(heap, full, byte_of(slash()));
+-    }
+-    var shown = 0;
+-    borrow full as &f in {
+-        shown = buffer.size(f);
+-    }
+-    var count = 0;
+-    borrow norm as &n in {
+-        count = buffer.size(n);
+-        full = buffer.append(heap, full, buffer.bytes(n));
+-    }
+-    buffer.drop(heap, norm);
+-    if count == 0 {
+-        full = buffer.push(heap, full, byte_of('.'));
+-    }
+-    return (Resolved { full: full, shown: shown, ok: true }, e);
+-}
+-
+-// The normal form of `p` with `..` applied, for tests.
+-pub fn lexical[&h, &p](heap: &!h Heap, p: &p [byte]) -> [heap] (buffer.Buffer, bool) {
+-    return normalise(heap, p, true);
+-}
+-
+-// The root of a build-time variant (D14, `dev/variant`): the
+-// program's `Fs` is narrowed to `baked`, so its authority names the
+-// directory, and every path must be under it. `--root` may be omitted or
+-// may name `baked` itself; any other value is refused, because a path
+-// outside the narrowed prefix would trap rather than answer.
+-pub fn baked[&h, &g](heap: &!h Heap, args: &g Args, baked: &static [byte], given: &static [byte], at: int, errs: fail.Errors) -> [heap, args] (buffer.Buffer, fail.Errors) {
+-    var e = errs;
+-    if at >= 0 {
+-        let (norm, flagged) = normalise(heap, given, false);
+-        var same = false;
+-        borrow norm as &n in {
+-            same = bytes.equal(buffer.bytes(n), baked) && !has_dotdot(given);
+-        }
+-        buffer.drop(heap, norm);
+-        if !same {
+-            e = path_error(heap, e, args, "path.outside-root", "this build is confined to one directory, and --root names another", "omit --root: this build's root is fixed (introspect names it)", at, "");
+-        }
+-    }
+-    var out = buffer.empty(heap, len(baked));
+-    out = buffer.append(heap, out, baked);
+-    return (out, e);
+-}

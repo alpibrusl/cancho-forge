@@ -1,0 +1,50 @@
+Make `detail.path` of the path.* errors hold the path's bytes as text_or_bytes, as io.* errors already do, so that two different non-UTF-8 paths are not reported as one. This is slice 1 of issue 09 in alpibrusl/cancho-tools: the path.* detail only. The repair argv question is left out.
+
+Today: in the file `contract/path.cho`, the function `path_error` writes the offending operand with a plain string writer, so any byte that is not UTF-8 becomes U+FFFD:
+
+```
+    w = json.put_key(heap, w, "path");
+    w = json.put_string(heap, w, arg(args, at));
+    w = json.put_key(heap, w, "position");
+```
+
+Every path.* error (path.dotdot, path.absolute, path.outside-root, path.empty, path.too-long) is built by `path_error`, so they all lose the bytes this way. The io.* errors do not: `fail.io_error` writes its path with `text.put`, which gives a JSON string when the bytes are UTF-8 and {"b64": ...} when they are not. The `text.put` function is in the module toolbox.text (file `contract/text.cho`), which the builder is shown in full and which `contract/fail.cho` already imports.
+
+Facts: text.put(heap, w, data) takes a writer and a byte slice and writes the value in place of `json.put_string`. It is the same call `fail.detail_text` makes. A UTF-8 path gives the same plain string as before.
+
+What to change:
+
+1. In `contract/path.cho`, add an import after the existing import toolbox.fail; line:
+
+```
+import toolbox.fail;
+import toolbox.text;
+```
+
+2. In `contract/path.cho`, in the function `path_error`, replace the line that writes the path:
+
+```
+    w = json.put_string(heap, w, arg(args, at));
+```
+
+with:
+
+```
+    w = text.put(heap, w, arg(args, at));
+```
+
+Keep the json.put_key(heap, w, "path"); line above it as it is.
+
+Nothing else in the file changes. The change does not change any edition: `contract/path.cho` stays edition 5;.
+
+What must not change: the `"position"` detail; the rule names and exit codes; the `repair` argument of each error (`repair.argv` is out of scope); the `fail.cho` and `text.cho` files; the behaviour of `path.operand`, `path.root` and `path.baked` other than the detail text; every existing test.
+
+The test to add: a new file `tests/conformance/test_path_bytes.py`, imitating the structure of the existing `tests/conformance/test_confinement.py` (a unittest class, the `harness` import, `harness.run_argv` or `harness.run` to call the built tool, Result.doc() to read the answer, `harness.validate`). It runs `build/peek` on a path whose bytes are `b"caf\xe9/../notes.txt"`, which is a `path.dotdot` error, and checks:
+
+* the first error's `rule` is `path.dotdot`;
+* `detail.path` is the object {"b64": ...} whose value is the base64 (standard alphabet, padded) of exactly those bytes, computed in the test with the `base64` module;
+* the same run's `io` form of the same bytes is not needed; instead it checks that `detail.path` is not the string containing U+FFFD.
+
+Then it runs `build/peek` on the UTF-8 path `caf/../notes.txt` and checks `detail.path` is the plain string `caf/../notes.txt`. It fails before the change (the first detail is a string containing U+FFFD) and passes after it.
+
+Out of scope, for later changes: the `repair.argv` of these errors, which the issue calls a separate question; any other tool's error detail that writes a path with a plain string; the `path.outside-root` case under `--root` beyond what `path_error` already covers in the same change.

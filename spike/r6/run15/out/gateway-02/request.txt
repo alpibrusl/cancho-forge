@@ -1,0 +1,36 @@
+Stop an upgraded WebSocket request from moving the upstream's retry counter, fixing issue 02 (WebSocket upgrades counted as retries). This is the only slice; the test is for the counter across an upgrade.
+
+Today: in `head_ready` in src/proxy.cho, an upgrade sets client field 17 to 1 so that it never takes a pooled connection:
+
+```
+    if st[p + shared.ws_mode()] == 1 {
+        // An upgrade is never sent again and never takes a pooled connection (docs/websocket.md section 10).
+        st[p + 16] = 0;
+        st[p + 17] = 1;
+    }
+```
+
+Field 17 means "1 once it has been sent again" (the comment at the top of src/proxy.cho), and `dial` reads it that way: if st[p + 17] == 0 { pooled = slots.pool_find(core, idx); }. The access-log path in `log_end` in src/shared.cho counts a retry from the same field:
+
+```
+    metrics.record(contents(core.stats), contents(core.rnames), st[p + 29], route_index, st[p + 11], now - st[p + 24], wait_ms, st[p + 28], st[p + 27], meta_get(core, k, 68, 1), st[p + 17] == 1);
+```
+
+So every upgrade is recorded as a retry, and both `retries` in the JSON and `upstream_retries_total` in the Prometheus text (both read the same counters in src/metrics.cho) grow by one per WebSocket tunnel. A tunnel's `ws_mode` is 1 while it waits for its 101 and 2 once it is a tunnel, so a request is a retry only if it is not an upgrade.
+
+Change: in src/shared.cho, `log_end`, make the retry argument ignore upgrades. Replace the last argument of that `metrics.record` call as follows:
+
+```
+    metrics.record(contents(core.stats), contents(core.rnames), st[p + 29], route_index, st[p + 11], now - st[p + 24], wait_ms, st[p + 28], st[p + 27], meta_get(core, k, 68, 1), st[p + 17] == 1 && st[p + ws_mode()] == 0);
+```
+
+Do not change src/proxy.cho. Field 17 keeps its meaning for `dial`; only the counter is corrected.
+
+Test: a new script test tests/e2e/ws_retry_test.py. Imitate tests/websocket_test.py: put its tests directory on `sys.path`, import websocket_test as W and import proxy_test as pt, and reuse its helpers rather than writing new ones. It starts up = W.WsUpstream(pt.free_port()), then gw = W.Gateway(tmp, up.port, pt.free_port()), the gateway with the `v16` WebSocket route that the helper's deployment already has. Then it does the following:
+- Reads gw.metrics() and notes `upstreams[0]` (name `up`): `responses` and `retries`.
+- Opens three tunnels with W.connect_ws(gw, "/v16/CP%d" % i), does `W.echo_roundtrip` on each, and closes them. Then W.settle_down(gw).
+- Reads the metrics again. Asserts `responses` rose by 3 and `retries` is unchanged.
+- Fetches `/metrics?format=prometheus` from `gw.admin` (as `W.Gateway.metrics` does, with the Prometheus query) and asserts the `upstream_retries_total{upstream="up"}` line is the same value as before.
+It exits 0 when all cases pass and prints one line per case. Before the change the retry assertions fail, since each upgrade adds one.
+
+Out of scope: the rest of the issue is not part of this change. Plain requests that really are re-sent after a dead pooled connection keep counting one retry, as the existing `a_dead_pooled_connection_is_retried_for_a_get` in tests/proxy_test.py checks; do not change that. Documentation under docs/ is not touched.

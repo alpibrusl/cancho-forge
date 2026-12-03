@@ -1,0 +1,52 @@
+diff --git a/tests/e2e/stalled_upload_not_upstream_failure_test.py b/tests/e2e/stalled_upload_not_upstream_failure_test.py
+new file mode 100644
+index 0000000..57cd54d
+--- /dev/null
++++ b/tests/e2e/stalled_upload_not_upstream_failure_test.py
+@@ -0,0 +1,46 @@
++import pathlib
++import socket
++import sys
++import tempfile
++import time
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = P.Upstream(P.free_port())
++        # circuit_threshold = 3, upstream_timeout_ms = 1500, total_timeout_ms = 4000 (the harness's deployment)
++        gw = P.Gateway(tmp, P.free_port(), up.port, P.free_port(), P.free_port(), P.free_port(), circuit=3)
++        try:
++            # Three clients that announce a 10-byte body, send 2 bytes of it and then send nothing more. The upstream is healthy: it is waiting for
++            # the rest of a request the client never finishes.
++            n0 = len(gw.log_lines())
++            socks = []
++            for _ in range(3):
++                s = socket.create_connection(("127.0.0.1", gw.port), timeout=5)
++                s.sendall(b"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nab")
++                socks.append(s)
++            lines = gw.log_since(n0, 3, wait=6.0)
++            for s in socks:
++                s.close()
++            case_ok = len(lines) == 3 and all(l["status"] >= 400 and l["bytes_in"] == 2 for l in lines)
++            print("three stalled uploads are each ended with an error: " + ("ok" if case_ok else "FAIL %r" % (lines,)))
++            ok = ok and case_ok
++
++            # The upstream did nothing wrong, so its circuit is still closed and the next request is served.
++            n1 = len(gw.log_lines())
++            response = P.request(gw, b"GET /echo HTTP/1.1\r\nHost: a\r\n\r\n")
++            line = gw.log_since(n1, 1)[0]
++            case_ok = line["status"] == 200 and line["rule"] == ""
++            print("the upstream's circuit is not opened by clients that stall: " + ("ok" if case_ok else "FAIL status %r rule %r" % (line["status"], line["rule"])))
++            ok = ok and case_ok
++        finally:
++            gw.stop()
++            up.stop = True
++    sys.exit(0 if ok else 1)
++
++
++main()

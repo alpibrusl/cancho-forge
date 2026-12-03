@@ -1,0 +1,47 @@
+diff --git a/tests/e2e/ws_upgrade_not_a_retry_test.py b/tests/e2e/ws_upgrade_not_a_retry_test.py
+new file mode 100644
+index 0000000..f5ed8e5
+--- /dev/null
++++ b/tests/e2e/ws_upgrade_not_a_retry_test.py
+@@ -0,0 +1,41 @@
++import pathlib
++import sys
++import tempfile
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
++import proxy_test as P
++import websocket_test as W
++
++
++def upstream(gw, name):
++    return [u for u in gw.metrics()["upstreams"] if u["name"] == name][0]
++
++
++def main():
++    ok = True
++    with tempfile.TemporaryDirectory() as tmp:
++        up = W.WsUpstream(P.free_port())
++        gw = W.Gateway(tmp, up.port, P.free_port())
++        try:
++            before = upstream(gw, "up")
++            for _ in range(3):
++                ws = W.connect_ws(gw, "/v16/CP1")
++                W.echo_roundtrip(ws)
++                ws.close()
++            W.settle_down(gw)
++            after = upstream(gw, "up")
++
++            case_ok = after["responses"] - before["responses"] == 3
++            print("three upgrades count three upstream responses: " + ("ok" if case_ok else "FAIL %r -> %r" % (before, after)))
++            ok = ok and case_ok
++
++            case_ok = after["retries"] == before["retries"]
++            print("an upgrade that was sent once counts no retry: " + ("ok" if case_ok else "FAIL retries %d -> %d" % (before["retries"], after["retries"])))
++            ok = ok and case_ok
++        finally:
++            gw.stop()
++            up.shutdown()
++    sys.exit(0 if ok else 1)
++
++
++main()

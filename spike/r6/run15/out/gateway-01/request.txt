@@ -1,0 +1,44 @@
+Fix the repeated `timeout.total` 504 in the proxy's deadline sweep (issue 01, the whole of it: one slice, no later changes needed beyond what section 7 names).
+
+Today: in `src/proxy.cho`, function `sweep`, the whole-request deadline is checked for every client that is not a tunnel, in any phase. The branch reads:
+
+```
+        } else if st[p] == 1 && st[p + 1] == 1 {
+            if st[p + 12] != 0 && now >= st[p + 12] {
+                slots.refuse(tab, core, k, 504, "timeout.total", now);
+            } else if st[p + 7] != 0 && now >= st[p + 7] {
+```
+
+Once a `timeout.total` refusal has been queued, the client is in phase 4 (sending the error), then phase 5 (lingering, reading and discarding input). Its whole-request deadline st[p + 12] is already in the past. `refuse_as` does not move that deadline, and `flush` only caps it at now + 3000 when it is zero or later than that, so it stays in the past. On the next sweep turn the check is true again, so `refuse` queues another 504 and `flush` lingers again. This repeats for as long as the client stays connected, and each repetition adds the response's size to the client's bytes out (st[p + 27]). That is the 48 MB in the issue. The other timeouts do not repeat because they are checked in phases 0 to 3 only, where a refusal moves the session on.
+
+Change: in the same branch, the whole-request check must only run while the client has not yet been answered (phases 0 to 3). A refusal already in progress (phases 4 and 5) is left to finish and then close, through the flush deadline in st[p + 7], which the existing `else` branch already handles. Replace the first condition of that branch with:
+
+```
+            if st[p + 3] <= 3 && st[p + 12] != 0 && now >= st[p + 12] {
+                slots.refuse(tab, core, k, 504, "timeout.total", now);
+            } else if st[p + 7] != 0 && now >= st[p + 7] {
+```
+
+Nothing else in `src/proxy.cho` changes. The edition stays edition 6;. Do not change `refuse_as`, `flush`, `finish_response`, the linger constants in `src/shared.cho`, or the `Split` use in `src/gateway.cho`.
+
+What must not change:
+- The phases 0 to 3 behaviour of `timeout.total`: a request still running at its deadline before any response byte is answered 504 once; a response already begun (phase 3 with st[p + 13] set) is still just closed by `refuse_as`.
+- The other timeouts (`timeout.header`, `timeout.connect`, `timeout.upstream`) and their statuses.
+- The linger rule of `docs/proxy.md` section 3: a refused client is kept open and silent-read for 500 ms (at most three seconds) and then closed.
+- The access-log line's fields and format (`src/accesslog.cho` is untouched).
+- Every existing test in `tests/proxy_test.py`.
+
+The test to add: `tests/e2e/total_refusal_once_test.py`, a script test. Imitate `tests/e2e/admin_loopback_test.py`, which uses the form the environment describes: `sys.path.insert` of the parent directory, import proxy_test as P, tempfile.TemporaryDirectory(), an `Upstream` and a `Gateway` in a `try`/`finally` with gw.stop(), and sys.exit(0 if ok else 1).
+
+Deployment: the four values from the issue, header_timeout_ms = 500, connect_timeout_ms = 500, upstream_timeout_ms = 3000, total_timeout_ms = 1000. Read how `tests/proxy_test.py` writes a deploy file for a `Gateway` (its `__init__`, which takes no timeout arguments) and the total-deadline test there, and set these four values the same way. The upstream accepts the request and never answers the path `/stall`.
+
+What it starts: the gateway with that deployment and an upstream that stalls on `/stall`. It opens a raw socket to the gateway's port, sends GET /stall HTTP/1.1 with Host: a and a blank line, and then only reads, without closing, for two seconds or until the gateway closes the connection.
+
+What it checks, each as one printed case:
+1. The bytes read contain exactly one HTTP/1.1 504 status line.
+2. The gateway closes the connection (read returns end of file) within the linger time plus a margin, while the test is still reading.
+3. The access-log line for this request (from gw.log_lines(), parsed with `json`, the one with `"rule":"timeout.total"`) has `bytes_out` equal to the length of that single response.
+
+Run it on the unfixed code: it must fail on the count in case 1 and case 3, because the response repeats. It must pass after the change above.
+
+Out of scope: the same repetition is not checked for a client that begins sending during the linger, and there is no change to the linger length or to the other refusals. Documentation of `timeout.total` in `docs/proxy.md` and the README are not changed in this slice.

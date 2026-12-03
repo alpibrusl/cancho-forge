@@ -1,0 +1,79 @@
+diff -ruN base/tests/conformance/test_peek_bytes_next.py tree/tests/conformance/test_peek_bytes_next.py
+--- base/tests/conformance/test_peek_bytes_next.py	1970-01-01 01:00:00
++++ tree/tests/conformance/test_peek_bytes_next.py	2026-12-03 11:01:37
+@@ -0,0 +1,63 @@
++"""`peek --bytes` answers a cursor when the range stops before the end of the file.
++
++A byte range that ends before the end of the file used to answer `next: null`, so an agent had no cursor to the rest.
++The cursor is `{"byte": N}` where N is the byte the read stopped at, as the line mode's `{"line": N}` is.
++
++Checked on a ten-byte file, by running the built binary:
++
++* `--bytes 2:5` answers `eof` false and `next` {"byte": 5}, and its text is `234`;
++* `--bytes 2:10` reaches the end, so `eof` is true and `next` is null;
++* following `next` from `--bytes 0:4` (each time `--bytes N:`) until `next` is null reads the whole file, and the last
++  answer has `eof` true;
++* every answer passes the tool's schema.
++"""
++
++import shutil
++import unittest
++
++import harness
++from harness import run
++
++TEN = b"0123456789"
++
++
++class PeekBytesNext(unittest.TestCase):
++    def setUp(self):
++        self.fx = harness.Fixture()
++        self.fx.path("ten.txt").write_bytes(TEN)
++
++    def tearDown(self):
++        self.fx.cleanup()
++
++    def peek(self, *args):
++        r = run("peek", "--root", str(self.fx.root), *args, "ten.txt")
++        self.assertEqual(r.status, 0, r)
++        self.assertEqual(harness.validate(r), [], r)
++        return r.doc()["data"]
++
++    def test_a_range_before_the_end_has_a_byte_cursor(self):
++        d = self.peek("--bytes", "2:5")
++        self.assertFalse(d["eof"])
++        self.assertEqual(d["next"], {"byte": 5})
++        self.assertEqual(d["text"], "234")
++
++    def test_a_range_to_the_end_has_no_cursor(self):
++        d = self.peek("--bytes", "2:10")
++        self.assertTrue(d["eof"])
++        self.assertIsNone(d["next"])
++
++    def test_following_next_reads_the_whole_file(self):
++        d = self.peek("--bytes", "0:4")
++        text = d["text"]
++        guard = 0
++        while d["next"] is not None:
++            guard += 1
++            self.assertLess(guard, 100, "the cursor never ends")
++            d = self.peek("--bytes", "%d:" % d["next"]["byte"])
++            text += d["text"]
++        self.assertEqual(text, TEN.decode())
++        self.assertTrue(d["eof"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/tools/peek/peek.cho tree/tools/peek/peek.cho
+--- base/tools/peek/peek.cho	2026-12-03 10:57:20
++++ tree/tools/peek/peek.cho	2026-12-03 11:01:37
+@@ -277,7 +277,7 @@
+         }
+     }
+     var next = 0 - 1;
+-    if truncated {
++    if truncated || to >= 0 && to < size {
+         next = at;
+     }
+     var binary = false;
