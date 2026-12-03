@@ -1276,3 +1276,30 @@ issue is one draw (section 39).
 2. The writer's output limit, and keeping a cut reply so the next one can be read.
 3. Building the writer into Forge (section 32's decision was for the nine issues).
 4. Filing the fourteen defects as issues in the two repositories.
+
+## 50. Why the writer's reply was cut, and one more try at twice the bound *(2026-12-03; `spike/r6/run16/`)*
+
+Section 49 left gateway 03 without a request: the reply was cut at 16,000 output tokens and was not kept. Readings are the assistant's.
+
+**What was measured** (`run16/calls.tsv`; three calls on gateway 03's prompt and one on a short prompt, about $0.08).
+
+* **The bound is spent on thinking, not on the request.** The eleven requests of R-19 are 2,581 to 6,211 bytes of text, and their calls
+  used 2,823 to 11,853 output tokens: the text is an eighth to a third of what is counted, at roughly four bytes a token. The model thinks before it writes, and the worker
+  (`spike/r6/ask.cho`) sets neither `thinking` nor `effort`, so the thinking counts against `max_tokens` and is the model's to size.
+* **Gateway 03 is not a longer request.** The same prompt asked again gave a request of 6,281 bytes for 9,820 output tokens
+  (`run16/gateway-03.second-draw.reply.txt`; not built). The first call was the same input and ran to the bound. One draw of thirteen
+  was cut; a second (tools 02, 11,853) came within a third of it.
+* **A call cut with the bound forced to 300 has no text at all**: all 300 tokens were thinking. So what R-19's cut reply held, if
+  anything, is still not known.
+
+**What is changed, in the spike only.**
+
+1. `run.sh` asks once more with the bound doubled (32,000) when the reply was cut. Both calls are paid for and counted
+   (`usage.cut.jsonl` keeps the first). Checked by forcing the bound to 300 (`MAX_TOKENS=300`): two calls, at 300 and 600, both cut,
+   the issue counted malformed, $0.034105 counted, which is the two calls' sum. cancho-code's own agent does the same for its replies.
+2. `ask.cho` keeps the text of a cut reply as `reply.cut.txt` (never `reply.txt`, which a caller takes for a whole answer). Checked with
+   a prompt that asks for a long list: 218 bytes kept, no `reply.txt`.
+
+**Not measured.** That the second try at 32,000 gives a request where the first was cut: no cut happened again at 16,000 to try it on.
+Lowering `effort` was not tried either; it would cost less than a second call but changes what every request is written with, and R-19's
+count was got without it.
