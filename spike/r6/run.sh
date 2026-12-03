@@ -55,7 +55,12 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
   git clone -q "$pilot/checkouts/$repo" "$d/checkout" && git -C "$d/checkout" checkout -q -B main "$base" || { echo "$id: no base"; continue; }
   git -C "$d/checkout" config user.email forge@example.invalid; git -C "$d/checkout" config user.name forge
   # the prompt: instruction, rules, the issue (data), the tracked paths, the files the issue names (path, or a stem of 4+ characters), 60,000 bytes at most
-  gh issue view "$issue" -R "$slug" --json title,body -q '"title: " + .title + "\n\n" + .body' > "$d/issue.txt" || { echo "$id: no issue"; continue; }
+  # R-19 (section 48): ISSUES=<dir> gives the issue's text from a file (<dir>/<repo>-<issue>.md, its first line `# title`), not from GitHub
+  if [ -n "${ISSUES:-}" ]; then
+    { printf 'title: '; sed -n '1s/^# *//p' "$ISSUES/$id.md"; printf '\n'; sed '1d' "$ISSUES/$id.md"; } > "$d/issue.txt" && [ -s "$ISSUES/$id.md" ] || { echo "$id: no issue"; continue; }
+  else
+    gh issue view "$issue" -R "$slug" --json title,body -q '"title: " + .title + "\n\n" + .body' > "$d/issue.txt" || { echo "$id: no issue"; continue; }
+  fi
   git -C "$d/checkout" ls-files > "$d/paths.txt"
   # the files the issue names (its text has the path, or a stem of 4+ characters), in order (R-7, docs/request-writer.md section 10): a path
   # the issue writes out, then source, then tests, then the rest; whole while 60,000 bytes last (a path the issue writes out always whole),
@@ -219,7 +224,9 @@ while IFS="$(printf '\t')" read -r repo issue base hand; do
       # the live lane: no hand change to judge against; the patch is kept for a person
       cp "$co/steps/$step/ev/change.patch" "$d/live$sfx.patch"; echo "LIVE accepted (no hand check): $d/live$sfx.patch" > "$d/judge$sfx.out"
     elif [ "$build" = accepted ]; then
-      sh "$here/judge.sh" "$d" "$co/steps/$step/ev/change.patch" "$pilot/$hand/ev/change.patch" "$repo" "$issue" "$pilot" > "$d/judge$sfx.out" 2>&1
+      # R-19: a hand of `proof` is a test that fails on the base (PROOFS=<dir>/<repo>-<issue>.patch), judged as a hand change's test is
+      hp="$pilot/$hand/ev/change.patch"; [ "$hand" = proof ] && hp="${PROOFS:?PROOFS}/$id.patch"
+      sh "$here/judge.sh" "$d" "$co/steps/$step/ev/change.patch" "$hp" "$repo" "$issue" "$pilot" > "$d/judge$sfx.out" 2>&1
     fi
   done
   printf '%s\t%s\tREQUEST (try %s)\t%s\t%s (%s)\t%s\t%s\n' "$repo" "$issue" "$try" "$kind" "$builds" "$selnote" "$wusd" "$busd" >> "$tsv"

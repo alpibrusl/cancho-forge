@@ -1,0 +1,64 @@
+diff --git a/tests/conformance/test_peek_bytes_cursor.py b/tests/conformance/test_peek_bytes_cursor.py
+new file mode 100644
+index 0000000..da4bb12
+--- /dev/null
++++ b/tests/conformance/test_peek_bytes_cursor.py
+@@ -0,0 +1,58 @@
++"""`peek --bytes A:B` gives the cursor to the rest, as `--lines A:B` does.
++
++`peek` answers "a cursor to the rest" (its summary), and `docs/reference.md` says `next` says where to continue. A
++line range that stops before the end of the file answers `eof: false` and `next: {"line": B + 1}`. A byte range that
++stopped before the end answered `eof: false` and `next: null`: more to read, and no cursor to it. Checked by running
++the built binary on a ten-byte file.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++TEN = b"0123456789"
++
++
++class PeekBytesCursor(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="peek-bytes-")
++        with open(os.path.join(self.dir, "ten.bin"), "wb") as f:
++            f.write(TEN)
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def peek(self, *args):
++        r = run("peek", "--root", self.dir, *args, "ten.bin")
++        self.assertEqual(r.status, 0, r)
++        return r.doc()["data"]
++
++    def test_a_range_that_stops_before_the_end_has_a_cursor(self):
++        d = self.peek("--bytes", "2:5")
++        self.assertEqual(d["text"], "234")
++        self.assertFalse(d["eof"])
++        self.assertEqual(d["next"], {"byte": 5})
++
++    def test_a_range_that_reaches_the_end_has_none(self):
++        d = self.peek("--bytes", "2:10")
++        self.assertTrue(d["eof"])
++        self.assertIsNone(d["next"])
++
++    def test_the_cursor_walks_the_whole_file(self):
++        got = b""
++        at = 0
++        for _ in range(10):
++            d = self.peek("--bytes", "%d:%d" % (at, at + 4))
++            got += d["text"].encode()
++            if d["next"] is None:
++                self.assertTrue(d["eof"], "no cursor, and not the end: %r" % (d,))
++                break
++            at = d["next"]["byte"]
++        self.assertEqual(got, TEN)
++
++
++if __name__ == "__main__":
++    unittest.main()

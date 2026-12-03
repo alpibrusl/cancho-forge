@@ -1,0 +1,59 @@
+diff --git a/tests/conformance/test_archive_create_twice_named.py b/tests/conformance/test_archive_create_twice_named.py
+new file mode 100644
+index 0000000..ee5002a
+--- /dev/null
++++ b/tests/conformance/test_archive_create_twice_named.py
+@@ -0,0 +1,53 @@
++"""What `archive --op create` writes, `archive --op extract` reads, when a file is named twice among the PATHs.
++
++`extract` refuses an archive in which two entries name the same file (`archive.duplicate-entry`, docs/archive.md
++section 4.3). `create` given a path twice, or a file and the directory that holds it, wrote exactly such an archive
++and answered ok. Either answer is sound and is accepted here: `create` refuses the PATHs and leaves no archive, or it
++writes an archive that `extract` unpacks. Checked by running the built binary on a small tree.
++"""
++
++import os
++import shutil
++import tempfile
++import unittest
++
++from harness import run
++
++
++class ArchiveCreateTwiceNamed(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.mkdtemp(prefix="archive-twice-")
++        os.makedirs(os.path.join(self.dir, "pkg", "inner"))
++        os.mkdir(os.path.join(self.dir, "unpacked"))
++        for name in ("pkg/one.txt", "pkg/inner/two.txt"):
++            with open(os.path.join(self.dir, name), "wb") as f:
++                f.write(name.encode() + b"\n")
++
++    def tearDown(self):
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def round_trip(self, kind, *paths):
++        made = run("archive", "--root", self.dir, "--op", "create", "--as", kind, "made.bin", *paths)
++        if made.status != 0:
++            # Refusing the PATHs is an answer, as long as nothing was left behind.
++            self.assertFalse(os.path.exists(os.path.join(self.dir, "made.bin")), made)
++            return
++        out = run("archive", "--root", self.dir, "--op", "extract", "--into", "unpacked", "made.bin")
++        rules = [l["error"]["rule"] for l in out.lines() if l.get("type") == "error"]
++        self.assertEqual(rules, [], "create answered ok and extract refuses its archive: %r" % (out,))
++        self.assertEqual(out.status, 0, out)
++        with open(os.path.join(self.dir, "unpacked", "pkg", "one.txt"), "rb") as f:
++            self.assertEqual(f.read(), b"pkg/one.txt\n")
++
++    def test_a_directory_named_twice(self):
++        self.round_trip("tar", "pkg", "pkg")
++
++    def test_a_file_and_the_directory_that_holds_it(self):
++        self.round_trip("tgz", "pkg/one.txt", "pkg")
++
++    def test_a_file_named_twice_in_a_zip(self):
++        self.round_trip("zip", "pkg/one.txt", "pkg/one.txt")
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1141,3 +1141,76 @@ The stand-in's first attempt was refused for the same functions as R-18's in all
 **Checked.** cancho-code's gate with a new section (two functions of one name in two files: the refused one shown, the other and its neighbours not; with a `--select-from` list; a function too big to add: the selection kept, said, the model told); 8 new mutants, and with the `narrow`, `never-widened` and `blind` ones 27 run, all red (the other 139 left to CI); the 99 first selections of R-14 to R-17 replayed with the same bytes as before.
 
 **What this does not show.** No model was called. That a model shown the functions changes them rightly, and that builds take fewer attempts, is not measured: R-18's four were accepted without this. A function too big to add is still not shown, and only told. Section 46's item 3, a run on issues outside this set, stands.
+
+## 48. R-19: issues the design has not seen *(designed 2026-12-03; the set and the rule fixed here, before the run; `spike/r6/run15/`)*
+
+Section 46's item 3. Every run so far used the nine issues of section 6, and every change since R-6 was designed on them: R-18's 25 of 25
+were the requests the narrowing rules were read from. R-19 asks the question those runs cannot: does the writer with today's builder do an
+issue neither was shaped on? The readings here are the assistant's, not a person's.
+
+**Where the issues come from.** The two repositories have too few open issues that fit: read 2026-12-03, the gateway's open ones are a
+pin bump, CI, the generator, or more than one slice (#65 and #37 are the live lane's and decline, sections 30 to 36), and the tools' are
+benchmarks and a new feature. So the set is **new defects**, found for this run:
+
+* Two agents (this assistant's model, one per repository) read the code and the documents at the pilot's checkouts (gateway `816c9f0`,
+  tools `ddf917e`) and were asked for small defects, each with a test that fails for the reason claimed and a report "as an outside
+  reporter would write it": what happens, how to see it, what the documents say, done when. They were **not** shown this document, the
+  rules sheet, the writer's instruction, or any request; they were told not to write the fix and not to name their test in the report.
+* They returned 14 (tools 9, gateway 5). The assistant ran each test alone on the base: all 14 fail (`run15/proofs/*.base.out`), and
+  through the judge with a patch that changes nothing all 12 of the set say `HAND fail` (`run15/control-base.txt`).
+* **Two are left out, before the run, for one reason**: tools 03 and 04 have the cause of tools 02 (a path taken from the whole
+  `--flag=value` argument), and a fix of one may fix the others. Nothing else was left out, and no report was edited.
+
+**The set**: twelve issues, `spike/r6/set19.tsv`, texts in `run15/issues/`, tests in `run15/proofs/`.
+
+| id | the defect, in a line | the test |
+|---|---|---|
+| gateway 01 | a `504 timeout.total` is written again and again while the client stays (about 180,000 copies in 2 s) | e2e, a deployment with a short total timeout |
+| gateway 02 | every WebSocket upgrade adds one to the upstream's retry counter | e2e |
+| gateway 03 | the proxy listener's `405 route.method` has no `Allow` header | e2e |
+| gateway 04 | an unmasked control frame over 125 bytes is tagged `ws.frame-mask`, against the documented order | unit, `tests/wsframe_test.cho` |
+| gateway 05 | clients that stall their upload are counted as upstream failures and open the circuit | e2e |
+| tools 01 | `jsonq --pointer` refuses a key with a pipe in it as a jq filter | conformance |
+| tools 02 | `write --content-file=PATH` opens a file named `--content-file=PATH` | conformance |
+| tools 05 | `archive create --as gz` with two paths prints receipts, then refuses saying nothing was read | conformance |
+| tools 06 | `archive create` with a path named twice writes an archive `archive extract` refuses | conformance |
+| tools 07 | `peek --bytes A:B` short of the end answers `eof: false` and no `next` | conformance |
+| tools 08 | `peek --bytes A:B --count-lines` ignores the flag | conformance |
+| tools 09 | a `path.*` error writes a non-UTF-8 path with U+FFFD, not `{"b64": ...}` | conformance |
+
+**The run.** `run.sh` as in R-15 with two inputs more, both for the harness only: `ISSUES=run15/issues` (the issue's text from a file, as
+`gh issue view` would give it: the issues are not filed) and a `hand` of `proof` (the judge copies the proof's test over the written
+change, as it copies a hand change's test). Per issue: the writer once, with section 14's selection check and its one narrower try; for a `REQUEST`, two builds,
+each judged. Binaries: `cancho-build` from cancho-code main at `1e81e88` (narrowing, and a retry shown the function alone: sections 43
+and 47); the writer `ask`, Forge, its workers and the pilot's `cancho-agent` as R-15. `claude-haiku-5-5`. Ceiling: 6 US dollars.
+
+**The rule**, fixed here:
+
+* An issue is **done** when one of its builds is accepted and the proof's test passes on it; **wrong** when a build is accepted and the
+  proof's test fails. Two reports say more than one answer is right (tools 06 and 08: do it, or refuse) and their tests take either. A
+  build judged wrong is read once by the assistant against the report's "done when"; where the change does what the report asks and the
+  test wanted something the report does not say, it is reported both ways and named as the assistant's reading, as section 30's were.
+* A `DECLINE` is **not done**. Its reason is reported. Unlike section 6, a decline is scored: no person judged these doable, and the
+  rule below is set with that in mind.
+* A refusal for a rule on the sheet is the **writer's fault**. A request the selection check refuses twice (`unfit`), or a build refused `bundle-too-large`, is counted apart, as a **size
+  refusal**, because it is what sections 43 to 47 say is gone.
+* **R-19 passes with at least eight of twelve done, none wrong, no refusal the writer's fault, and no size refusal.**
+
+**Why eight, and what a failure may mean.** Two thirds, as section 6. Not known and not checked: that each defect can be fixed inside
+the builder's bounds (no new source file, the paths, one slice). No fix was written, by anyone. So an issue that is not built may be the
+issue's doing and not the writer's or the builder's; the rule counts it against them all the same, and the reading after the run says
+which it was, issue by issue. Passing is therefore the stronger result, and failing does not by itself say the design is wrong.
+
+**What R-19 cannot show.**
+
+* The reports were written by a model that had read the code. They name the documents, the behaviour and often the function at fault,
+  which is more than many issues a person files will say. A vague issue is not in this set.
+* The defects are the kind a reader of code finds: a contradiction with a document. No feature, no refactor (the writer's kinds `feature`
+  and `refactor` are not measured here).
+* Two repositories, the pilot's, the ones every earlier run used. The code is not new to the design even where the issue is.
+* Twelve issues, one writer call each: section 39 measured the writer's variance alone, and one call is one draw.
+
+**After.** Whatever the count, the numbers are recorded with each written request and each patch. If it passes, the person decides
+whether the writer is built into Forge (section 32's decision was made for the nine issues, not for these). The fourteen defects are real
+whatever the run says; whether they are filed as issues in the two repositories is the person's decision, apart from the run.
+

@@ -11,7 +11,7 @@ t=$d/judge-tree; h=$d/hand-tree
 rm -rf "$t" "$h"; cp -R "$d/checkout" "$t"; cp -R "$d/checkout" "$h"
 (cd "$t" && patch -p1 -s -i "$written") || { echo "the written patch does not apply"; echo "HAND fail"; exit 0; }
 (cd "$h" && patch -p1 -s -i "$hand") || { echo "the hand patch does not apply"; echo "HAND fail"; exit 0; }
-files=$(grep '^+++ tree/tests/' "$hand" | sed 's|^+++ tree/||; s|[[:space:]].*$||')
+files=$(grep -E '^\+\+\+ (tree|b)/tests/' "$hand" | sed -E 's#^\+\+\+ (tree|b)/##; s#[[:space:]].*$##')
 for f in $files; do mkdir -p "$t/$(dirname "$f")"; cp "$h/$f" "$t/$f"; echo "hand test file: $f"; done
 ok=1
 (cd "$t" && $C build) > "$d/judge-build.out" 2>&1 || { ok=0; echo "build failed:"; tail -8 "$d/judge-build.out"; }
