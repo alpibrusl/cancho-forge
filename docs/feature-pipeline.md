@@ -556,3 +556,46 @@ Reported and not judged: the replies, their thinking and their seconds; whether 
 
 **What it cannot show.** Which of the two changes did it, if it passes: both are made at once, because the
 question here is whether the step can be built, not what each change is worth. One step, one run.
+
+## 16. The third example: a keyboard, with Map, Research, Design and Cut given away *(designed 2026-12-04; the rule fixed here, before a map, a design or a request exists)*
+
+**The sentence.** *A USB keyboard plugged into the machine types at cancho-os's console.* The owner's, in the
+session's words; the owner chose the example.
+
+**What is not in it.** The controller under the keyboard is other sessions' work (cancho-os issues 94 and 97,
+with their own pull requests) and is not touched. The feature begins where a device's descriptors and its
+reports are bytes that something hands up, and what is built here is proven on recorded bytes; a key typed on
+a real keyboard is a later step that waits for that work. Nothing goes to the board in this example.
+
+**Who plays what.** Sections 8 and 11 gave away the builder, then Specify and the judge. The four stages before
+them were the session's, and section 12 found its fault there: the session cut a step too large and nothing
+checked it. Here they are four agents, each handed only what is listed, each leaving one file:
+
+| stage | handed | leaves |
+|---|---|---|
+| Map | the sentence; the repository (cancho-os `main`) | where the feature touches the code, what is there, what is missing, its questions |
+| Research | the sentence; the map's questions | the facts, each with its source; the facts not found |
+| Design | the sentence, the map, the research; `docs/screen.md` as the pattern of a design | cancho-os `docs/keyboard.md`: the parts, what each may hold, every step marked host, machine or decision |
+| Cut | the design; sections 12 to 15 of this document (what a step's size did to the builder) | the host steps in an order where each needs only those before it, each with its functions named and a reason it is one step |
+| Specify, the judge, the builder | as in section 11, by new agents | as in section 11 |
+
+The session writes the sentence and this rule, starts each agent, carries each file to the next, and runs the
+harness. **It changes no word of a map, a research, a design, a cut, a request, a judge or a test.** A file
+that cannot be used (a design that names no step, a request that does not compile) goes back to the agent
+whose file it is, with the reason; every such return is counted and said. A decision a stage marks for the
+owner is put to the owner and not answered by the session, except where a step can go on with the choice left
+open (a table that can be replaced).
+
+**The rule.**
+
+* A step is **done**, **wrong** or **not built** as in section 8.
+* **The run passes with at least two thirds of the cut's host steps done (rounded up), none wrong, and no file
+  of any stage changed by the session.**
+* Reported and not judged: the returns; what each agent cost in tokens and minutes; each request's size and
+  each reply's thinking; every place where the session, reading afterwards, would have designed or cut
+  otherwise, with the reason; the decisions left for the owner.
+
+**What it cannot show.** That the design is right for the kernel: nothing here is put into `kernel.cho`, and
+the screen's own design fault (a queue the kernel could not hold) was found only there. That the facts are
+right beyond what the judge's second implementation shares with them. One feature, one run. The agents run on
+the session's model, the builder on `claude-haiku-5-5`; the cost of the first is reported, not priced.
