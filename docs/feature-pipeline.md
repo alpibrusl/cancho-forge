@@ -536,3 +536,23 @@ is to be put again, unchanged, after them.
 
 **What it cannot show.** Three steps, one run, one builder. That step 11's program was lost to eleven seconds
 says the step is near what this builder can do in the time given, not on which side.
+
+## 15. Step 11 put again, after the build tool's wait *(designed 2026-12-04; the rule fixed here, before the run)*
+
+**What changed, outside Forge.** cancho-code pull request 144: a wait that ends is said as `agent-timeout` with
+its seconds (the verdict word is as before, so Forge reads what it read), and the default wait is 900 seconds in
+place of 300. In the harness: `FIRST=32000` gives the builder 32,000 tokens for its first reply in place of the
+operator's 16,000, and a row whose attempt has no tags shows the attempt's word (`refused (provider_error)` or
+`refused (agent-timeout)`, not `refused ()`).
+
+**What is run.** Request 11 of `spike/feature/screen2`, byte for byte as it was built in section 14, with its
+held-out test as it was, on the repository as steps 9 and 10 left it. The same builder (`claude-haiku-5-5`),
+the build tool built from pull request 144's branch, `FIRST=32000`, a ceiling of $1. One run.
+
+**The rule.** Step 11 is **done** when the build is accepted and the held-out test passes; **wrong** when the
+build is accepted and the held-out test fails; otherwise **not built**. **The run passes when step 11 is done.**
+Reported and not judged: the replies, their thinking and their seconds; whether `bdf.table` on the real font
+(`spleen-8x16.bdf`, 2.3.0) gives byte for byte the table cancho-os draws with.
+
+**What it cannot show.** Which of the two changes did it, if it passes: both are made at once, because the
+question here is whether the step can be built, not what each change is worth. One step, one run.
