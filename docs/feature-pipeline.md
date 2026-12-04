@@ -710,3 +710,37 @@ so what this run can change is whether any is wrong. Reported: how far it got.
 
 **What it cannot show.** Why 16a failed four times in the first run; a second run that builds it says only that
 it can be built.
+
+## 20. Steps 16a to 18, read against section 19's rule *(run 2026-12-04; evidence `spike/feature/keyboard/run2/`; the reading is the session's)*
+
+**The keyboard passes on its second run: nineteen of nineteen done, none wrong.** Fifteen from section 18, four
+from this run. $0.09 for the builder here, $0.35 over both runs. The first run failed its rule and stays failed;
+this is a second run, with one change to the harness, and no change to any request or test.
+
+| step | build | attempts | held-out test |
+|---|---|---|---|
+| 16a | accepted | 1 | 7 of 7 |
+| 16b | accepted | 2 | 8 of 8 |
+| 17 | accepted | 1 | 9 of 9 |
+| 18 | accepted | 4 | 10 of 10 |
+
+On the finished repository all nineteen held-out tests and all nineteen of the builder's own tests pass
+together (run once by the session). The four modules are 1,388 lines of cancho.
+
+**What the two runs say together.**
+
+* Step 16a was refused four times in the first run and accepted at once in the second, from the same request
+  on the same repository. One request, one builder, and the outcome is not settled by either: a step that is
+  not built once is not thereby too large or wrongly specified, and the first thing to do with it is to put it
+  again. The harness gives a step four attempts in one conversation with its refusals; a fresh start was worth
+  more than the fourth attempt.
+* Building on a step that was not built cost three steps and a failed run. The harness needs, from the cut, the
+  steps each step uses, and must leave those out when one is missing. `STOP=1` is the crude form and loses
+  steps that did not need the missing one (18 needs 16a only in its held-out test).
+* The order of cost is unchanged from section 12 and now measured across six stages: about 1.2 million tokens
+  of agents on the session's model for 35 cents of builder.
+
+**Not done.** Nothing of this is in cancho-os: the four modules are in the run's repository, and joining them
+to the kernel is the design's machine items, which wait for the controller (cancho-os issues 94 and 97) and
+for the owner's ten decisions. Nothing of the pipeline is in Forge's own code yet: the stages were started by
+the session, one agent at a time, and the returns between them were carried by hand.
