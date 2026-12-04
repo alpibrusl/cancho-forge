@@ -373,3 +373,73 @@ already specified: there the session's own requests would have been the measure 
 **What it cannot show.** That the examples are right: the judge reads the same requests the builder does, so a
 rule the request states wrongly is in both. Section 7 of `screen.md` is the only other statement of the rules,
 and the session reads the requests against it after the run, not before. One feature, one run.
+
+## 12. The screen's run, read against the rule *(run 2026-12-04; evidence `spike/feature/screen/run1/`; the reading is the session's)*
+
+**It passes: eight of nine done, none wrong, no request changed by the session.** $0.094 for the builder.
+
+| step | what | build | attempts | held-out test |
+|---|---|---|---|---|
+| 1 | `outq`: the queue | accepted | 1 | 16 of 16 |
+| 2 | `term`: one byte applied | accepted | 1 | 14 of 14 |
+| 3 | `term`: the grid up a line | accepted | 4 | 10 of 10 |
+| 4 | `paint`: how many cells fit | accepted | 2 | 9 of 9 |
+| 5 | `paint`: a colour as a pixel | accepted | 2 | 8 of 8 |
+| 6 | `paint`: a cell's offset | accepted | 1 | 7 of 7 |
+| 7 | `paint`: a row of a character | accepted | 1 | 10 of 10 |
+| 8 | `paint`: the plan for a scroll | accepted | 1 | 10 of 10 |
+| 9 | `bdf`: a font file read | **not built** | 1 | - |
+
+The three modules built are 374 lines of cancho.
+
+**Hand-backs: none.** The Specify agent's empty functions compiled as it left them (it found for itself that a
+module alone cannot be checked and compiled them through a throwaway test). The judge's eighteen test files
+compiled the first time, and all nine held-out tests failed on the empty functions before the run, as they must.
+What the two agents used, as the harness reports it: 135,000 tokens and 5.6 minutes for Specify, 178,000 tokens
+and 11.3 minutes for the judge. That is far more than the builder's nine cents, and it is not priced here: the
+agents ran on the session's model, the builder on `claude-haiku-5-5`.
+
+**Step 9 was not built, and the cause is the step's size.** The builder's reply was cut off at its output limit
+twice (16,000 tokens, then 32,000, almost all of it thinking), and the build ended `provider_error` after one
+attempt with no change. The request is 325 lines and 18,900 bytes; the others are 59 to 202 lines. This is the
+failure R-19 met once (section 49 of `request-writer.md`, the writer's reply cut at the same limit), now on the
+builder's side. The fault is upstream of Specify: the design made "a font file read" one step, and the role that
+orders the work (Cut, played by the session) did not check a step against any bound of size before it was
+specified. Specify then did what was asked and stated every rule of the format, which is what made it long.
+
+**What the judge found in the requests.** One contradiction: request 8 remarks that two of its values are equal
+when there is one row, and by its own formulas it is another pair that is. The judge followed the formulas and
+said so; the builder was not misled (step 8, one attempt, 10 of 10). Six more places, five of them in request 9,
+where the words allowed two readings and the judge chose one and listed it. None was handed back, because the
+rule gave the session no right to change a request; whether the choices are the ones the design meant is only
+known for steps 1 to 8, and there only as far as the design says anything (below).
+
+**What Specify decided that the design had not.** Its report lists some forty decisions (the layout of the queue
+in its array, what each wrong input answers, that `apply` holds no cells and the caller stores them, limits for
+every size). The session read that list against section 7 of `screen.md` after the run and found none that
+contradicts it, and two faults of the design that Specify reported instead of hiding: byte 127 is drawn "as a
+block" by step 2 and left blank by step 9, since ordinary fonts have no shape for it; and a grid of 255 by 255
+does not fit an `[int]` array, so the grid is bytes. The session did not read all 1,373 lines of the requests
+against the design; it read the report, and the held-out tests are the judge's reading of the requests, not the
+design's.
+
+**Against the Wi-Fi run.** There the session specified twelve steps by hand, wrote the judge, and the first run
+failed its rule (10 done, 1 wrong, 1 not built; two requests had to be corrected). Here no request and no test
+was written or corrected by the session, and the run passes at the first try. The two are not the same work:
+these nine steps are arithmetic and a small state machine, with no published format to get wrong except in
+step 9, which is the one that was not built.
+
+**What this does not show.** That the modules are what the kernel needs: they have not been put in cancho-os and
+nothing has been drawn with them. That Specify and the judge can be played by a smaller model. That the two
+agents are independent in the sense that matters: both are the same model, and a misreading both would make
+passes.
+
+**What comes of it.**
+
+1. A bound of size on a step, checked by Cut before Specify: the request's length is known only after it is
+   written, so the check is on the request, and one over the bound goes back to Cut to be split. Request 9 would
+   have been refused at 18,900 bytes against a largest built of 11,000.
+2. Step 9 cut in three (the lines and words of the file; the cell's size and the judging of one character; the
+   table written) and put through the same two agents and the builder.
+3. The judge's list of places it had to choose is the most useful thing a role handed back, and nothing reads
+   it: a request with such a list should go back to Specify once before the build.
