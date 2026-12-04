@@ -784,3 +784,39 @@ starts (or built on the second), 16b and 17 skipped, 18 built and unjudged; none
 another run (the rows are kept, so a second run does not try them: the row must be removed by hand). The
 reading of a test's calls is by text: a function named alike in two modules is told apart by the module, a call
 through another name is not seen. And all of this is still a shell script beside Forge, not Forge.
+
+## 22. The first of it in Forge: `forge.feature_cut` *(built 2026-12-04; pure functions and their tests; nothing calls them yet)*
+
+What the shell harness decides in sections 13 and 21 is Forge's to decide. The first part is now a module of
+Forge, in cancho, with a rule tag for each refusal, a row for each in `docs/architecture.md` section 7, and a
+test that reaches each (`src/feature_cut.cho`, `tests/feature_cut_test.cho`, eleven tests).
+
+| the harness's decision | in `forge.feature_cut` | rule |
+|---|---|---|
+| a request over the bound is not built (section 13) | `request(size, bound)`, `request_bound()` | `request-too-large` |
+| the cut's file is read (section 21) | `read(text, spans, need)` | `cut-malformed`, `cut-step-duplicate`, `cut-need-unknown` |
+| a step with a need not done is skipped | `missing(n, need, outcome, step)` | `step-need-missing` |
+| a held-out test's calls are read, and the request that shows a function found | `next_call(test, at, m)`, `shows(request, name)` | `proof-need-missing` |
+
+The harness refused nothing about a cut's file: a line of another shape was read as no needs. The module
+refuses it, with three tags. The tests hold the keyboard's own cut and the state of section 18's first run:
+16b and 17 answer step 16a as missing, 18 may be built, and the line of 18's held-out test that calls `begun`
+is read as a call of `typed.begun`.
+
+**Not in Forge yet, said plainly.**
+
+* No command of `forge` reads a cut or a set of requests; the functions are called by their tests only. The
+  harness is still the shell script and still decides for itself.
+* The joining of a test's calls to the steps (which module a request belongs to, the first request that shows
+  a function) is two functions and no third: the caller must write the loop, and none does.
+* A stuck step put again from a fresh start (`FRESH`) is not here: it is a matter of starting a worker, which
+  is the company runner's, and the number of fresh starts is not measured.
+* "Unjudged" is an outcome this module knows; no rule of sections 8 to 19 says how it counts, and the company
+  layer has no such state for a step.
+* The stages before the build (Map to the judge) are still started by a session by hand.
+
+**What comes next, in the order that needs least.** A command that checks a set before anything is paid for
+(`forge feature check <set>`: the cut read, every request under the bound, every held-out test's calls
+resolved, each refusal printed with its tag), since it needs only an `Fs` to read and no worker; then the
+harness calling it in place of its own awk; then the steps as steps of a company, which is where a fresh start
+and the outcome "unjudged" must be designed.

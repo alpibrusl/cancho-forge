@@ -1,0 +1,259 @@
+edition 9;
+
+import std.bytes;
+import std.test;
+import forge.feature_cut;
+
+// Unit tests for src/feature_cut.cho (docs/feature-pipeline.md section 22): each rule tag is reached, and the keyboard's own cut and
+// its first run (section 18) are read as the shell harness read them (section 21). Run with `cancho test`.
+
+// The keyboard's cut, as its Cut agent left it (spike/feature/keyboard/needs.tsv).
+fn keyboard() -> [] &static [byte] {
+    return "01\t-\n02\t-\n03\t01\n04\t03\n05\t01,03,04\n06\t-\n07\t-\n08\t07\n09\t-\n10\t-\n11\t-\n12\t09\n13\t10,11,12\n14\t-\n15\t-\n16a\t07,15\n16b\t13,14,15,16a\n17\t06,08,15,16a,16b\n18\t09\n";
+}
+
+// read(text) with arrays of the right size: the answer.
+fn read_of[&t](text: &t [byte]) -> [] int {
+    var r = 0;
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        r = feature_cut.read(text, spans, need);
+    }
+    return r;
+}
+
+fn test_every_code_has_its_tag() -> [] int {
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.request_too_large()), "request-too-large"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.cut_malformed()), "cut-malformed"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.cut_step_duplicate()), "cut-step-duplicate"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.cut_need_unknown()), "cut-need-unknown"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.step_need_missing()), "step-need-missing"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.proof_need_missing()), "proof-need-missing"));
+    test.assert(len(feature_cut.rule_name(0)) == 0);
+    test.assert(len(feature_cut.rule_name(7)) == 0);
+    test.assert(len(feature_cut.rule_name(0 - 1)) == 0);
+    return 0;
+}
+
+fn test_request_too_large_is_reached_at_one_byte_over() -> [] int {
+    test.assert_eq(feature_cut.request(12000, feature_cut.request_bound()), 0);
+    test.assert_eq(feature_cut.request(12001, feature_cut.request_bound()), feature_cut.request_too_large());
+    test.assert_eq(feature_cut.request(0, 0), 0);
+    test.assert_eq(feature_cut.request(1, 0), 1);
+    test.assert_eq(feature_cut.request(0 - 1, 100), 1);
+    test.assert_eq(feature_cut.request(5, 0 - 1), 1);
+    // the sizes of sections 12 to 14: 18,889 was never built, 11,457 was
+    test.assert_eq(feature_cut.request(18889, 12000), 1);
+    test.assert_eq(feature_cut.request(11457, 12000), 0);
+    return 0;
+}
+
+fn test_the_keyboards_cut_is_read() -> [] int {
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let t = keyboard();
+        test.assert_eq(feature_cut.read(t, spans, need), 19);
+        // step 16 (the 17th line) is 16b and needs 13, 14, 15 and 16a: lines 12, 13, 14, 15
+        test.assert(bytes.equal(t[spans[32]..spans[33]], "16b"));
+        test.assert_eq(need[64 * 16 + 12] + need[64 * 16 + 13] + need[64 * 16 + 14] + need[64 * 16 + 15], 4);
+        var all = 0;
+        var i = 0;
+        while i < 4096 {
+            all = all + need[i];
+            i = i + 1;
+        }
+        // 1 + 1 + 3 + 1 + 1 + 3 + 2 + 4 + 5 + 1 needs in the text
+        test.assert_eq(all, 22);
+        test.assert(bytes.equal(t[spans[36]..spans[37]], "18"));
+        test.assert_eq(need[64 * 18 + 8], 1);
+    }
+    return 0;
+}
+
+fn test_cut_malformed_is_reached() -> [] int {
+    test.assert_eq(read_of(""), 0 - 2);
+    test.assert_eq(read_of("01\n"), 0 - 2);
+    test.assert_eq(read_of("01 -\n"), 0 - 2);
+    test.assert_eq(read_of("01\t\n"), 0 - 2);
+    test.assert_eq(read_of("\t-\n"), 0 - 2);
+    test.assert_eq(read_of("01\t-\n\n02\t-\n"), 0 - 2);
+    test.assert_eq(read_of("01\t-\r\n"), 0 - 2);
+    test.assert_eq(read_of("01\t-\n02\t01,\n"), 0 - 2);
+    test.assert_eq(read_of("01\t-\n02\t01 \n"), 0 - 2);
+    test.assert_eq(read_of("01\t-\n02\t01;01\n"), 0 - 2);
+    test.assert_eq(read_of("a/b\t-\n"), 0 - 2);
+    // a name of 16 bytes is one, of 17 is not
+    test.assert_eq(read_of("abcdefghijklmnop\t-\n"), 1);
+    test.assert_eq(read_of("abcdefghijklmnopq\t-\n"), 0 - 2);
+    // the last line may end without a line feed
+    test.assert_eq(read_of("01\t-\n02\t01"), 2);
+    test.assert_eq(read_of("a.b_c-d\t-"), 1);
+    return 0;
+}
+
+fn test_arrays_too_short_are_refused_and_not_written() -> [] int {
+    region g {
+        let spans = alloc_slice[g](127, 7);
+        let need = alloc_slice[g](4096, 7);
+        test.assert_eq(feature_cut.read("01\t-\n", spans, need), 0 - 2);
+        test.assert_eq(spans[0] + need[0] + need[4095], 21);
+    }
+    region g2 {
+        let spans2 = alloc_slice[g2](128, 7);
+        let need2 = alloc_slice[g2](4095, 7);
+        test.assert_eq(feature_cut.read("01\t-\n", spans2, need2), 0 - 2);
+        test.assert_eq(spans2[0] + need2[0] + need2[4094], 21);
+    }
+    return 0;
+}
+
+fn test_sixty_four_steps_are_a_cut_and_sixty_five_are_not() -> [] int {
+    region g {
+        // lines "aNN\t-\n", seven bytes each
+        let t = alloc_slice[g](7 * 65, byte_of(0));
+        var i = 0;
+        while i < 65 {
+            t[7 * i] = byte_of(97);
+            t[7 * i + 1] = byte_of(48 + i / 10);
+            t[7 * i + 2] = byte_of(48 + i % 10);
+            t[7 * i + 3] = byte_of(9);
+            t[7 * i + 4] = byte_of(45);
+            t[7 * i + 5] = byte_of(10);
+            t[7 * i + 6] = byte_of(10);
+            i = i + 1;
+        }
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        // each line is six bytes and the seventh byte would be an empty line: pack them
+        let p = alloc_slice[g](6 * 65, byte_of(0));
+        var k = 0;
+        while k < 65 {
+            var j = 0;
+            while j < 6 {
+                p[6 * k + j] = t[7 * k + j];
+                j = j + 1;
+            }
+            k = k + 1;
+        }
+        test.assert_eq(feature_cut.read(p[0..6 * 64], spans, need), 64);
+        test.assert_eq(feature_cut.read(p, spans, need), 0 - 2);
+    }
+    return 0;
+}
+
+fn test_cut_step_duplicate_is_reached() -> [] int {
+    test.assert_eq(read_of("01\t-\n01\t-\n"), 0 - 3);
+    test.assert_eq(read_of("01\t-\n02\t01\n01\t02\n"), 0 - 3);
+    // a name that begins as another is another
+    test.assert_eq(read_of("16\t-\n16a\t16\n"), 2);
+    return 0;
+}
+
+fn test_cut_need_unknown_is_reached() -> [] int {
+    // itself, a later step, nothing
+    test.assert_eq(read_of("01\t01\n"), 0 - 4);
+    test.assert_eq(read_of("01\t02\n02\t-\n"), 0 - 4);
+    test.assert_eq(read_of("01\t-\n02\t03\n"), 0 - 4);
+    test.assert_eq(read_of("01\t-\n02\t01,9\n"), 0 - 4);
+    // the first fault is the one answered: a need not known before a line of another shape
+    test.assert_eq(read_of("01\t-\n02\tx\n03\n"), 0 - 4);
+    // a `-` is only alone: among needs it is a name, and no step has it
+    test.assert_eq(read_of("01\t-\n02\t01,-\n"), 0 - 4);
+    return 0;
+}
+
+fn test_step_need_missing_is_reached_as_in_the_keyboards_first_run() -> [] int {
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let n = feature_cut.read(keyboard(), spans, need);
+        let out = alloc_slice[g](19, feature_cut.not_tried());
+        // nothing built yet: 01 may be built, 03 waits for 01 (step 0)
+        test.assert_eq(feature_cut.missing(n, need, out, 0), 0 - 1);
+        test.assert_eq(feature_cut.missing(n, need, out, 2), 0);
+        // section 18: 01 to 15 done, 16a not built
+        var i = 0;
+        while i < 15 {
+            out[i] = feature_cut.done();
+            i = i + 1;
+        }
+        test.assert_eq(feature_cut.missing(n, need, out, 15), 0 - 1);
+        out[15] = feature_cut.not_built();
+        // 16b and 17 need 16a (step 15): not built. 18 needs only 09: built.
+        test.assert_eq(feature_cut.missing(n, need, out, 16), 15);
+        test.assert_eq(feature_cut.missing(n, need, out, 17), 15);
+        test.assert_eq(feature_cut.missing(n, need, out, 18), 0 - 1);
+        // a step that was skipped, wrong or unjudged is not done either, and a number that is no outcome is not
+        out[15] = feature_cut.skipped();
+        test.assert_eq(feature_cut.missing(n, need, out, 16), 15);
+        out[15] = feature_cut.wrong();
+        test.assert_eq(feature_cut.missing(n, need, out, 16), 15);
+        out[15] = feature_cut.unjudged();
+        test.assert_eq(feature_cut.missing(n, need, out, 16), 15);
+        out[15] = 99;
+        test.assert_eq(feature_cut.missing(n, need, out, 16), 15);
+        // the lowest missing step is the one named: 17 needs 06, 08, 15, 16a, 16b
+        out[15] = feature_cut.done();
+        out[5] = feature_cut.not_built();
+        out[16] = feature_cut.not_built();
+        test.assert_eq(feature_cut.missing(n, need, out, 17), 5);
+        // what is not a cut's is refused
+        test.assert_eq(feature_cut.missing(0, need, out, 0), 0 - 2);
+        test.assert_eq(feature_cut.missing(65, need, out, 0), 0 - 2);
+        test.assert_eq(feature_cut.missing(n, need, out, 19), 0 - 2);
+        test.assert_eq(feature_cut.missing(n, need, out, 0 - 1), 0 - 2);
+        test.assert_eq(feature_cut.missing(n, need, out[0..18], 0), 0 - 2);
+        test.assert_eq(feature_cut.missing(n, need[0..4095], out, 0), 0 - 2);
+    }
+    return 0;
+}
+
+fn test_a_request_shows_a_function() -> [] int {
+    let r = "# step\n\n```\npub fn begun[&k](blk: &!k [int]) -> [] int\nfn put_all() -> [] int\n  fn inner() -> [] int\n```\nthe words fn word are in a sentence\nfn last";
+    test.assert(feature_cut.shows(r, "begun"));
+    test.assert(feature_cut.shows(r, "put_all"));
+    test.assert(feature_cut.shows(r, "last"));
+    test.assert(!feature_cut.shows(r, "put"));
+    test.assert(!feature_cut.shows(r, "begu"));
+    test.assert(!feature_cut.shows(r, "inner"));
+    test.assert(!feature_cut.shows(r, "word"));
+    test.assert(!feature_cut.shows(r, ""));
+    test.assert(!feature_cut.shows("", "begun"));
+    test.assert(!feature_cut.shows("fn", "begun"));
+    test.assert(!feature_cut.shows("pub fn ", "begun"));
+    return 0;
+}
+
+fn test_proof_need_missing_is_reached_from_a_tests_calls() -> [] int {
+    // a line of step 18's held-out test (keymap): it calls 16a's `begun`, which step 18 does not need
+    let t = "    typed.begun(blk, 0, 2, 0, 500, 50);\n    ok = keymap.place(2, 4, 0) == 97 && test.assert(x) && a.b.c(1) && 9.f(2) && x .y(3) && k.9z(4);\n";
+    region g {
+        let m = alloc_slice[g](4, 0);
+        var at = feature_cut.next_call(t, 0, m);
+        test.assert(bytes.equal(t[m[0]..m[1]], "typed") && bytes.equal(t[m[2]..m[3]], "begun"));
+        test.assert(int_of(t[at - 1]) == 40);
+        at = feature_cut.next_call(t, at, m);
+        test.assert(bytes.equal(t[m[0]..m[1]], "keymap") && bytes.equal(t[m[2]..m[3]], "place"));
+        at = feature_cut.next_call(t, at, m);
+        test.assert(bytes.equal(t[m[0]..m[1]], "test") && bytes.equal(t[m[2]..m[3]], "assert"));
+        // `a.b.c(`: a.b is followed by a dot, not `(`; b.c begins after a dot: neither is a call of a module's function
+        at = feature_cut.next_call(t, at, m);
+        test.assert_eq(at, 0 - 1);
+        test.assert(bytes.equal(t[m[0]..m[1]], "test"));
+        // the request that shows `begun` is 16a's; were 16a not done, the step is unjudged and the tag is this one
+        test.assert(feature_cut.shows("```\npub fn begun[&k](blk: &!k [int], at: int) -> [] int\n```\n", "begun"));
+        test.assert(bytes.equal(feature_cut.rule_name(feature_cut.proof_need_missing()), "proof-need-missing"));
+        // refused, and nothing written
+        test.assert_eq(feature_cut.next_call(t, 0 - 1, m), 0 - 2);
+        test.assert_eq(feature_cut.next_call(t, 0, m[0..3]), 0 - 2);
+        test.assert_eq(feature_cut.next_call(t, len(t), m), 0 - 1);
+        test.assert_eq(feature_cut.next_call(t, len(t) + 5, m), 0 - 1);
+        test.assert_eq(feature_cut.next_call("", 0, m), 0 - 1);
+        test.assert_eq(feature_cut.next_call("a.b", 0, m), 0 - 1);
+        test.assert_eq(feature_cut.next_call("a.(", 0, m), 0 - 1);
+        test.assert_eq(feature_cut.next_call("a.b(", 0, m), 4);
+    }
+    return 0;
+}
