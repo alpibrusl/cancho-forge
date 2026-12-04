@@ -785,7 +785,7 @@ another run (the rows are kept, so a second run does not try them: the row must 
 reading of a test's calls is by text: a function named alike in two modules is told apart by the module, a call
 through another name is not seen. And all of this is still a shell script beside Forge, not Forge.
 
-## 22. The first of it in Forge: `forge.feature_cut` *(built 2026-12-04; pure functions and their tests; nothing calls them yet)*
+## 22. The first of it in Forge: `forge.feature_cut` *(built 2026-12-04; pure functions and their tests; nothing called them then: section 23 is the first command that does)*
 
 What the shell harness decides in sections 13 and 21 is Forge's to decide. The first part is now a module of
 Forge, in cancho, with a rule tag for each refusal, a row for each in `docs/architecture.md` section 7, and a
@@ -820,3 +820,80 @@ is read as a call of `typed.begun`.
 resolved, each refusal printed with its tag), since it needs only an `Fs` to read and no worker; then the
 harness calling it in place of its own awk; then the steps as steps of a company, which is where a fresh start
 and the outcome "unjudged" must be designed.
+
+## 23. `forge feature check`: a set judged before anything is paid for *(built 2026-12-04; a command of `forge`; no model, no worker)*
+
+Section 22's next step, built. `forge feature check <set-dir> [bound=<bytes>]` reads a feature's set of steps
+from files and prints every refusal with its rule tag. It reads and prints: it writes no file, takes no lock
+and starts no worker, and the authority report of the `forge` binary is the same as before it
+(`docs/authority.txt` unchanged).
+
+**The set, as Forge reads it.** Forge lists no directory; every path comes from the cut.
+
+| file | holds |
+|---|---|
+| `<set-dir>/cut.tsv` | the cut, a line a step in the order they are built: `step<TAB>needs<TAB>module` (at most 8,192 bytes) |
+| `<set-dir>/issues/<step>.md` | the step's request, as the builder is given it |
+| `<set-dir>/proofs/<module>_proof<step>_test.cho` | its held-out test, which the builder is never shown (at most 1 MiB) |
+
+The third part of a cut's line is new: the module a step's code is in. The harness took it from the name of
+the held-out test's file, found with a glob; Forge has it said. `forge.feature_cut.read` accepts the line
+with or without it (1 to 32 letters, digits and `_`, the first not a digit; anything else is `cut-malformed`),
+and the keyboard's `needs.tsv` is now `cut.tsv` with the third part (`spike/feature/keyboard/cut.tsv`). The
+harness reads `cut.tsv`, or `needs.tsv` where a set still has that.
+
+**What is judged, in this order.**
+
+1. The cut is read. One that is not there or is over its size is `cut-missing`; one that is not a cut is
+   refused with the tag section 22 gave it. Nothing more is read then.
+2. Every request is read. One that cannot be read is `request-missing`; one over the bound (12,000 bytes, or
+   `bound=`) is `request-too-large`, and so is one over 65,536 bytes, which is not kept.
+3. Every held-out test is read. A step whose line names no module, or whose test cannot be read, is
+   `proof-missing`.
+4. Every call `module.name(` of a test is put to `forge.feature_cut.owner`: the first step of the cut, in its
+   order, whose module is that one and whose request shows the function (a line that begins `fn name` or
+   `pub fn name`). A module the cut does not name is not judged (the standard library's, the test's own). A
+   module of the cut with no request that shows the function is `proof-call-unknown` (the first such call of
+   a test is named, once). A function first shown by a step later in the cut is `proof-need-later`: the test
+   could not be run when its own step is built. Step 4 is left out when a request is not held, since a
+   function it shows would be answered as unknown; the line then says `test calls not read`.
+
+**What is printed.** A line a step, `NN: module, test calls 14,15,16a` (the other steps whose functions its
+held-out test calls, in the cut's order, or `-`). Each refusal is a line that says where and then the line
+`refusal: <tag>`. The last line of a set with no refusal is `valid: N steps`. Exit status 0 for that; 1 when
+anything was refused; 2 for bad usage or a set directory that is not an ok path (`refusal: path-invalid`).
+
+**The keyboard's set, read by it.** Valid, 19 steps, in 0.06 s of processor time on the session's machine.
+Sixteen tests call no other step's function. Step 16b's calls 14, 15 and 16a; step 17's calls 14, 16a and
+16b; step 18's calls 09, 12, 13, 16a, 16b and 17. That is what section 18's first run showed the hard way:
+16a was not built, and the tests of 16b, 17 and 18 could not compile. Every line is compared with what
+`grep`, `sed` and `awk` make of the same files (`scripts/check_feature.sh`).
+
+**How it is tested.** `tests/feature_cut_test.cho` (fourteen tests) reaches the pure half: the module part of
+a line, `module_of`, `owner`. `scripts/check_feature.sh` runs the built binary on sets made with `printf`:
+29 checks, each of the nine tags the command can print reached, the set compared before and after to show
+nothing was written. The script was run against seven deliberate faults put into `src/feature_cmd.cho` (a
+test's own step counted as a call, the later-step check begun one step late, an unknown call printed every
+time, the bound off by one, the request size limit not told apart, the cut's size limit raised, a missing
+request not marked) and failed on each. The gate runs it.
+
+**The harness calls it.** `FORGE=<forge binary>` given to `spike/feature/run.sh` puts the set to the command
+before the staging repository is made; a set it refuses is not built at all and the refusals are printed.
+`spike/feature/test-run.sh` holds two checks of that (twelve in all with `FORGE` given, ten without). The
+harness still reads the cut and the calls with its own `awk` during the run, because the outcomes it reads
+them against (a step done or not) are in its own file and not in Forge.
+
+**Not done, said plainly.**
+
+* `step-need-missing` and `proof-need-missing` are still printed by no command: they are judged against what
+  became of each step in a run, and a run is not Forge's yet.
+* The check reads text. A call through another name (an `import ... as`, a function passed as a value) is not
+  seen, and a request that names a function only in prose shows nothing.
+* A set with no held-out test for a step is refused. The Wi-Fi and screen sets have no `cut.tsv` and are not
+  read by this command.
+* `FRESH`, "unjudged" as an outcome with a rule, and the stages before the build are where section 22 left
+  them.
+
+**What comes next.** The steps of a feature as steps of a company: a manifest made from a checked set, so
+that the company runner starts the builds, keeps what became of each step in its journal, and prints the two
+tags above itself.

@@ -959,17 +959,23 @@ Designed, not implemented (no test reaches them yet; they are not claims):
 | `evidence-ref-invalid` (the file half) | `forge.evidence_io` opens each `ref` beneath the execution directory following no link and recomputes size and SHA-256: reasons `evidence-missing`, `evidence-unreadable` (a link, a directory), `evidence-too-large` (past 64 MiB), `evidence-bytes-mismatch`, `evidence-sha-mismatch` (`docs/worker-contract.md` 4.1; `tests/conformance/evidence_files.cho`, 24 cases; spike S10) |
 | `journal-sync-failed` | `fsync` failed; contents unknown; Forge stops (the file layer returns the errno today; the stop is M2) |
 
-A feature's steps (`forge.feature_cut`, `src/feature_cut.cho`; `docs/feature-pipeline.md` section 22). Pure
-functions that answer a code; **no command calls them yet**, so none of these is printed by `forge` today:
+A feature's steps (`forge.feature_cut`, `src/feature_cut.cho`, pure; `forge feature check <set-dir>`,
+`src/feature_cmd.cho`; `docs/feature-pipeline.md` sections 22 and 23). The command prints the first nine and
+`path-invalid`; the last two are answered by pure functions that **no command calls yet**:
 
-| rule | meaning | Reached by (`tests/feature_cut_test.cho`) |
+| rule | meaning | Reached by (`tests/feature_cut_test.cho`; `scripts/check_feature.sh` for the command) |
 |---|---|---|
-| `request-too-large` | a step's request is over the bound on its bytes (12,000 when the operator gives none); it is not built | `test_request_too_large_is_reached_at_one_byte_over` |
-| `cut-malformed` | a cut (a line a step: `name<TAB>need,need` or `name<TAB>-`) that is not that text: no step, a line of another shape, a name over 16 bytes or of other bytes, more than 64 steps, a byte 13 | `test_cut_malformed_is_reached`, `test_sixty_four_steps_are_a_cut_and_sixty_five_are_not`, `test_arrays_too_short_are_refused_and_not_written` |
-| `cut-step-duplicate` | a cut names a step twice | `test_cut_step_duplicate_is_reached` |
-| `cut-need-unknown` | a step needs what is not an earlier step of the cut: itself, a later one, or no step | `test_cut_need_unknown_is_reached` |
-| `step-need-missing` | a step is not built because a step it needs is not done (not built, wrong, skipped, unjudged, or not tried); the refusal names the lowest such step | `test_step_need_missing_is_reached_as_in_the_keyboards_first_run` |
-| `proof-need-missing` | a step's held-out test calls a function of a step that is not done; the test is not run and the step is unjudged: neither done nor wrong | `test_proof_need_missing_is_reached_from_a_tests_calls` (the reading of the calls and of which request shows a function; the joining of the two is the caller's and is not written) |
+| `request-too-large` | a step's request is over the bound on its bytes (12,000 when the operator gives none), or over the 65,536 that are kept; it is not built | `test_request_too_large_is_reached_at_one_byte_over`; script: "request-too-large at one byte over the bound", "a request past what is kept" |
+| `cut-malformed` | a cut (a line a step: `name<TAB>need,need` or `name<TAB>-`, and maybe `<TAB>module`) that is not that text: no step, a line of another shape, a name over 16 bytes or of other bytes, a module's name that is not one, more than 64 steps, a byte 13 | `test_cut_malformed_is_reached`, `test_sixty_four_steps_are_a_cut_and_sixty_five_are_not`, `test_arrays_too_short_are_refused_and_not_written`, `test_a_cut_may_name_a_module_and_what_is_not_a_modules_name_is_malformed`; script: "cut-malformed" |
+| `cut-step-duplicate` | a cut names a step twice | `test_cut_step_duplicate_is_reached`; script: "cut-step-duplicate" |
+| `cut-need-unknown` | a step needs what is not an earlier step of the cut: itself, a later one, or no step | `test_cut_need_unknown_is_reached`; script: "cut-need-unknown" |
+| `cut-missing` | the set has no `cut.tsv` that can be read, or it is over 8,192 bytes; nothing more is read | script: "cut-missing" (three cases) |
+| `request-missing` | a step's request, `issues/<step>.md`, cannot be read; the tests' calls are then not judged | script: "request-missing" |
+| `proof-missing` | a step has no held-out test: its line of the cut names no module, or `proofs/<module>_proof<step>_test.cho` cannot be read or is over 1 MiB | script: "proof-missing" (two cases) |
+| `proof-call-unknown` | a step's held-out test calls a function of one of the cut's modules that no request shows | `test_proof_call_unknown_and_proof_need_later_are_reached_from_owner`; script: "proof-call-unknown" |
+| `proof-need-later` | a step's held-out test calls a function first shown by a step later in the cut: it could not be run when its own step is built | the same test; script: "proof-need-later" |
+| `step-need-missing` | a step is not built because a step it needs is not done (not built, wrong, skipped, unjudged, or not tried); the refusal names the lowest such step. No command prints it yet | `test_step_need_missing_is_reached_as_in_the_keyboards_first_run` |
+| `proof-need-missing` | a step's held-out test calls a function of a step that is not done; the test is not run and the step is unjudged: neither done nor wrong. No command prints it yet | `test_proof_need_missing_is_reached_from_a_tests_calls` |
 
 The contract and the roadmap may add rules; none ships without its row
 here and a test.

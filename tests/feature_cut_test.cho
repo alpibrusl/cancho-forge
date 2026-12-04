@@ -31,7 +31,12 @@ fn test_every_code_has_its_tag() -> [] int {
     test.assert(bytes.equal(feature_cut.rule_name(feature_cut.step_need_missing()), "step-need-missing"));
     test.assert(bytes.equal(feature_cut.rule_name(feature_cut.proof_need_missing()), "proof-need-missing"));
     test.assert(len(feature_cut.rule_name(0)) == 0);
-    test.assert(len(feature_cut.rule_name(7)) == 0);
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.cut_missing()), "cut-missing"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.request_missing()), "request-missing"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.proof_missing()), "proof-missing"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.proof_call_unknown()), "proof-call-unknown"));
+    test.assert(bytes.equal(feature_cut.rule_name(feature_cut.proof_need_later()), "proof-need-later"));
+    test.assert(len(feature_cut.rule_name(12)) == 0);
     test.assert(len(feature_cut.rule_name(0 - 1)) == 0);
     return 0;
 }
@@ -254,6 +259,97 @@ fn test_proof_need_missing_is_reached_from_a_tests_calls() -> [] int {
         test.assert_eq(feature_cut.next_call("a.b", 0, m), 0 - 1);
         test.assert_eq(feature_cut.next_call("a.(", 0, m), 0 - 1);
         test.assert_eq(feature_cut.next_call("a.b(", 0, m), 4);
+    }
+    return 0;
+}
+
+// ---- the module a step is in, and whose a function is (section 23) ---------------------------------------------------------------
+
+// A cut of three steps in two modules, and a fourth line that names none.
+fn moduled() -> [] &static [byte] {
+    return "a\t-\tkeys\nb\ta\tkeys\nc\t-\tlamps\nd\ta,c\n";
+}
+
+fn test_a_cut_may_name_a_module_and_what_is_not_a_modules_name_is_malformed() -> [] int {
+    test.assert_eq(read_of(moduled()), 4);
+    test.assert_eq(read_of("a\t-\tkeys"), 1);
+    test.assert_eq(read_of("a\t-\t\n"), 0 - 2);
+    test.assert_eq(read_of("a\t-\t9keys\n"), 0 - 2);
+    test.assert_eq(read_of("a\t-\tke-ys\n"), 0 - 2);
+    test.assert_eq(read_of("a\t-\tkeys\tmore\n"), 0 - 2);
+    test.assert_eq(read_of("a\t-\tkeys\r\n"), 0 - 2);
+    test.assert_eq(read_of("a\t-\tk23456789012345678901234567890123\n"), 0 - 2);
+    test.assert_eq(read_of("a\t-\tk2345678901234567890123456789012\n"), 1);
+    test.assert_eq(read_of("a\t-\tkeys\nb\tz\tkeys\n"), 0 - 4);
+    return 0;
+}
+
+fn test_module_of_answers_the_module_or_none() -> [] int {
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let m = alloc_slice[g](2, 0);
+        let one = alloc_slice[g](1, 0);
+        let cut = moduled();
+        test.assert_eq(feature_cut.read(cut, spans, need), 4);
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 0, m), 0);
+        test.assert(bytes.equal(cut[m[0]..m[1]], "keys"));
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 2, m), 0);
+        test.assert(bytes.equal(cut[m[0]..m[1]], "lamps"));
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 3, m), 0 - 1);
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 4, m), 0 - 2);
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 0 - 1, m), 0 - 2);
+        test.assert_eq(feature_cut.module_of(cut, spans, 0, 0, m), 0 - 2);
+        test.assert_eq(feature_cut.module_of(cut, spans, 65, 0, m), 0 - 2);
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 0, one), 0 - 2);
+        test.assert_eq(feature_cut.module_of(cut, one, 4, 0, m), 0 - 2);
+        spans[1] = 4000;
+        test.assert_eq(feature_cut.module_of(cut, spans, 4, 0, m), 0 - 2);
+    }
+    return 0;
+}
+
+// proof-call-unknown and proof-need-later are both read from `owner`: the first is its -2, the second a step after the test's own.
+fn test_proof_call_unknown_and_proof_need_later_are_reached_from_owner() -> [] int {
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let roff = alloc_slice[g](5, 0);
+        let cut = moduled();
+        test.assert_eq(feature_cut.read(cut, spans, need), 4);
+        // the four requests one after another: a shows press, b shows release and press again, c shows light, d shows nothing
+        let reqs = "fn press(k: int)\npub fn release(k: int)\nfn press(k: int)\npub fn light(n: int)\nwords\n";
+        roff[0] = 0;
+        roff[1] = 17;
+        roff[2] = 57;
+        roff[3] = 78;
+        roff[4] = 84;
+        test.assert_eq(len(reqs), 84);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "press"), 0);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "release"), 1);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "lamps", "light"), 2);
+        // a function of another module of the cut is not this module's
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "light"), 0 - 2);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "pres"), 0 - 2);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", ""), 0 - 2);
+        // a module the cut does not name is not judged
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "test", "assert"), 0 - 1);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "", "press"), 0 - 1);
+        // step a's test calling keys.release calls step b, which is built later: proof-need-later
+        test.assert(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "release") > 0);
+        // arrays that are not what the caller was to give
+        test.assert_eq(feature_cut.owner(cut, spans, 0, reqs, roff, "keys", "press"), 0 - 3);
+        test.assert_eq(feature_cut.owner(cut, spans, 65, reqs, roff, "keys", "press"), 0 - 3);
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs[0..80], roff, "keys", "press"), 0 - 3);
+        roff[2] = 10;
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "press"), 0 - 3);
+        roff[2] = 57;
+        roff[0] = 0 - 1;
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "press"), 0 - 3);
+        roff[0] = 0;
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff[0..4], "keys", "press"), 0 - 3);
+        spans[3] = 0 - 1;
+        test.assert_eq(feature_cut.owner(cut, spans, 4, reqs, roff, "keys", "press"), 0 - 3);
     }
     return 0;
 }

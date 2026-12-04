@@ -2,9 +2,10 @@
 # The harness's own test (docs/feature-pipeline.md, section 21): run.sh with a stand-in for the build tool, no model and no key.
 # Six steps: 02 is never built; 03 needs it; 04 does not, but its held-out test calls 02's function; 05 is stuck once and built
 # when put again from a fresh start; 06 needs 05. Then, on the keyboard's real set and no build at all, what the harness reads of
-# the held-out tests. Usage: test-run.sh <cancho>      Exit 0: every line held.
+# the held-out tests. Usage: [FORGE=<forge binary>] test-run.sh <cancho>      Exit 0: every line held.
 set -u
 cancho=$1; here=$(cd "$(dirname "$0")" && pwd)
+forge=${FORGE:-}; unset FORGE   # only the last two runs are given it
 d=$(mktemp -d "${TMPDIR:-/tmp}/forge-harness-XXXXXX") || exit 2
 fail=0; expect() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1: got '$2', wanted '$3'"; fail=1; fi; }
 mkdir -p "$d/set/issues" "$d/set/proofs" "$d/seed/src" "$d/seed/tests" "$d/recipes"
@@ -56,5 +57,13 @@ printf '16a\trefused (tests-failed)\t4\t-\t0\n' >> "$d/k/results.tsv"
 RECIPES=$d/recipes sh "$here/run.sh" "$k" "$d/seed" "$cancho" "$d/never.sh" "$d/op.json" 1 "$d/k" > "$d/runk.out" 2>&1
 expect "keyboard, 16a not built: 16b and 17 are skipped" "$(awk -F'\t' '$1 == "16b" || $1 == "17" { printf "%s ", $2 }' "$d/k/results.tsv")" "skipped (needs 16a) skipped (needs 16a) "
 expect "keyboard: step 18's held-out test is read to need 16a" "$(grep -c '^typed.begun	16a$' "$d/k/functions.tsv")" 1
+# FORGE=<forge binary>, when the caller gives one: a set forge refuses is not built, and one it accepts is built as before
+if [ -n "$forge" ]; then
+  mkdir -p "$d/set/proofs"; printf '01\t-\n02\t-\n03\t02\n04\t01\n05\t-\n06\t05\n' > "$d/set/cut.tsv"
+  RECIPES=$d/recipes FORGE=$forge sh "$here/run.sh" "$d/set" "$d/seed" "$cancho" "$d/fake.sh" "$d/op.json" 1 "$d/outf" > "$d/runf.out" 2>&1
+  expect "FORGE: a cut that names no module is refused and nothing is built" "$?|$(grep -c '^refusal: proof-missing' "$d/outf/check.out")|$(ls "$d/outf/repo" 2> /dev/null)" "1|6|"
+  FORGE=$forge sh "$here/run.sh" "$k" "$d/seed" "$cancho" "$d/never.sh" "$d/op.json" 0 "$d/kf" > "$d/runkf.out" 2>&1
+  expect "FORGE: the keyboard's set is accepted, and the run goes on to its ceiling" "$(tail -1 "$d/kf/check.out")|$(grep -c '^STOPPED at the ceiling' "$d/runkf.out")" "valid: 19 steps|1"
+fi
 if [ $fail = 0 ]; then echo "harness: ok"; else echo "harness: FAILED (kept: $d)"; fi
 exit $fail

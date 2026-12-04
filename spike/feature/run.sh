@@ -2,10 +2,11 @@
 # The host steps of a feature, put to the builder one after another (docs/feature-pipeline.md, section 8). A measurement, not product
 # logic. Each step's issue is the request as it is: no writer. A step is built in a staging repository (src/, tests/) that starts as
 # <seed> and grows by each accepted change; then its held-out test, which the builder was never shown, is run on the result.
-# Usage: run.sh <set dir: issues/NN.md, proofs/*_proofNN_test.cho, [needs.tsv]> <seed dir> <cancho> <cancho-build> <operator.json> <ceiling USD> <out dir>
+# Usage: run.sh <set dir: issues/NN.md, proofs/*_proofNN_test.cho, [cut.tsv]> <seed dir> <cancho> <cancho-build> <operator.json> <ceiling USD> <out dir>
 # The agent's command line (and so the key's path) is read from the operator file and never printed.
 #
-# What a step needs (section 21). <set dir>/needs.tsv, when it is there, is the cut's: `step<TAB>NN,NN` (or `-`), the earlier steps a
+# What a step needs (section 21). <set dir>/cut.tsv (or needs.tsv, its older name), when it is there, is the cut's:
+# `step<TAB>NN,NN` (or `-`) and, in cut.tsv, `<TAB>module` (section 23, which this script does not read), the earlier steps a
 # step's own code uses. A step is built only when every one of them is done (accepted, held-out test passed); else its row says
 # `skipped (needs NN)` and nothing is paid. A held-out test may call more than the step does: what it calls is read from the test
 # itself (`module.name(`) and from the requests (the first request with `fn name` under the module of its held-out test), and when a
@@ -21,9 +22,14 @@ agent=$(jq -r .agent "$operator")
 [ -n "${FIRST:-}" ] && agent="$agent --max-tokens $FIRST"
 fresh=${FRESH:-1}
 mkdir -p "$out" || exit 2
+# FORGE=<forge binary> (section 23): the set is put to `forge feature check` first, and a set it refuses is not built at all
+if [ -n "${FORGE:-}" ]; then
+  case $set_ in /*) abs=$set_ ;; *) abs=$(pwd)/$set_ ;; esac
+  "$FORGE" feature check "$abs" bound="${BOUND:-12000}" > "$out/check.out" 2>&1 || { cat "$out/check.out"; echo "REFUSED by forge feature check: nothing is built"; exit 1; }
+fi
 repo=$out/repo; [ -d "$repo" ] || { cp -r "$seed" "$repo"; git -C "$repo" init -q; git -C "$repo" -c user.name=forge -c user.email=forge@example.invalid add -A; git -C "$repo" -c user.name=forge -c user.email=forge@example.invalid commit -qm seed; }
 tsv=$out/results.tsv; [ -f "$tsv" ] || printf 'step\tbuild\tattempts\tproof\tusd\n' > "$tsv"; total=0
-needs=$set_/needs.tsv
+needs=$set_/cut.tsv; [ -f "$needs" ] || needs=$set_/needs.tsv
 
 # is_done <step>: its row says accepted and pass
 is_done() { awk -F'\t' -v s="$1" '$1 == s && $2 == "accepted" && $4 == "pass" { f = 1 } END { exit !f }' "$tsv"; }
