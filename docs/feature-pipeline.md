@@ -341,3 +341,35 @@ this pipeline most unlike what Forge already does, and they have not been tried.
 3. The Specify role given to an agent that is handed one row of `wifi.md` and the research notes, on the
    twelve steps, judged by the same oracle: the measure of whether the role that failed can be played by
    something other than this session.
+
+## 11. The second example: a screen, with Specify and the judge given away *(designed 2026-12-04; the rule fixed here, before any request exists)*
+
+The example is cancho-os `docs/screen.md`: text on a Pi 4's monitor. Its section 7 names nine steps that need no
+hardware. Item 3 of section 10's list is what is tried, on new work and not on the twelve steps the session had
+already specified: there the session's own requests would have been the measure of the agent's.
+
+**Who plays what.**
+
+* Brief, Map, Research and Design: the session, as before. Not measured.
+* **Specify**: one agent, handed `docs/screen.md` as committed, the builder's bounds (one module a file, pure,
+  edition 12, the pinned compiler to check a signature with), and one request of the Wi-Fi set as the pattern.
+  It writes the nine requests without their examples, and a file of empty functions of its signatures.
+* **The judge**: a second agent, handed the nine requests and nothing of the design. It writes a second
+  implementation in Python and, from it, each request's examples and the test the builder is never shown.
+* The builder: as in section 8 (`spike/feature/run.sh`, `claude-haiku-5-5`, at most four attempts a step), a
+  ceiling of $4.
+* The session runs the harness. It does not change a request, the judge or a test. When a file does not compile
+  or a held-out test does not fail on the empty functions, the fault is handed back to the agent whose file it
+  is, in the tool's own words. **Every hand-back is counted and said.**
+
+**The rule.**
+
+* A step is **done** when its build is accepted and its held-out test passes on the result; **wrong** when the
+  build is accepted and the held-out test fails. As in section 8.
+* **The run passes with at least six of nine done, none wrong, and no request changed by the session.**
+* Reported and not judged: the hand-backs; what each agent cost in tokens, so far as the harness says; where
+  the judge and a request disagree, which of the two was right, as read by the session afterwards.
+
+**What it cannot show.** That the examples are right: the judge reads the same requests the builder does, so a
+rule the request states wrongly is in both. Section 7 of `screen.md` is the only other statement of the rules,
+and the session reads the requests against it after the run, not before. One feature, one run.
