@@ -627,3 +627,10 @@ request's size (11,457 bytes here) and whatever the first limit. That is the qua
 nothing measures it before the build. Two cheap things are left untried: asking the builder for less effort
 from the first reply (the agent lowers it only after a cut-off), and a limit on thinking apart from the limit
 on the program.
+
+**Before the keyboard's run (2026-12-04, added to section 16 without changing its rule).** The files of the
+stages are in `spike/feature/keyboard/` as the agents left them (home paths cut from the copies): `stages/`
+(map, research, cut, Specify's notes, the judge's list), `issues/` (each request with the judge's shown part
+joined to it by `cat`), `proofs/`, `oracle.py`, `stub/`. The design is cancho-os `docs/keyboard.md` on the
+branch `keyboard-brief`. The cut is 19 steps. The build tool is cancho-code pull request 144's; the builder's
+first limit is the operator's (16,000); the ceiling is $4. Two thirds of 19, rounded up, is **13**.
