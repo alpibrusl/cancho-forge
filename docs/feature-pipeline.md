@@ -478,3 +478,54 @@ process, both from section 12's list:
 
 **What it cannot show.** Whether 12,000 is the right number. Whether a fresh agent would do as well as one that
 had already written request 9.
+
+## 14. The font file's run, read against the rule *(run 2026-12-04; evidence `spike/feature/screen2/run1/`; the reading is the session's)*
+
+**It passes, at the minimum: two of three done, none wrong, no request over the bound, no request changed by
+the session.** $0.065 for the builder. **The step the other two exist for, the table, was not built**, so the
+check of `bdf.table` against the real font was not made and cancho-os still draws with the table the judge's
+Python reader made.
+
+| step | what | request | build | samples | of which thinking | held-out test |
+|---|---|---|---|---|---|---|
+| 9 | `bdf`: lines, words, numbers, a row of hex | 8,756 B | accepted | 1 | 5,265 of 10,223 tokens | all pass |
+| 10 | `bdf`: the cell judged | 8,190 B | accepted | 2 (first cut off) | 16,000 of 16,000; 15,030 of 19,226 | 13 of 13 |
+| 11 | `bdf`: the table | 11,457 B | **not built** | 3 (two cut off) | 16,000 of 16,000; 26,816 of 32,000; 22,934 of 28,491 | - |
+
+Reported and not judged: the judge listed 13 places and Specify worded all 13 again, changing no rule (one
+round, before the build). The session's record shows no request returned for size.
+
+**Step 11 was written, and thrown away by a clock.** Its first two replies were cut off at the output limit
+(16,000 tokens, then 32,000). The third ended on its own with a program of 13,166 characters. By the files'
+times the build tool had given the step up eleven seconds earlier (`provider_error` at 19:36:05, the reply at
+19:36:16, the step begun at 19:31:05): the three replies took 70, 128 and 113 seconds, and the tool waits five
+minutes for all of them together. The program was not kept, so nothing is known of whether it was right.
+
+**The bound of section 13 held and measured the wrong thing.** All three requests were under 12,000 bytes and
+two of the three steps still lost their first reply whole to thinking. What the builder writes is not set by the
+request's length:
+
+* **The file is written out again at every step.** Step 11 adds one function to a file of 7,925 bytes, and its
+  reply was the whole file, 13,166 characters. A module built in steps grows the reply of every later step,
+  whatever its request says.
+* **Thinking is counted in the same limit as the program.** In four of six replies thinking was more than three
+  quarters of what was written; in two it was all of it.
+* **The first limit is too low for this builder, and the wait does not know about the retries.** A first reply
+  at 16,000 tokens was cut off in two steps of three; the tool then asks again at 32,000, and three replies do
+  not fit in its five minutes.
+* **The verdict names the wrong cause.** `provider_error` is what the row says; the provider answered every
+  time with status 200. The harness's row says `refused ()` with nothing between the brackets.
+
+**What this changes, none of it done here.** The bound on a request stays in the harness as a cheap first
+check, and is not what goes into Forge as the rule. What is to be measured next, each against a rule written
+first:
+
+1. a step that adds to a file answers with what it adds, not with the file (the reply bounded by the step);
+2. the builder's first output limit begun where its second now is, or thinking given its own budget;
+3. the wait counted a reply at a time, and a reply that arrives is kept;
+4. a cut-off and a time limit each given a verdict of their own, so that a row says what happened.
+
+Items 2 to 4 are in the build tool (cancho-code), not in Forge. Step 11 is to be put again, unchanged, after 3.
+
+**What it cannot show.** Three steps, one run, one builder. That step 11's program was lost to eleven seconds
+says the step is near what this builder can do in the time given, not on which side.
