@@ -488,7 +488,7 @@ Python reader made.
 
 | step | what | request | build | samples | of which thinking | held-out test |
 |---|---|---|---|---|---|---|
-| 9 | `bdf`: lines, words, numbers, a row of hex | 8,756 B | accepted | 1 | 5,265 of 10,223 tokens | all pass |
+| 9 | `bdf`: lines, words, numbers, a row of hex | 8,756 B | accepted | 1 | 5,265 of 10,223 tokens | 16 of 16 |
 | 10 | `bdf`: the cell judged | 8,190 B | accepted | 2 (first cut off) | 16,000 of 16,000; 15,030 of 19,226 | 13 of 13 |
 | 11 | `bdf`: the table | 11,457 B | **not built** | 3 (two cut off) | 16,000 of 16,000; 26,816 of 32,000; 22,934 of 28,491 | - |
 
