@@ -634,3 +634,79 @@ stages are in `spike/feature/keyboard/` as the agents left them (home paths cut 
 joined to it by `cat`), `proofs/`, `oracle.py`, `stub/`. The design is cancho-os `docs/keyboard.md` on the
 branch `keyboard-brief`. The cut is 19 steps. The build tool is cancho-code pull request 144's; the builder's
 first limit is the operator's (16,000); the ceiling is $4. Two thirds of 19, rounded up, is **13**.
+
+## 18. The keyboard's run, read against section 16's rule *(run 2026-12-04; evidence `spike/feature/keyboard/run1/`; the reading is the session's)*
+
+**It fails the rule as written: fifteen of nineteen done (thirteen were needed), and three counted wrong.** No
+file of any stage was changed by the session. $0.26 for the builder, 28 replies, 4 of them cut off.
+
+| steps | build | held-out test |
+|---|---|---|
+| 01 to 15 | accepted, fourteen on the first attempt, 13 on its second | pass, all fifteen |
+| 16a | **not built**: four attempts, each refused on one of the builder's own tests, a different one each time | - |
+| 16b, 17, 18 | accepted (18 on its second attempt) | **fail**: the test does not compile |
+
+**The three "wrong" steps are one fault, and it is the harness's.** Step 16a adds `begun`, which starts the
+block the later steps work on. It was not built; the harness went on. The held-out tests of 16b, 17 and 18 call
+`begun` and do not compile, which the rule counts as a held-out test that fails. Nothing is known of whether
+what the builder wrote for those three steps is right. In 16b it wrote a private function of its own for the
+part of 16a it needed, which a later 16a would now collide with. The rule is not bent: by its letter the run
+fails. What the rule did not foresee is a step built on a step that was not, and the harness had the means to
+prevent it (the cut says what each step uses) and did not read them.
+
+**Returns, counted.** Cut to Design: two (nine questions, then one). The judge's list to Specify: one (30
+entries: 14 worded again, 16 left, no rule and no signature changed). To the session: none; no file failed to
+compile, and every held-out test failed on the empty functions before the run.
+
+**What each stage cost**, as the harness reports it (tokens, minutes; the session's model):
+
+| stage | tokens | minutes | left |
+|---|---|---|---|
+| Map | 161,000 | 2.6 | 265 lines, 19 questions for Research, 9 for the owner |
+| Research | 246,000 | 9.3 | 537 lines, all 19 answered from a fetched source |
+| Design | 176,000 | 6.2 (three turns) | `docs/keyboard.md`: 13 host items, 9 machine, 10 decisions |
+| Cut | 136,000 | 4.4 (two turns) | 19 steps, one rated high |
+| Specify | 194,000 | 10.9 (two turns) | 19 requests (largest 5,699 bytes), 37 choices noted |
+| The judge | 311,000 | 43.9 | a second implementation, 38 test files, a list of 30 |
+
+1.2 million tokens and 77 minutes of agents, against 26 cents of builder. The judge is more than half the time.
+Unasked, it also wrote the feature a third time in cancho and ran 1,381 changed copies of that against its own
+held-out tests; three survivors showed two holes in the tests, which it closed. That is where its minutes went,
+and it is the first check in this document of the held-out tests themselves.
+
+**What the stages caught that the session's own stages had not, in sections 8 and 11.**
+
+* Cut asked Design nine questions, and three of them stopped a request from being written (a contradiction in
+  one item, a table with no rows, a layout with no stated form). In section 12 the fault was of this kind and
+  nothing asked.
+* The judge found that a later step (the Spanish layout) would break the test the builder writes at an earlier
+  one. Specify changed the earlier request's words. No earlier run had a check across steps.
+* Research found that on the Pi 4 every USB 2.0 socket is behind a hub, which cancho-os's USB design rules
+  out. That is a fact for other people's work (cancho-os issue 97), found by a stage that was not looking for it.
+
+**Where the session, reading afterwards, would have cut otherwise.**
+
+* The cut's ratings did not predict the builder. The one step rated high (17) was accepted on its first
+  attempt; the step that was not built (16a) was rated low to medium. 16a is four small functions, and its
+  refusals were all on tests the builder wrote for itself, a different one each time: it is the builder's own
+  test that failed it, four times, not the size of the step.
+* Step 16 was split late (after Design's answers) into 16a and 16b, and the split put the function everything
+  later needs into the step with the most to say about a block's every word.
+
+**The decisions left for the owner** are the ten of `docs/keyboard.md` (D1 to D10), each with the design's
+recommendation. None was needed to build.
+
+## 19. Steps 16a to 18 put again *(designed 2026-12-04; the rule fixed here, before the run)*
+
+**What is run.** Requests 16a, 16b, 17 and 18 and their held-out tests, byte for byte as in section 18, on the
+repository as step 15 left it (the work of 16b, 17 and 18 from the first run is not kept: it stands on a 16a
+that is not there). The same builder and build tool, a ceiling of $2. One change to the harness: `STOP=1`, a
+step that is not built ends the run. The harness still does not read what a step needs; stopping at the first
+is the crude form.
+
+**The rule.** A step is done, wrong or not built as before. **Counting steps 01 to 15 from section 18 and these
+four from this run, the keyboard passes with at least thirteen done and none wrong.** Fifteen are done already,
+so what this run can change is whether any is wrong. Reported: how far it got.
+
+**What it cannot show.** Why 16a failed four times in the first run; a second run that builds it says only that
+it can be built.

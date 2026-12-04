@@ -1,0 +1,180 @@
+diff -ruN base/src/keymap.cho tree/src/keymap.cho
+--- base/src/keymap.cho	2026-12-04 21:46:02
++++ tree/src/keymap.cho	2026-12-04 21:46:24
+@@ -152,3 +152,75 @@
+     }
+     return 63;
+ }
++
++// fixed(usage): the byte a fixed key types (Enter, the keypad's Enter, Escape, Backspace, Tab), or 0 for any other usage.
++pub fn fixed(usage: int) -> [] int {
++    if usage == 40 || usage == 88 {
++        return 13;
++    }
++    if usage == 41 {
++        return 27;
++    }
++    if usage == 42 {
++        return 127;
++    }
++    if usage == 43 {
++        return 9;
++    }
++    return 0;
++}
++
++// sequence(usage, out): writes the bytes of a sequence key at the start of out and answers how many: 3 for the
++// arrows, 4 for Home, Insert, Delete, End, PageUp and PageDown, 0 for any other usage (nothing written), and -1
++// when out is shorter than 4 (nothing written).
++pub fn sequence[&o](usage: int, out: &!o [byte]) -> [] int {
++    if len(out) < 4 {
++        return 0 - 1;
++    }
++    var letter = 0;
++    if usage == 82 {
++        letter = 65;
++    }
++    if usage == 81 {
++        letter = 66;
++    }
++    if usage == 79 {
++        letter = 67;
++    }
++    if usage == 80 {
++        letter = 68;
++    }
++    if letter > 0 {
++        out[0] = byte_of(27);
++        out[1] = byte_of(91);
++        out[2] = byte_of(letter);
++        return 3;
++    }
++    var digit = 0;
++    if usage == 74 {
++        digit = 49;
++    }
++    if usage == 73 {
++        digit = 50;
++    }
++    if usage == 76 {
++        digit = 51;
++    }
++    if usage == 77 {
++        digit = 52;
++    }
++    if usage == 75 {
++        digit = 53;
++    }
++    if usage == 78 {
++        digit = 54;
++    }
++    if digit > 0 {
++        out[0] = byte_of(27);
++        out[1] = byte_of(91);
++        out[2] = byte_of(digit);
++        out[3] = byte_of(126);
++        return 4;
++    }
++    return 0;
++}
+diff -ruN base/tests/keymap_step10_test.cho tree/tests/keymap_step10_test.cho
+--- base/tests/keymap_step10_test.cho	1970-01-01 01:00:00
++++ tree/tests/keymap_step10_test.cho	2026-12-04 21:46:24
+@@ -0,0 +1,97 @@
++edition 12;
++
++import std.test;
++import keymap;
++
++// the number a hex digit spells: '0' to '9', 'a' to 'f'
++fn nib(c: int) -> [] int {
++    if c >= 'a' {
++        return c - 'a' + 10;
++    }
++    return c - '0';
++}
++
++// are the first bytes of `out` the ones the hex text spells
++fn same[&o, &w](out: &o [byte], text: &w [byte]) -> [] bool {
++    var ok = true;
++    var i = 0;
++    while 2 * i + 1 < len(text) {
++        ok = ok && int_of(out[i]) == nib(int_of(text[2 * i])) * 16 + nib(int_of(text[2 * i + 1]));
++        i = i + 1;
++    }
++    return ok;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let out = alloc_slice[r](5, byte_of(165));
++        let three = alloc_slice[r](3, byte_of(165));
++        test.assert(keymap.fixed(40) == 13);
++        test.assert(keymap.fixed(88) == 13);
++        test.assert(keymap.fixed(41) == 27);
++        test.assert(keymap.fixed(42) == 127);
++        test.assert(keymap.fixed(43) == 9);
++        test.assert(keymap.fixed(39) == 0);
++        test.assert(keymap.fixed(44) == 0);
++        test.assert(keymap.fixed(87) == 0);
++        test.assert(keymap.fixed(89) == 0);
++        test.assert(keymap.fixed(0) == 0);
++        test.assert(keymap.fixed(0 - 1) == 0);
++        test.assert(keymap.fixed(296) == 0);
++        test.assert(keymap.sequence(82, out) == 3 && same(out, "1b5b41a5a5"));
++        test.assert(keymap.sequence(81, out) == 3 && same(out, "1b5b42a5a5"));
++        test.assert(keymap.sequence(79, out) == 3 && same(out, "1b5b43a5a5"));
++        test.assert(keymap.sequence(80, out) == 3 && same(out, "1b5b44a5a5"));
++        test.assert(keymap.sequence(83, out) == 0 && same(out, "1b5b44a5a5"));
++        test.assert(keymap.sequence(72, out) == 0 && same(out, "1b5b44a5a5"));
++        test.assert(keymap.sequence(40, out) == 0 && same(out, "1b5b44a5a5"));
++        test.assert(keymap.sequence(74, out) == 4 && same(out, "1b5b317ea5"));
++        test.assert(keymap.sequence(73, out) == 4 && same(out, "1b5b327ea5"));
++        test.assert(keymap.sequence(76, out) == 4 && same(out, "1b5b337ea5"));
++        test.assert(keymap.sequence(77, out) == 4 && same(out, "1b5b347ea5"));
++        test.assert(keymap.sequence(75, out) == 4 && same(out, "1b5b357ea5"));
++        test.assert(keymap.sequence(78, out) == 4 && same(out, "1b5b367ea5"));
++        test.assert(keymap.sequence(82, out) == 3 && same(out, "1b5b417ea5"));
++        test.assert(keymap.sequence(0 - 1, out) == 0 && same(out, "1b5b417ea5"));
++        test.assert(keymap.sequence(82, three) == 0 - 1 && same(three, "a5a5a5"));
++        test.assert(keymap.sequence(74, three) == 0 - 1 && same(three, "a5a5a5"));
++        test.assert(keymap.sequence(4, three) == 0 - 1 && same(three, "a5a5a5"));
++    }
++    return 0;
++}
++
++fn test_more_cases_of_my_own() -> [] int {
++    region r {
++        let four = alloc_slice[r](4, byte_of(165));
++        test.assert_eq(keymap.sequence(82, four), 3);
++        test.assert(same(four, "1b5b41a5"));
++        test.assert_eq(keymap.sequence(74, four), 4);
++        test.assert(same(four, "1b5b317e"));
++        test.assert_eq(keymap.sequence(40, four), 0);
++        test.assert(same(four, "1b5b317e"));
++        test.assert_eq(keymap.sequence(0 - 1, four), 0);
++        let six = alloc_slice[r](6, byte_of(165));
++        test.assert_eq(keymap.sequence(79, six), 3);
++        test.assert(same(six, "1b5b43a5a5a5"));
++        test.assert_eq(int_of(six[5]), 165);
++        let none = alloc_slice[r](0, byte_of(0));
++        test.assert_eq(keymap.sequence(82, none), 0 - 1);
++        test.assert_eq(keymap.sequence(40, none), 0 - 1);
++    }
++    return 0;
++}
++
++fn test_no_input_makes_a_trap() -> [] int {
++    region r {
++        let out = alloc_slice[r](6, byte_of(0));
++        var usage = 0 - 3;
++        while usage < 105 {
++            let n = keymap.sequence(usage, out);
++            test.assert(n == 0 || n == 3 || n == 4 || n == 0 - 1);
++            let f = keymap.fixed(usage);
++            test.assert(f == 0 || f == 9 || f == 13 || f == 27 || f == 127);
++            usage = usage + 1;
++        }
++    }
++    return 0;
++}

@@ -1,0 +1,168 @@
+diff -ruN base/src/usb_desc.cho tree/src/usb_desc.cho
+--- base/src/usb_desc.cho	1970-01-01 01:00:00
++++ tree/src/usb_desc.cho	2026-12-04 21:39:28
+@@ -0,0 +1,79 @@
++edition 12;
++
++module usb_desc;
++
++// usb_desc.cho -- one step of a USB descriptor walk, and the header of a configuration.
++//
++// A configuration is a run of descriptors. Each begins with its length (byte 0, counting itself) and its
++// type (byte 1); the next begins `length` bytes later. Nothing here traps on any bytes: every refusal is an
++// answer below zero, and nothing is written when it is given.
++
++// Reads the descriptor that begins at offset `at` of the first `n` bytes of `b`. Writes its length to m[0] and
++// its type to m[1], and answers the offset of the next descriptor. Answers -7 when m is shorter than 2, -1 when
++// n is not within b, -2 when at is not within 0..n, -3 at the end of the bytes, -4 when one byte is left,
++// -5 when the length is under 2, and -6 when the descriptor runs past the bytes that count.
++pub fn desc_at[&b, &m](b: &b [byte], n: int, at: int, m: &!m [int]) -> [] int {
++    if len(m) < 2 {
++        return 0 - 7;
++    }
++    if n < 0 || n > len(b) {
++        return 0 - 1;
++    }
++    if at < 0 || at > n {
++        return 0 - 2;
++    }
++    if at == n {
++        return 0 - 3;
++    }
++    if at == n - 1 {
++        return 0 - 4;
++    }
++    let l = int_of(b[at]);
++    if l < 2 {
++        return 0 - 5;
++    }
++    if at + l > n {
++        return 0 - 6;
++    }
++    m[0] = l;
++    m[1] = int_of(b[at + 1]);
++    return at + l;
++}
++
++// Judges the header of the configuration that begins at offset 0 of the first `n` bytes of `b`. Writes the
++// configuration value to m[0], the number of interfaces to m[1], and 1 to m[2] when the bytes are cut short of
++// the total length (0 when not). Answers the count a walk must use: the smaller of the total length and n.
++// Answers -6 when m is shorter than 3, -1 when n is not within b, -2 when n is under 9, -3 when b[0] is under 9,
++// -4 when b[1] is not 2, and -5 when the total length is under 9.
++pub fn config_head[&b, &m](b: &b [byte], n: int, m: &!m [int]) -> [] int {
++    if len(m) < 3 {
++        return 0 - 6;
++    }
++    if n < 0 || n > len(b) {
++        return 0 - 1;
++    }
++    if n < 9 {
++        return 0 - 2;
++    }
++    if int_of(b[0]) < 9 {
++        return 0 - 3;
++    }
++    if int_of(b[1]) != 2 {
++        return 0 - 4;
++    }
++    let total = int_of(b[2]) + 256 * int_of(b[3]);
++    if total < 9 {
++        return 0 - 5;
++    }
++    m[0] = int_of(b[5]);
++    m[1] = int_of(b[4]);
++    if n < total {
++        m[2] = 1;
++    } else {
++        m[2] = 0;
++    }
++    if total < n {
++        return total;
++    }
++    return n;
++}
+diff -ruN base/tests/usb_desc_step01_test.cho tree/tests/usb_desc_step01_test.cho
+--- base/tests/usb_desc_step01_test.cho	1970-01-01 01:00:00
++++ tree/tests/usb_desc_step01_test.cho	2026-12-04 21:39:28
+@@ -0,0 +1,81 @@
++edition 12;
++
++import std.test;
++import usb_desc;
++
++// the number a hex digit spells: '0' to '9', 'a' to 'f'
++fn nib(c: int) -> [] int {
++    if c >= 'a' {
++        return c - 'a' + 10;
++    }
++    return c - '0';
++}
++
++// writes the bytes a hex text spells ("0902" is 9 then 2) at out[at], out[at + 1], ...
++fn hex[&o, &w](out: &!o [byte], at: int, text: &w [byte]) -> [] int {
++    var i = 0;
++    while 2 * i + 1 < len(text) {
++        out[at + i] = byte_of(nib(int_of(text[2 * i])) * 16 + nib(int_of(text[2 * i + 1])));
++        i = i + 1;
++    }
++    return at + i;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let b = alloc_slice[r](34, byte_of(0));
++        let m = alloc_slice[r](3, 555);
++        let one = alloc_slice[r](1, 555);
++        let two = alloc_slice[r](2, 555);
++        hex(b, 0, "09022200010100a032090400000103010100092111010001223f0007");
++        hex(b, 28, "05810308000a");
++        test.assert(usb_desc.desc_at(b, 34, 0, m) == 9 && m[0] == 9 && m[1] == 2 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 9, m) == 18 && m[0] == 9 && m[1] == 4 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 18, m) == 27 && m[0] == 9 && m[1] == 33 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 27, m) == 34 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 34, m) == 0 - 3 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 33, m) == 0 - 4 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 35, m) == 0 - 2 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 0 - 1, m) == 0 - 2 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 35, 0, m) == 0 - 1 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 0 - 1, 0, m) == 0 - 1 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 30, 27, m) == 0 - 6 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 0, 0, m) == 0 - 3 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        test.assert(usb_desc.desc_at(b, 34, 0, one) == 0 - 7 && one[0] == 555);
++        b[9] = byte_of(1);
++        test.assert(usb_desc.desc_at(b, 34, 9, m) == 0 - 5 && m[0] == 7 && m[1] == 5 && m[2] == 555);
++        b[9] = byte_of(9);
++        test.assert(usb_desc.config_head(b, 34, m) == 34 && m[0] == 1 && m[1] == 1 && m[2] == 0);
++        test.assert(usb_desc.config_head(b, 20, m) == 20 && m[0] == 1 && m[1] == 1 && m[2] == 1);
++        test.assert(usb_desc.config_head(b, 8, m) == 0 - 2 && m[0] == 1 && m[1] == 1 && m[2] == 1);
++        test.assert(usb_desc.config_head(b, 35, m) == 0 - 1 && m[0] == 1 && m[1] == 1 && m[2] == 1);
++        test.assert(usb_desc.config_head(b, 34, two) == 0 - 6 && two[0] == 555 && two[1] == 555);
++        b[0] = byte_of(8);
++        test.assert(usb_desc.config_head(b, 34, m) == 0 - 3 && m[0] == 1 && m[1] == 1 && m[2] == 1);
++        b[0] = byte_of(10);
++        b[1] = byte_of(3);
++        test.assert(usb_desc.config_head(b, 34, m) == 0 - 4 && m[0] == 1 && m[1] == 1 && m[2] == 1);
++        b[1] = byte_of(2);
++        b[2] = byte_of(8);
++        test.assert(usb_desc.config_head(b, 34, m) == 0 - 5 && m[0] == 1 && m[1] == 1 && m[2] == 1);
++        b[2] = byte_of(9);
++        b[5] = byte_of(7);
++        test.assert(usb_desc.config_head(b, 34, m) == 9 && m[0] == 7 && m[1] == 1 && m[2] == 0);
++        // the configuration says 40 bytes but only 34 are given: cut, and the walk uses 34
++        b[2] = byte_of(40);
++        test.assert(usb_desc.config_head(b, 34, m) == 34 && m[0] == 7 && m[1] == 1 && m[2] == 1);
++        b[2] = byte_of(34);
++        // a total length with a high byte above the bytes given is cut too
++        b[3] = byte_of(1);
++        test.assert(usb_desc.config_head(b, 34, m) == 34 && m[2] == 1);
++        b[3] = byte_of(0);
++        // b[0] above 9 is not judged here
++        b[0] = byte_of(255);
++        test.assert(usb_desc.config_head(b, 34, m) == 34 && m[2] == 0);
++        b[0] = byte_of(9);
++        // a descriptor of type 255 is read by its length, and its type is written as it is
++        b[1] = byte_of(255);
++        test.assert(usb_desc.desc_at(b, 34, 0, m) == 9 && m[0] == 9 && m[1] == 255);
++    }
++    return 0;
++}

@@ -1,0 +1,202 @@
+diff -ruN base/src/typed.cho tree/src/typed.cho
+--- base/src/typed.cho	2026-12-04 21:58:00
++++ tree/src/typed.cho	2026-12-04 22:00:18
+@@ -217,3 +217,37 @@
+     }
+     return key_typed(blk, at, u);
+ }
++
++// fed(blk, at, rep, n, now): feeds the keyboard's report rep (n bytes counted) to the block at `at`. Its events are
++// done in order: a release lets go of a repeat, a press changes the locks, is typed under this report's modifiers,
++// and starts a repeat when it typed something. Answers 1 when a press of this call changed the locks, else 0; the
++// refusals of judged (-1, -2) and of feed (-3) are answered with nothing changed.
++pub fn fed[&k, &r](blk: &!k [int], at: int, rep: &r [byte], n: int, now: int) -> [] int {
++    let j = judged(blk, at, now);
++    if j != 0 {
++        return j;
++    }
++    let c = hid_kbd.feed(blk, at, rep, n, at + 82);
++    if c < 0 {
++        return 0 - 3;
++    }
++    var changed = 0;
++    var i = 0;
++    while i < c {
++        let e = blk[at + 82 + i];
++        if e < 256 {
++            released(blk, at + 10, e, now);
++        } else {
++            let u = e - 256;
++            if hid_kbd.lock_key(blk, at + 9, u, true) == 1 {
++                changed = 1;
++            }
++            let got = key_typed(blk, at, u);
++            if got > 0 {
++                pressed(blk, at + 10, u, now, blk[at + 80], blk[at + 81]);
++            }
++        }
++        i = i + 1;
++    }
++    return changed;
++}
+diff -ruN base/tests/typed_step17_test.cho tree/tests/typed_step17_test.cho
+--- base/tests/typed_step17_test.cho	1970-01-01 01:00:00
++++ tree/tests/typed_step17_test.cho	2026-12-04 22:00:18
+@@ -0,0 +1,157 @@
++edition 12;
++
++import std.test;
++import typed;
++
++// the number a hex digit spells: '0' to '9', 'a' to 'f'
++fn nib(c: int) -> [] int {
++    if c >= 'a' {
++        return c - 'a' + 10;
++    }
++    return c - '0';
++}
++
++// writes the bytes a hex text spells ("0902" is 9 then 2) at out[at], out[at + 1], ...
++fn hex[&o, &w](out: &!o [byte], at: int, text: &w [byte]) -> [] int {
++    var i = 0;
++    while 2 * i + 1 < len(text) {
++        out[at + i] = byte_of(nib(int_of(text[2 * i])) * 16 + nib(int_of(text[2 * i + 1])));
++        i = i + 1;
++    }
++    return at + i;
++}
++
++// Sets the block's layout, mode, delay and period, and clears what a keyboard keeps between presses, as `begun`
++// does. (The other implementation's `begun` is not in this repository; this helper stands in.)
++fn begun_at[&k](blk: &!k [int], at: int, layout: int, mode: int, delay: int, period: int) -> [] int {
++    blk[at] = 0;
++    blk[at + 9] = 0;
++    typed.forget(blk, at + 10);
++    typed.empty(blk, at + 12);
++    blk[at + 13] = 0;
++    blk[at + 78] = layout;
++    blk[at + 79] = mode;
++    blk[at + 80] = delay;
++    blk[at + 81] = period;
++    return 0;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let blk = alloc_slice[r](102, 0);
++        let rep = alloc_slice[r](8, byte_of(0));
++        begun_at(blk, 0, 1, 0, 500, 50);
++        hex(rep, 0, "0200000000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 0) == 0 && blk[12] == 0);
++        hex(rep, 0, "0200040000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 10) == 0 && blk[12] == 1 && blk[14] == 65 && blk[10] == 4 && blk[11] == 510);
++        hex(rep, 0, "0200000000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 20) == 0 && blk[12] == 1 && blk[10] == 0);
++        hex(rep, 0, "0000000000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 30) == 0 && blk[12] == 1);
++        typed.empty(blk, 12);
++        hex(rep, 0, "0000040000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 0) == 0 && blk[12] == 1);
++        var now = 10;
++        while now <= 590 {
++            typed.ticked(blk, 0, now);
++            now = now + 10;
++        }
++        test.assert(blk[12] == 3 && blk[14] == 97 && blk[15] == 97 && blk[16] == 97 && blk[11] == 600);
++        hex(rep, 0, "0000043a00000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 600) == 0 && blk[12] == 3 && blk[10] == 4);
++        hex(rep, 0, "0000003a05000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 610) == 0 && blk[12] == 4 && blk[10] == 5 && blk[11] == 1110 && blk[17] == 98);
++        hex(rep, 0, "0000390000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 620) == 1 && blk[12] == 4 && blk[9] == 2 && blk[10] == 0);
++        hex(rep, 0, "0000390400000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 630) == 0 && blk[12] == 5 && blk[9] == 2 && blk[18] == 65);
++        hex(rep, 0, "0000040000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 640) == 0 && blk[12] == 5 && blk[9] == 2);
++        hex(rep, 0, "0000593953000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 650) == 1 && blk[12] == 5 && blk[9] == 1);
++        hex(rep, 0, "0000010101010101");
++        test.assert(typed.fed(blk, 0, rep, 8, 660) == 0 && blk[12] == 5 && blk[8] == 1);
++        hex(rep, 0, "0000050000000000");
++        test.assert(typed.fed(blk, 0, rep, 7, 670) == 0 && blk[12] == 5 && blk[7] == 1);
++        hex(rep, 0, "0000050000000000");
++        test.assert(typed.fed(blk, 0, rep, 9, 670) == 0 - 3);
++        hex(rep, 0, "0000050000000000");
++        test.assert(typed.fed(blk, 0, rep, 8, 0 - 1) == 0 - 2);
++        hex(rep, 0, "0000050000000000");
++        test.assert(typed.fed(blk, 1, rep, 8, 670) == 0 - 1);
++    }
++    return 0;
++}
++
++fn test_my_own_cases_of_a_report() -> [] int {
++    region r {
++        let blk = alloc_slice[r](102, 0);
++        let rep = alloc_slice[r](8, byte_of(0));
++        // a layout that types nothing: the press answers 0, queues nothing and starts no repeat
++        begun_at(blk, 0, 0, 0, 500, 50);
++        hex(rep, 0, "0000040000000000");
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 0), 0);
++        test.assert_eq(blk[12], 0);
++        test.assert_eq(blk[10], 0);
++        hex(rep, 0, "0000000000000000");
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 5), 0);
++        // Caps Lock: a press answers 1, its release answers 0, the next press toggles it back
++        begun_at(blk, 0, 1, 0, 500, 50);
++        hex(rep, 0, "0000390000000000");
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 10), 1);
++        test.assert_eq(blk[9], 2);
++        hex(rep, 0, "0000000000000000");
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 20), 0);
++        hex(rep, 0, "0000390000000000");
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 30), 1);
++        test.assert_eq(blk[9], 0);
++        // the up arrow in mode 1 is typed as three bytes, and repeats
++        begun_at(blk, 0, 1, 1, 500, 50);
++        hex(rep, 0, "0000520000000000");
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 0), 0);
++        test.assert_eq(blk[12], 3);
++        test.assert_eq(blk[14], 27);
++        test.assert_eq(blk[16], 65);
++        test.assert_eq(blk[10], 82);
++        test.assert_eq(blk[11], 500);
++        // a short report counts as a short one and changes no key
++        test.assert_eq(typed.fed(blk, 0, rep, 4, 600), 0);
++        test.assert_eq(blk[7], 1);
++        test.assert_eq(blk[12], 3);
++        // refusals: the clock, the count, the block's place
++        test.assert_eq(typed.fed(blk, 0, rep, 8, 4611686018427387905), 0 - 2);
++        test.assert_eq(typed.fed(blk, 0, rep, 9, 700), 0 - 3);
++        test.assert_eq(typed.fed(blk, 0, rep, 0 - 1, 700), 0 - 3);
++        test.assert_eq(typed.fed(blk, 1, rep, 8, 700), 0 - 1);
++    }
++    return 0;
++}
++
++fn test_no_input_makes_a_trap() -> [] int {
++    region r {
++        let blk = alloc_slice[r](102, 0);
++        let rep = alloc_slice[r](8, byte_of(0));
++        var i = 0;
++        while i < 102 {
++            blk[i] = (i * 37 + 9) % 300 - 20;
++            i = i + 1;
++        }
++        var at = 0 - 2;
++        while at < 3 {
++            var k = 0;
++            while k < 8 {
++                var q = 0;
++                while q < 8 {
++                    rep[q] = byte_of((k * 29 + q * 53) % 256);
++                    q = q + 1;
++                }
++                let got = typed.fed(blk, at, rep, k - 1, k * 5 - 3);
++                test.assert(got == 0 - 1 || got == 0 - 2 || got == 0 - 3 || got == 0 || got == 1);
++                k = k + 1;
++            }
++            at = at + 1;
++        }
++    }
++    return 0;
++}

@@ -34,5 +34,7 @@ for issue in "$set_"/issues/*.md; do
     if grep -q '^test result: ok' "$d/judge.out"; then proof=pass; else proof=fail; fi
   else w=$(grep '^\[CHANGE_ATTEMPT\]' "$d/build.log" | tail -1 | cut -f4 | cut -c1-40); [ -n "$w" ] || w=$(grep '^\[CHANGE_ATTEMPT\]' "$d/build.log" | tail -1 | cut -f3 | cut -c1-40); b="refused ($w)"; fi
   printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$b" "$attempts" "$proof" "$u" >> "$tsv"
+  # STOP=1 (section 19): a step that is not built ends the run, since the harness does not know which later steps need it
+  if [ -n "${STOP:-}" ] && [ "$b" != accepted ]; then echo "STOPPED after step $n, which was not built"; break; fi
 done
 echo "spent \$$total"

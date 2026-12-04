@@ -1,0 +1,235 @@
+diff -ruN base/src/hid_kbd.cho tree/src/hid_kbd.cho
+--- base/src/hid_kbd.cho	2026-12-04 21:43:04
++++ tree/src/hid_kbd.cho	2026-12-04 21:45:20
+@@ -344,3 +344,130 @@
+ pub fn rollover_at() -> [] int {
+     return 8;
+ }
++
++// the word of a state read as a byte: 0 when it is outside 0 to 255
++fn byte_word(v: int) -> [] int {
++    if v < 0 || v > 255 {
++        return 0;
++    }
++    return v;
++}
++
++// the bit k of x, for x from 0 to 255 (1 when it is set)
++fn bit_of(x: int, k: int) -> [] int {
++    var p = 1;
++    var i = 0;
++    while i < k {
++        p = p * 2;
++        i = i + 1;
++    }
++    return x / p % 2;
++}
++
++// true when a[first..upto) holds v
++fn held_before[&q](a: &q [int], first: int, upto: int, v: int) -> [] bool {
++    var k = first;
++    while k < upto {
++        if a[k] == v {
++            return true;
++        }
++        k = k + 1;
++    }
++    return false;
++}
++
++// writes the event v at st[ev_at + written] and answers how many events are written now
++fn emit[&q](st: &!q [int], ev_at: int, written: int, v: int) -> [] int {
++    st[ev_at + written] = v;
++    return written + 1;
++}
++
++// raises the count at st[i] by one, unless it is already a billion or more
++fn count_up[&q](st: &!q [int], i: int) -> [] int {
++    if st[i] < 1000000000 {
++        st[i] = st[i] + 1;
++    }
++    return 0;
++}
++
++// Compares the report rep (n bytes counted) with the last believed one kept at s[at..at+9), writes the events
++// of the change at s[ev_at..], and keeps the new report as the state. Answers the number of events written
++// (0 to 20), 0 for a short or rollover report (counted, state kept), -1, -2 or -3 for a refusal.
++pub fn feed[&s, &w](s: &!s [int], at: int, rep: &w [byte], n: int, ev_at: int) -> [] int {
++    if at < 0 || at > len(s) - 9 {
++        return 0 - 1;
++    }
++    if ev_at < 0 || ev_at > len(s) - 20 || ev_at < at + 9 && at < ev_at + 20 {
++        return 0 - 2;
++    }
++    let kind = report_kind(rep, n);
++    if kind == 0 - 1 {
++        return 0 - 3;
++    }
++    if kind == 1 {
++        count_up(s, at + 7);
++        return 0;
++    }
++    if kind == 2 {
++        count_up(s, at + 8);
++        return 0;
++    }
++    var written = 0;
++    region a {
++        let old = alloc_slice[a](7, 0);
++        let now = alloc_slice[a](7, 0);
++        var i = 0;
++        while i < 7 {
++            old[i] = byte_word(s[at + i]);
++            i = i + 1;
++        }
++        now[0] = int_of(rep[0]);
++        var j = 0;
++        while j < 6 {
++            now[j + 1] = int_of(rep[j + 2]);
++            j = j + 1;
++        }
++        // key releases: old keys not among the new six, each value once, at its first place
++        var p = 1;
++        while p < 7 {
++            let v = old[p];
++            if is_key(v) && !among(now, 1, v) && !held_before(old, 1, p, v) {
++                written = emit(s, ev_at, written, v);
++            }
++            p = p + 1;
++        }
++        // modifier releases
++        var m = 0;
++        while m < 8 {
++            if bit_of(old[0], m) == 1 && bit_of(now[0], m) == 0 {
++                written = emit(s, ev_at, written, 224 + m);
++            }
++            m = m + 1;
++        }
++        // modifier presses
++        m = 0;
++        while m < 8 {
++            if bit_of(old[0], m) == 0 && bit_of(now[0], m) == 1 {
++                written = emit(s, ev_at, written, 256 + 224 + m);
++            }
++            m = m + 1;
++        }
++        // key presses: new keys not among the old six, each value once, at its first place
++        p = 1;
++        while p < 7 {
++            let v = now[p];
++            if is_key(v) && !among(old, 1, v) && !held_before(now, 1, p, v) {
++                written = emit(s, ev_at, written, 256 + v);
++            }
++            p = p + 1;
++        }
++        // the new report becomes the state
++        s[at] = now[0];
++        p = 1;
++        while p < 7 {
++            s[at + p] = now[p];
++            p = p + 1;
++        }
++    }
++    return written;
++}
+diff -ruN base/tests/hid_kbd_step08_test.cho tree/tests/hid_kbd_step08_test.cho
+--- base/tests/hid_kbd_step08_test.cho	1970-01-01 01:00:00
++++ tree/tests/hid_kbd_step08_test.cho	2026-12-04 21:45:20
+@@ -0,0 +1,97 @@
++edition 12;
++
++import std.test;
++import hid_kbd;
++
++// the number a hex digit spells: '0' to '9', 'a' to 'f'
++fn nib(c: int) -> [] int {
++    if c >= 'a' {
++        return c - 'a' + 10;
++    }
++    return c - '0';
++}
++
++// writes the bytes a hex text spells ("0902" is 9 then 2) at out[at], out[at + 1], ...
++fn hex[&o, &w](out: &!o [byte], at: int, text: &w [byte]) -> [] int {
++    var i = 0;
++    while 2 * i + 1 < len(text) {
++        out[at + i] = byte_of(nib(int_of(text[2 * i])) * 16 + nib(int_of(text[2 * i + 1])));
++        i = i + 1;
++    }
++    return at + i;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let s = alloc_slice[r](29, 555);
++        let rep = alloc_slice[r](8, byte_of(0));
++        hid_kbd.forget(s, 0);
++        hex(rep, 0, "0200040000000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 2 && s[9] == 481 && s[10] == 260 && s[11] == 555 && s[0] == 2 && s[1] == 4 && s[2] == 0);
++        hex(rep, 0, "0000050000000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 3 && s[9] == 4 && s[10] == 225 && s[11] == 261 && s[12] == 555 && s[0] == 0 && s[1] == 5 && s[2] == 0);
++        hex(rep, 0, "1100050607000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 4 && s[9] == 480 && s[10] == 484 && s[11] == 262 && s[12] == 263 && s[13] == 555 && s[0] == 17 && s[1] == 5 && s[2] == 6);
++        hex(rep, 0, "1000070506000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 1 && s[9] == 224 && s[10] == 484 && s[0] == 16 && s[1] == 7 && s[2] == 5);
++        hex(rep, 0, "0100060000000700");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 3 && s[9] == 5 && s[10] == 228 && s[11] == 480 && s[12] == 263 && s[0] == 1 && s[1] == 6 && s[2] == 0);
++        hex(rep, 0, "0000080800e00203");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 4 && s[9] == 6 && s[10] == 7 && s[11] == 224 && s[12] == 264 && s[13] == 555 && s[0] == 0 && s[1] == 8 && s[2] == 8 && s[3] == 0 && s[4] == 224 && s[5] == 2 && s[6] == 3);
++        hex(rep, 0, "2200010101010101");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 0 && s[9] == 6 && s[0] == 0 && s[1] == 8 && s[2] == 8 && s[7] == 0 && s[8] == 1);
++        hex(rep, 0, "2200090000000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 7, 9) == 0 && s[9] == 6 && s[0] == 0 && s[1] == 8 && s[2] == 8 && s[7] == 1 && s[8] == 1);
++        hex(rep, 0, "0000000000000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 1 && s[9] == 8 && s[10] == 7 && s[0] == 0 && s[1] == 0 && s[2] == 0 && s[7] == 1 && s[8] == 1);
++        test.assert(hid_kbd.feed(s, 0, rep, 9, 9) == 0 - 3);
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 8) == 0 - 2);
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 10) == 0 - 2);
++        test.assert(hid_kbd.feed(s, 1, rep, 8, 9) == 0 - 2);
++        test.assert(hid_kbd.feed(s, 21, rep, 8, 0) == 0 - 1);
++        test.assert(hid_kbd.feed(s, 20, rep, 8, 0) == 0 && s[0] == 0);
++    }
++    return 0;
++}
++
++fn test_a_key_held_twice_is_one_event() -> [] int {
++    region a {
++        let s = alloc_slice[a](29, 555);
++        let rep = alloc_slice[a](8, byte_of(0));
++        hid_kbd.forget(s, 0);
++        // the same key in two places is one press
++        hex(rep, 0, "0000040400000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 1 && s[9] == 260 && s[10] == 555);
++        // and one release when it goes
++        hex(rep, 0, "0000000000000000");
++        test.assert(hid_kbd.feed(s, 0, rep, 8, 9) == 1 && s[9] == 4 && s[10] == 555);
++    }
++    return 0;
++}
++
++fn test_no_input_makes_a_trap() -> [] int {
++    region a {
++        let s = alloc_slice[a](29, 0);
++        let rep = alloc_slice[a](8, byte_of(0));
++        var i = 0;
++        while i < 8 {
++            rep[i] = byte_of((i * 37 + 9) % 256);
++            i = i + 1;
++        }
++        var at = 0 - 2;
++        while at < 24 {
++            var ev = 0 - 2;
++            while ev < 24 {
++                var n = 0 - 1;
++                while n < 10 {
++                    let got = hid_kbd.feed(s, at, rep, n, ev);
++                    test.assert(got >= 0 - 3 && got <= 20);
++                    n = n + 1;
++                }
++                ev = ev + 1;
++            }
++            at = at + 1;
++        }
++    }
++    return 0;
++}
