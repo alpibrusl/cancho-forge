@@ -744,3 +744,43 @@ together (run once by the session). The four modules are 1,388 lines of cancho.
 to the kernel is the design's machine items, which wait for the controller (cancho-os issues 94 and 97) and
 for the owner's ten decisions. Nothing of the pipeline is in Forge's own code yet: the stages were started by
 the session, one agent at a time, and the returns between them were carried by hand.
+
+## 21. The harness reads what a step needs, and puts a stuck step again *(built 2026-12-04; a change to the measuring tool, tested with no model)*
+
+Section 18's failure and section 20's finding, made into the harness (`spike/feature/run.sh`).
+
+**What a step needs is the cut's to say, in a file.** `needs.tsv` in a set: a step, a tab, the earlier steps its
+own code uses. For the keyboard the Cut agent wrote it from its own `cut.md` (`spike/feature/keyboard/needs.tsv`,
+19 lines; the session changed none). A step with a need that is not done is not built: its row says
+`skipped (needs NN)` and nothing is paid.
+
+**What a held-out test needs is read from the test.** The judge may call more than the step does (step 18's
+test starts a block with 16a's `begun`; step 18 itself uses only step 09). The harness reads the calls
+`module.name(` in the test and finds each function's step in the requests (the first request that shows
+`fn name`, under the module the request's held-out test is named for). When such a step is not done the row's
+proof is `unjudged (needs NN)`. **An unjudged step is neither done nor wrong**: the rules of sections 8 to 19
+have no word for it, and the next rule written must say how it counts.
+
+**A stuck step is put again from a fresh start.** `FRESH=n` (1 when not given): a build that ends with every
+attempt refused is started again, in a new work directory, with none of its refusals carried over. The attempts
+column reads `4+1`. A provider's failure or a time limit is not put again. One fresh start is a choice made
+from one observation (16a: four refusals, then accepted at once); it is not a measured number.
+
+**The test** (`spike/feature/test-run.sh`, a stand-in for the build tool, the real compiler for the held-out
+tests; ten lines, all hold):
+
+* six made-up steps: one never built and put again once; the step that needs it skipped and never asked for;
+  a step whose held-out test calls it left unjudged; a step stuck once and built on its fresh start; the step
+  after it built;
+* `FRESH=0`: the stuck step stays stuck and the step that needs it is skipped;
+* a set with no `needs.tsv` behaves as before, held-out test failing as in section 18;
+* the keyboard's real set with the rows of section 18's first fifteen steps and 16a not built: 16b and 17 are
+  skipped, and step 18's held-out test is read to need 16a.
+
+So section 18's run, had the harness been this one, would have read: fifteen done, 16a not built after two
+starts (or built on the second), 16b and 17 skipped, 18 built and unjudged; none wrong.
+
+**What it does not do.** It does not come back to a skipped step when the step it needed is built later in
+another run (the rows are kept, so a second run does not try them: the row must be removed by hand). The
+reading of a test's calls is by text: a function named alike in two modules is told apart by the module, a call
+through another name is not seen. And all of this is still a shell script beside Forge, not Forge.
