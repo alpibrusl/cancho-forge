@@ -438,7 +438,7 @@ passes.
 
 1. A bound of size on a step, checked by Cut before Specify: the request's length is known only after it is
    written, so the check is on the request, and one over the bound goes back to Cut to be split. Request 9 would
-   have been refused at 18,900 bytes against a largest built of 11,000.
+   have been refused at 18,900 bytes against a largest built of 9,200 (request 2).
 2. Step 9 cut in three (the lines and words of the file; the cell's size and the judging of one character; the
    table written) and put through the same two agents and the builder.
 3. The judge's list of places it had to choose is the most useful thing a role handed back, and nothing reads
