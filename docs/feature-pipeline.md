@@ -505,9 +505,12 @@ minutes for all of them together. The program was not kept, so nothing is known 
 two of the three steps still lost their first reply whole to thinking. What the builder writes is not set by the
 request's length:
 
-* **The file is written out again at every step.** Step 11 adds one function to a file of 7,925 bytes, and its
-  reply was the whole file, 13,166 characters. A module built in steps grows the reply of every later step,
-  whatever its request says.
+* *(**Corrected 2026-12-04, the same evening:** this place said "the file is written out again at every step", and
+  that a module built in steps grows every later reply. It is false. The builder answers with the items it adds
+  and its test file, and the tool puts them into the file (cancho-code `docs/repo-patch.md`, the envelope): step
+  10's reply is four functions and a test, 8,340 characters, and holds none of step 9's. Step 11's 13,166
+  characters were not kept, so what was in them is not known. The session wrote the claim from the sizes alone,
+  without opening a reply.)*
 * **Thinking is counted in the same limit as the program.** In four of six replies thinking was more than three
   quarters of what was written; in two it was all of it.
 * **The first limit is too low for this builder, and the wait does not know about the retries.** A first reply
@@ -520,12 +523,16 @@ request's length:
 check, and is not what goes into Forge as the rule. What is to be measured next, each against a rule written
 first:
 
-1. a step that adds to a file answers with what it adds, not with the file (the reply bounded by the step);
-2. the builder's first output limit begun where its second now is, or thinking given its own budget;
-3. the wait counted a reply at a time, and a reply that arrives is kept;
-4. a cut-off and a time limit each given a verdict of their own, so that a row says what happened.
+1. the builder's first output limit begun where its second now is (the harness can ask for it: the agent takes
+   the last `--max-tokens` it is given);
+2. the wait made long enough for the three replies the agent may ask for, and the agent stopped when the wait
+   ends (it was left running, and its last reply was paid for after the verdict);
+3. a time limit said as one in the run's log, so that a row says what happened. *(A cut-off already has its
+   own: when every reply is cut off the agent gives up and the attempt is `agent-gave-up`.)*
 
-Items 2 to 4 are in the build tool (cancho-code), not in Forge. Step 11 is to be put again, unchanged, after 3.
+*(Corrected with the above: the list had a first item, "a step that adds to a file answers with what it adds",
+which is what the tool already does.)* Items 2 and 3 are in the build tool (cancho-code), not in Forge. Step 11
+is to be put again, unchanged, after them.
 
 **What it cannot show.** Three steps, one run, one builder. That step 11's program was lost to eleven seconds
 says the step is near what this builder can do in the time given, not on which side.
