@@ -443,3 +443,38 @@ passes.
    table written) and put through the same two agents and the builder.
 3. The judge's list of places it had to choose is the most useful thing a role handed back, and nothing reads
    it: a request with such a list should go back to Specify once before the build.
+
+## 13. A bound on a request's size, and step 9 cut in three *(designed 2026-12-04; the rule fixed here, before the requests exist)*
+
+**The bound.** Twenty-one requests have been put to the builder in sections 8 and 11. The twenty of 9,235 bytes
+or less were all answered within the builder's output limit (nineteen built, one refused on its tests); the one
+of 18,889 bytes was cut off twice and cost three times what any other did. One point above and twenty below do
+not place the line. It is put at **12,000 bytes**, a third above the largest request that was answered, and it
+is a guess to be corrected by every run: the builder's limit is on what it writes, not on what it reads, and a
+request's length only stands in for that.
+
+**Where it is checked.** By the harness, before a build is paid for (`spike/feature/run.sh`): a request over the
+bound is not built and its row says `refused (request-too-large)`. That is the measure; the check in Forge
+itself, with its rule tag and a test that reaches it, comes after the bound has survived a run.
+
+**What is run.** cancho-os `docs/screen.md` section 7 now cuts step 9 in three (steps 9, 10, 11). The same two
+roles as in section 11, continued by the same two agents (they keep what they had read; neither is shown the
+other's files beyond what section 11 allowed), the same builder, a ceiling of $2. Two things are added to the
+process, both from section 12's list:
+
+* a request over the bound goes back to the session, which cuts the step again; each such return is counted;
+* **the judge's list goes back to Specify once before the build.** Where the judge had to choose a reading,
+  Specify says which is meant and changes the request's words; the judge then makes its examples again. One
+  round, counted, whatever is left after it.
+
+**The rule.**
+
+* A step is **done** or **wrong** as in section 8.
+* **The run passes with at least two of the three done, none wrong, no request over the bound when built, and no
+  request changed by the session.**
+* Reported and not judged: the requests' sizes; how many places the judge listed and how many Specify changed;
+  the returns for size; whether `bdf.table` on the real font (`spleen-8x16.bdf`, 2.3.0) gives byte for byte the
+  table the judge's reader gave, which is the one cancho-os draws with today.
+
+**What it cannot show.** Whether 12,000 is the right number. Whether a fresh agent would do as well as one that
+had already written request 9.

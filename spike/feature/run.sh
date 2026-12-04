@@ -17,6 +17,8 @@ for issue in "$set_"/issues/*.md; do
   grep -q "^$n	" "$tsv" && continue
   if awk "BEGIN{exit !($total >= $ceiling)}"; then echo "STOPPED at the ceiling \$$total"; break; fi
   rm -rf "$d"; mkdir -p "$d"; cp "$issue" "$d/change.txt"
+  # a bound on a request's size (docs/feature-pipeline.md, section 13): over it, nothing is paid for
+  if [ "$(wc -c < "$issue")" -gt "${BOUND:-12000}" ]; then printf '%s\trefused (request-too-large)\t0\t-\t0\n' "$n" >> "$tsv"; continue; fi
   "$build" --repo "$repo" --change "$d/change.txt" --kind feature --checker "$cancho" --work "$d/work" --agent "$agent" --provider anthropic --model claude-haiku-5-5 > "$d/build.log" 2>&1
   code=$?; u=$(spent "$d/work/usage.jsonl"); total=$(awk "BEGIN{printf \"%.6f\", $total + $u}")
   attempts=$(grep -c '^\[CHANGE_ATTEMPT\]' "$d/build.log"); proof=-
