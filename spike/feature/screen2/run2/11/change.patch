@@ -1,0 +1,306 @@
+diff -ruN base/src/bdf.cho tree/src/bdf.cho
+--- base/src/bdf.cho	2026-12-04 20:17:41
++++ tree/src/bdf.cho	2026-12-04 20:22:03
+@@ -239,3 +239,169 @@
+     }
+     return answer;
+ }
++
++// table(file, out) judges the whole file and, when it is good and out is long enough, writes the table into out.
++// The judgement and the writing are one walk over the lines: the rows go into a scratch array of the table's size, and
++// that array is copied to out only once the walk has accepted the file.
++pub fn table[&f, &o](file: &f [byte], out: &!o [byte]) -> [] int {
++    var answer = 0;
++    region r {
++        let m = alloc_slice[r](3, 0);
++        let head = cell(file, m);
++        if head < 0 {
++            answer = head;
++        } else {
++            let n = head;
++            let scratch = alloc_slice[r](n, byte_of(0));
++            let verdict = walk(file, m[2], m[0], m[1], (m[0] + 7) / 8, scratch);
++            if verdict < 0 {
++                answer = verdict;
++            } else if len(out) < n {
++                answer = 0 - 8;
++            } else {
++                var k = 0;
++                while k < n {
++                    out[k] = scratch[k];
++                    k = k + 1;
++                }
++                answer = n;
++            }
++        }
++    }
++    return answer;
++}
++
++// 256 to the power e, for e from 0 to 3.
++fn pow256(e: int) -> [] int {
++    var p = 1;
++    var i = 0;
++    while i < e {
++        p = p * 256;
++        i = i + 1;
++    }
++    return p;
++}
++
++// The first word of the run is exactly the value of a row of rb bytes, or -1 when there is no word or it is not a row.
++fn hex_first[&f](file: &f [byte], from: int, to: int, rb: int) -> [] int {
++    var v = 0 - 1;
++    region r {
++        let wd = alloc_slice[r](2, 0);
++        if word(file, from, to, 1, wd) >= 1 {
++            v = hex_row(file, wd[0], wd[1], rb);
++        }
++    }
++    return v;
++}
++
++// Reads the lines of the file from the place `at`, judging them in order; the first refusal is the answer. The rows of
++// the characters 32 to 127 are written into scratch (n bytes, all 0 at the start). Answers 0 when the file is accepted.
++fn walk[&f, &s](file: &f [byte], at: int, cw: int, ch: int, rb: int, scratch: &!s [byte]) -> [] int {
++    var verdict = 0;
++    var going = true;
++    var state = 0;
++    var code_given = false;
++    var code = 0;
++    var size_given = false;
++    var bw = 0;
++    var bh = 0;
++    var got_rows = 0;
++    var pos = at;
++    region r {
++        let run = alloc_slice[r](2, 0);
++        let wd = alloc_slice[r](2, 0);
++        while going {
++            let nl = next_line(file, pos, run);
++            if nl < 0 {
++                going = false;
++                if state != 0 {
++                    verdict = 0 - 6;
++                }
++            } else {
++                pos = nl;
++                let got = word(file, run[0], run[1], 1, wd);
++                let kw_fbb = got >= 1 && same(file, wd[0], wd[1], "FONTBOUNDINGBOX");
++                let kw_start = got >= 1 && same(file, wd[0], wd[1], "STARTCHAR");
++                let kw_endfont = got >= 1 && same(file, wd[0], wd[1], "ENDFONT");
++                let kw_end = got >= 1 && same(file, wd[0], wd[1], "ENDCHAR");
++                let kw_enc = got >= 1 && same(file, wd[0], wd[1], "ENCODING");
++                let kw_bbx = got >= 1 && same(file, wd[0], wd[1], "BBX");
++                let kw_bitmap = got >= 1 && same(file, wd[0], wd[1], "BITMAP");
++                if state == 0 {
++                    if kw_fbb {
++                        verdict = 0 - 2;
++                        going = false;
++                    } else if kw_start {
++                        state = 1;
++                        code_given = false;
++                        size_given = false;
++                    } else if kw_endfont {
++                        going = false;
++                    }
++                } else if state == 1 {
++                    if kw_enc {
++                        if is_number_word(file, run[0], run[1], 2) {
++                            code = number_word(file, run[0], run[1], 2);
++                            code_given = true;
++                        } else {
++                            verdict = 0 - 4;
++                            going = false;
++                        }
++                    } else if kw_bbx {
++                        if is_number_word(file, run[0], run[1], 2) && is_number_word(file, run[0], run[1], 3) && is_number_word(file, run[0], run[1], 4) && is_number_word(file, run[0], run[1], 5) {
++                            bw = number_word(file, run[0], run[1], 2);
++                            bh = number_word(file, run[0], run[1], 3);
++                            size_given = true;
++                        } else {
++                            verdict = 0 - 4;
++                            going = false;
++                        }
++                    } else if kw_bitmap {
++                        if !code_given {
++                            verdict = 0 - 4;
++                            going = false;
++                        } else if code >= 32 && code <= 127 && (!size_given || bw != cw || bh != ch) {
++                            verdict = 0 - 5;
++                            going = false;
++                        } else {
++                            state = 2;
++                            got_rows = 0;
++                        }
++                    } else if kw_start || kw_end || kw_endfont {
++                        verdict = 0 - 6;
++                        going = false;
++                    }
++                } else if code >= 32 && code <= 127 {
++                    if kw_end {
++                        if got_rows < ch {
++                            verdict = 0 - 7;
++                            going = false;
++                        } else {
++                            state = 0;
++                        }
++                    } else if got_rows >= ch {
++                        verdict = 0 - 7;
++                        going = false;
++                    } else {
++                        let v = hex_first(file, run[0], run[1], rb);
++                        if v < 0 {
++                            verdict = 0 - 7;
++                            going = false;
++                        } else {
++                            let base = ((code - 32) * ch + got_rows) * rb;
++                            var k = 0;
++                            while k < rb {
++                                scratch[base + k] = byte_of(v / pow256(rb - 1 - k) % 256);
++                                k = k + 1;
++                            }
++                            got_rows = got_rows + 1;
++                        }
++                    }
++                } else if kw_end {
++                    state = 0;
++                }
++            }
++        }
++    }
++    return verdict;
++}
+diff -ruN base/tests/bdf_step11_test.cho tree/tests/bdf_step11_test.cho
+--- base/tests/bdf_step11_test.cho	1970-01-01 01:00:00
++++ tree/tests/bdf_step11_test.cho	2026-12-04 20:22:03
+@@ -0,0 +1,129 @@
++edition 12;
++
++import std.test;
++import bdf;
++
++// the bytes of f from the place `at` become `text`; answers the place after them
++fn put[&f, &t](f: &!f [byte], at: int, text: &t [byte]) -> [] int {
++    var i = 0;
++    while i < len(text) {
++        f[at + i] = text[i];
++        i = i + 1;
++    }
++    return at + len(text);
++}
++
++// `table(file, out)`, out being `olen` bytes that are all 238, must answer `want`.
++// Then the first `want` bytes of out (none of them when want is under 0) must be 0,
++// but `va` at the place `a` and `vb` at the place `b`; every later byte still 238.
++fn tab_is[&f](file: &f [byte], olen: int, want: int, a: int, va: int, b: int, vb: int) -> [] bool {
++    var ok = false;
++    region r {
++        let out = alloc_slice[r](olen, byte_of(238));
++        ok = bdf.table(file, out) == want;
++        var i = 0;
++        while ok && i < olen {
++            var w = 238;
++            if i < want {
++                w = 0;
++                if i == a {
++                    w = va;
++                }
++                if i == b {
++                    w = vb;
++                }
++            }
++            ok = int_of(out[i]) == w;
++            i = i + 1;
++        }
++    }
++    return ok;
++}
++
++// `table(file, out)` must answer `want`, which is under 0, and leave out as it was
++fn refused[&f](file: &f [byte], want: int) -> [] bool {
++    return tab_is(file, 40, want, 0, 0, 0, 0);
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let f = alloc_slice[r](400, byte_of(0));
++        var h = 0;
++        var c = 0;
++        var n = 0;
++        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 8 2 0 0\n");
++        test.assert(tab_is(f[0..h], 195, 192, 0 - 1, 0, 0 - 1, 0));
++        c = put(f, h, "STARTCHAR c\nENCODING 65\nBBX 8 2 0 0\nBITMAP\n");
++        n = put(f, c, "18\nff\nENDCHAR\n");
++        test.assert(tab_is(f[0..n], 195, 192, 66, 24, 67, 255));
++        test.assert(tab_is(f[0..n], 192, 192, 66, 24, 67, 255));
++        test.assert(tab_is(f[0..n], 191, 0 - 8, 0 - 1, 0, 0 - 1, 0));
++        n = put(f, c, "18\nff\nENDCHAR\nSTARTCHAR c\nENCODING 65\nBBX 8 2 0 0\nBITMAP\n00\n");
++        n = put(f, n, "3c junk\nENDCHAR\n");
++        test.assert(tab_is(f[0..n], 195, 192, 67, 60, 0 - 1, 0));
++        n = put(f, c, "18\nENDCHAR\n");
++        test.assert(refused(f[0..n], 0 - 7));
++        n = put(f, c, "18\nff\n00\nENDCHAR\n");
++        test.assert(refused(f[0..n], 0 - 7));
++        n = put(f, c, "18\nfg\nENDCHAR\n");
++        test.assert(refused(f[0..n], 0 - 7));
++        n = put(f, c, "18\nENDFONT\n");
++        test.assert(refused(f[0..n], 0 - 7));
++        n = put(f, c, "18\nff\n");
++        test.assert(refused(f[0..n], 0 - 6));
++        n = put(f, h, "STARTCHAR c\nENCODING 127\nBBX 8 2 0 0\nBITMAP\n01\n80\nENDCHAR\n");
++        n = put(f, n, "ENDFONT\nSTARTCHAR\n");
++        test.assert(tab_is(f[0..n], 195, 192, 190, 1, 191, 128));
++        n = put(f, h, "STARTCHAR c\nENCODING 128\nBITMAP\nzz\nENDCHAR\nSTARTCHAR c\n");
++        n = put(f, n, "ENCODING 65\nBBX 8 2 0 0 9\nBITMAP\n0A\n0b\nENDCHAR\n");
++        test.assert(tab_is(f[0..n], 195, 192, 66, 10, 67, 11));
++        n = put(f, h, "FONTBOUNDINGBOX 8 2 0 0\n");
++        test.assert(refused(f[0..n], 0 - 2));
++        n = put(f, h, "STARTCHAR c\nENCODING x\n");
++        test.assert(refused(f[0..n], 0 - 4));
++        n = put(f, h, "STARTCHAR c\nENCODING 200\nBBX 8 2 0\n");
++        test.assert(refused(f[0..n], 0 - 4));
++        n = put(f, h, "STARTCHAR c\nBBX 8 2 0 0\nBITMAP\n");
++        test.assert(refused(f[0..n], 0 - 4));
++        n = put(f, h, "STARTCHAR c\nENCODING 65\nBITMAP\n18\nff\nENDCHAR\n");
++        test.assert(refused(f[0..n], 0 - 5));
++        n = put(f, h, "STARTCHAR c\nENCODING 65\nBBX 8 3 0 0\nBITMAP\n18\nff\nENDCHAR\n");
++        test.assert(refused(f[0..n], 0 - 5));
++        n = put(f, h, "STARTCHAR c\nSTARTCHAR d\n");
++        test.assert(refused(f[0..n], 0 - 6));
++        n = put(f, h, "STARTCHAR c\nENCODING 200\nBITMAP\nENDFONT\n");
++        test.assert(refused(f[0..n], 0 - 6));
++        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 12 1 0 0\n");
++        n = put(f, h, "STARTCHAR c\nENCODING 33\nBBX 12 1 0 0\nBITMAP\nFACE\nENDCHAR\n");
++        test.assert(tab_is(f[0..n], 195, 192, 2, 250, 3, 206));
++        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 8 x 0 0\n");
++        n = put(f, h, "STARTCHAR c\nENCODING 65\nBBX 8 2 0 0\nBITMAP\n18\nff\nENDCHAR\n");
++        test.assert(refused(f[0..n], 0 - 2));
++        h = put(f, 0, "");
++        test.assert(refused(f[0..h], 0 - 1));
++    }
++    return 0;
++}
++
++fn test_cases_beyond_the_examples() -> [] int {
++    region r {
++        let f = alloc_slice[r](400, byte_of(0));
++        var h = 0;
++        var n = 0;
++        // a file with a cell and no character is accepted, and its table is all 0
++        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 8 2 0 0\n");
++        n = put(f, h, "ENDFONT\n");
++        test.assert(tab_is(f[0..n], 195, 192, 0 - 1, 0, 0 - 1, 0));
++        // code 31 is not judged for size, and its rows are not written
++        n = put(f, h, "STARTCHAR c\nENCODING 31\nBBX 7 7 0 0\nBITMAP\n18\nff\nENDCHAR\nENDFONT\n");
++        test.assert(tab_is(f[0..n], 195, 192, 0 - 1, 0, 0 - 1, 0));
++        // ENCODING may carry more words, and ENDFONT with a word after it still ends the reading
++        n = put(f, h, "STARTCHAR c\nENCODING 65 66\nBBX 8 2 0 0 9\nBITMAP\n18\nff\nENDCHAR\nENDFONT x\n");
++        test.assert(tab_is(f[0..n], 195, 192, 66, 24, 67, 255));
++    }
++    return 0;
++}
++
++fn test_examples_from_the_request_ends_here() -> [] int {
++    return 0;
++}

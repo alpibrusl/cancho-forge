@@ -599,3 +599,31 @@ open (a table that can be replaced).
 the screen's own design fault (a queue the kernel could not hold) was found only there. That the facts are
 right beyond what the judge's second implementation shares with them. One feature, one run. The agents run on
 the session's model, the builder on `claude-haiku-5-5`; the cost of the first is reported, not priced.
+
+## 17. Step 11's second run, read against section 15's rule *(run 2026-12-04; evidence `spike/feature/screen2/run2/`; the reading is the session's)*
+
+**It passes: step 11 is done.** Accepted on the second attempt, held-out test 19 of 19, $0.043.
+
+| attempt | reply | written | of which thinking | seconds | what happened |
+|---|---|---|---|---|---|
+| 1 | 1 | 5,285 tokens | 2,302 | 19 | a test and no `table`: refused by the tool's gate (`tests-failed`, the test calls a function that is not there) |
+| 2 | 1 | 32,000 | 27,616 | 131 | cut off at the limit |
+| 2 | 2 | 24,750 | 19,564 | 98 | a program of 12,221 characters, accepted |
+
+**The table is the kernel's.** `bdf.table` as built, run on `spleen-8x16.bdf` 2.3.0 whole (156,616 bytes),
+answers 1,536 and writes byte for byte the 1,536 bytes cancho-os draws with today (the table the judge's Python
+reader made; the hex text in cancho-os `src/pi_screen.cho`). Checked by a cancho test the session generated
+from the two files and ran once; it is not committed, because it holds the font.
+
+**What the run says of the two changes: less than was hoped.** The second attempt took 229 seconds, so it would
+have fitted the old wait of 300 as well, and a reply was still cut off at 32,000 tokens with 27,616 of them
+thinking. The step was built because the builder was asked again, not because either change made room. What the
+changes did do is the part that was certain beforehand: a wait that ends would now be called one, and the
+attempt of section 14 (311 seconds) would not have been thrown away.
+
+**What stands after three runs of this step.** For this builder, a function that joins several earlier ones
+and has many ways to refuse costs 20,000 to 28,000 tokens of thinking for about 3,000 of program, whatever the
+request's size (11,457 bytes here) and whatever the first limit. That is the quantity a cut should bound, and
+nothing measures it before the build. Two cheap things are left untried: asking the builder for less effort
+from the first reply (the agent lowers it only after a cut-off), and a limit on thinking apart from the limit
+on the program.
