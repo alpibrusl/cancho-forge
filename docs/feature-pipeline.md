@@ -897,3 +897,37 @@ them against (a step done or not) are in its own file and not in Forge.
 **What comes next.** The steps of a feature as steps of a company: a manifest made from a checked set, so
 that the company runner starts the builds, keeps what became of each step in its journal, and prints the two
 tags above itself.
+
+## 24. The keyboard's driver: a second feature on the same module set *(designed 2026-12-05; the rule fixed here, before a design of the driver, a cut or a request exists)*
+
+The keyboard's pure half is built (sections 18 and 20) and joined to nothing. Since then the USB layer it
+stands on was built by another session (cancho-os PR 171: a device configured, an endpoint opened, reports
+received; a real keyboard's reports read on one Pi 4 once it was asked for the boot protocol). What is left
+is the driver and its join to the console. This run puts that to the pipeline.
+
+**What is different from section 16, and is the thing measured.**
+
+* The driver is mostly machine code, which no held-out test on the host can judge. The Design role is asked
+  to cut it in two: everything the driver *decides*, as pure functions (built by the pipeline as before),
+  and a thin part that only calls the layer below (not built by the pipeline in this run). How much of the
+  driver the Design role manages to put on the pure side is counted: lines of each part when both exist.
+* The set is put to `forge feature check` (section 23) before any build. A set it refuses goes back to the
+  role whose file is refused (the Cut's for the cut, the Specify role's for a request, the judge's for a
+  held-out test), each return counted. Nothing is built until it answers `valid`.
+* The harness is given `FORGE=`, so the check is also the run's first act.
+
+**The rule.** The same as section 16's, with the check added:
+
+1. The set is `valid` by `forge feature check` before the first build, and the number of returns it caused is
+   written down. A set that is never made valid fails the run.
+2. Of the steps of the pure part, at least two thirds are done (accepted, held-out test passed) in the first
+   run, and none is wrong (accepted, held-out test failed). A step unjudged or skipped is neither; it is not
+   done.
+3. One run, a ceiling of 1 USD for the builder, `FRESH=1`, the bound of 12,000 bytes, the operator's builder
+   (`claude-haiku-5-5`) and its first output limit as they are.
+4. As before: the session changes no file of any stage's agent; a fault goes back to the agent whose file it
+   is, counted; the stages' tokens and minutes are written down; every reading is the session's.
+
+**Not claimed by this run, whatever it gives.** That the keyboard works: the thin part is written and joined
+after it, by the session, and is shown in QEMU and then on the board, and that is said apart. A second
+measurement, whether the builder can write the thin part with QEMU as its judge, is not designed here.
