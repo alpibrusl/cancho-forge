@@ -1752,3 +1752,79 @@ the bound stops it. The bound did its work (0.14 USD, not more). A word a stage 
 "this is not a question for a stage" would stop at the first start; it is not designed here.
 
 Of this run's 1.00 USD, 0.21 is spent; a fourth run, the rule as it is, may spend what is left.
+
+## 39. The cameras' three stages on cancho's agent, read against section 38's rule *(run 2026-12-05; evidence `spike/feature/webcam/run4` to `run7`; the reading is the session's)*
+
+**It fails the rule on points 5 and 6 and holds on the other five.** Fourth run, after one start that
+reached no model and two runs Forge refused (section 38).
+
+| | run 5 | run 6 | run 7 |
+|---|---|---|---|
+| Forge's end | `stage-silent` | `returns-exhausted` | `finished` |
+| cause | the Design role did not say how to answer | no directory to write into | |
+| starts | 4 | 14 | 10 |
+| questions sent back | 1 | 6 | 3, all answered |
+| cost by the program | 0.065 USD | 0.141 USD | 0.166 USD |
+| time | 4 min | 6 min | 8 min |
+
+All of them: 0.37 of the 1.00 USD.
+
+1. *The loop and the agent:* held. Every start was `agent-cancho.sh`; the session started the script
+   once and changed nothing under the run directory.
+2. *Forge's end:* `finished`. Design in one start; Cut; Specify asked Design (two readings of when a
+   picture is lost), Design answered `changed: yes`, so Cut ran again; Specify asked Design and Cut
+   together (which numbers a refusal of the layer below passes up), both answered `changed: yes`, Cut
+   ran a third time and Specify handed on. Three of the six returns.
+3. *The Design checker:* nine of nine `ok`. 9 host items, 6 machine, 6 decisions, marked as the role
+   shows; 22 places, all real; the cameras' 1,155 bytes against the layer's 1,024 drawn, as a seam the
+   layer must change and as the first machine item.
+4. *The set's checker, but its last line:* eleven of eleven `ok`. Nine steps in four modules
+   (`uvc_desc`, `uvc_plan`, `uvc_probe`, `uvc_frame`), requests of 1,774 to 4,936 bytes, twelve
+   functions, each in a stub.
+5. *The stubs compiled:* **no**, for two causes. (a) Every stub begins `edition 14;`, because the role
+   said to take the edition line of `src/usb_cfg.cho`, and that file is the one of this checkout that
+   says 14; no compiler on this machine knows an edition after 12. The role's pointer was the
+   session's. (b) With that line set to 12 in a copy, the compiler stops at `src/uvc_frame.cho:9`: a
+   region named in a parameter (`&!out`) and not in the function's list. The same form is in two
+   requests' signature blocks (05, 09). This is what the section said beforehand: a stage that writes
+   code and cannot run the compiler leaves code that does not compile.
+6. *Three requests read against the design (01, 05, 09):* **one of three fails.**
+   * 01 holds in its rules. One of its test vectors contradicts them: "a first descriptor of length 0
+     answers -5", where its own check 2 answers -8 for that input. The design's test says the same
+     wrong thing; the request copied it.
+   * 05 **states a rule the design does not give and that is wrong on its face**: a compressed
+     candidate "fits when the alternate's cost times 8,000 is at least the budget", so a larger
+     alternate fits a smaller budget. The design says a compressed picture's size is not known before
+     the camera is asked and is carried as "to be probed"; it gives no rule of fit for it, and Specify
+     made one up and wrote in its notes "taken as written". The design is itself not whole here: its
+     budget is "bytes a microframe" in the item's input and 19,200,000 "bytes a second" in its test.
+   * 09 holds to the design, step for step. What it inherits is the design's: after a picture is
+     dropped (damage, or over its room) the next payload of the same picture opens a new one, so the
+     tail of a dropped picture is delivered at its end as a whole picture; and a payload with no data
+     and the end mark delivers nothing. Both follow the design's words.
+7. *Spending:* 0.37 USD, no start made that could pass the bound.
+
+**What the four runs showed.**
+* *The three stages run on cancho's agent, with returns.* Thirty starts in all, every one a cancho
+  program reaching the model and cancho tools reading and writing; questions were asked, answered
+  with a change, and the stages between ran again, as on the other vendor's agent in section 32.
+  The finished run: 106 answers of the model, 8 minutes, 0.17 USD.
+* *Two of three refusals were the session's set-up, and Forge named each in minutes for cents.* A role
+  with no word on answering; a directory not made. The third (section 36's) was the agent's setting.
+  None was the model's reach.
+* *The questions were the right ones, and the answers show the limit.* Cut asked for the class's
+  bytes where the design had only memory; Specify asked which of two readings of "lost" was meant.
+  But a design that had the layer's own numbers wrong in a test, and a budget in two units, was not
+  asked about: a small model asks when it cannot go on, not when what it was given is wrong.
+* *A stage has nobody to tell of a fault that is the operator's* (section 38, the third run).
+* *What a reviewer would be for is here.* The made-up rule of fit in 05, the dropped picture's tail,
+  the wrong vector in 01: each was found by reading three requests with the design open, in a
+  quarter of an hour. Section 33's reviewer read the Judge's tests; nothing reads the requests.
+
+**What is not shown.** A Judge or a build of these requests: nobody knows whether a small model builds
+them. The numbers of the class against the USB-IF document. A second provider. Anything on a camera.
+
+**What follows, in order of what it would buy.** (1) The `run` tool for a stage, with the compiler in
+its directory: Specify compiles its stubs, and the Judge can run. (2) A review of the requests against
+the design before the Judge, on the larger model, as section 33 did for the tests. (3) A word by which
+a stage says "not a question for a stage". (4) The design's two faults above sent back to Design.
