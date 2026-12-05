@@ -1,0 +1,69 @@
+edition 9;
+module forge.product_cmd;
+
+import std.buffer;
+import forge.company_cmd;
+import forge.journal_io;
+import forge.product_siblings;
+import forge.task;
+
+// `forge product issue <product-dir> <sibling>` (docs/product-folder.md, section 3): may an issue be opened in a sibling
+// repository for this product's work. It reads `<product-dir>/forge/siblings.tsv` and nothing else, opens nothing and writes
+// nothing. Printed, exit 0: `draft <owner>/<name>` (write the issue as a file; it waits for the owner's word) or
+// `open <owner>/<name>`. Exit 1, a line `refusal: <tag>`: siblings-missing (no such file, or over 4,096 bytes), siblings-invalid,
+// sibling-unknown (the name is on no line: the product has no business there), sibling-issues-closed (its line says `none`).
+// Exit 2: bad usage, or a directory that is not an ok path (`refusal: path-invalid`).
+pub fn issue_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), file_read, io_write] int {
+    if arg_count(args) != 5 || len(arg(args, 4)) == 0 {
+        return 2;
+    }
+    let dir = arg(args, 3);
+    if journal_io.path_ok(fs, dir) == false {
+        company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+        return 2;
+    }
+    let path = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), dir), "/forge/siblings.tsv");
+    var status = 1;
+    borrow path as &pb in {
+        if journal_io.exists(fs, buffer.bytes(pb)) == false {
+            company_cmd.refuse(io, product_siblings.rule_name(product_siblings.siblings_missing()));
+        } else {
+            let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(pb), product_siblings.max_bytes());
+            borrow got as &gb in {
+                if e != 0 {
+                    company_cmd.refuse(io, product_siblings.rule_name(product_siblings.siblings_missing()));
+                } else {
+                    let text = buffer.bytes(gb);
+                    let out = box_slice(heap, 3, 0);
+                    var out_w = out;
+                    borrow mut out_w as &!ow in {
+                        let o = contents(ow);
+                        let code = product_siblings.find(text, arg(args, 4), o);
+                        if code != 0 {
+                            company_cmd.refuse(io, product_siblings.rule_name(code));
+                        } else if o[0] == 0 {
+                            company_cmd.refuse(io, product_siblings.rule_name(product_siblings.sibling_issues_closed()));
+                        } else {
+                            var said = buffer.empty(heap, 96);
+                            if o[0] == 1 {
+                                said = buffer.append(heap, said, "draft ");
+                            } else {
+                                said = buffer.append(heap, said, "open ");
+                            }
+                            said = buffer.push(heap, buffer.append(heap, said, text[o[1]..o[2]]), byte_of(10));
+                            borrow said as &sb in {
+                                buffer.write(io, sb);
+                            }
+                            buffer.drop(heap, said);
+                            status = 0;
+                        }
+                    }
+                    unbox_slice(heap, out_w);
+                }
+            }
+            buffer.drop(heap, got);
+        }
+    }
+    buffer.drop(heap, path);
+    return status;
+}

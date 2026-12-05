@@ -1,0 +1,109 @@
+edition 9;
+
+import std.bytes;
+import std.test;
+import forge.product_siblings;
+
+// Unit tests for src/product_siblings.cho (docs/product-folder.md section 3): the answer for each word, and each refusal the
+// pure part can give. Run with `cancho test`.
+
+fn file() -> [] &static [byte] {
+    return "compiler\tacme/lang\tneeds\tdraft\ntools\tacme/tools.kit\tbeside\topen\nrobot\tacme/robot_arm\tfeeds\tnone\n";
+}
+
+// code * 1000 + the issues word * 100 + the length of the repository's name; the code alone for a refusal.
+fn ask[&t, &n](text: &t [byte], name: &n [byte]) -> [] int {
+    var r = 0 - 1;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        let code = product_siblings.find(text, name, out);
+        r = code * 1000 + out[0] * 100 + (out[2] - out[1]);
+    }
+    return r;
+}
+
+fn test_the_codes_have_their_tags() -> [] int {
+    test.assert(bytes.equal(product_siblings.rule_name(product_siblings.siblings_missing()), "siblings-missing"));
+    test.assert(bytes.equal(product_siblings.rule_name(product_siblings.siblings_invalid()), "siblings-invalid"));
+    test.assert(bytes.equal(product_siblings.rule_name(product_siblings.sibling_unknown()), "sibling-unknown"));
+    test.assert(bytes.equal(product_siblings.rule_name(product_siblings.sibling_issues_closed()), "sibling-issues-closed"));
+    return 0;
+}
+
+fn test_each_word_is_answered_with_the_repository() -> [] int {
+    test.assert(ask(file(), "compiler") == 100 + 9);
+    test.assert(ask(file(), "tools") == 200 + 14);
+    test.assert(ask(file(), "robot") == 0 + 14);
+    region g {
+        let out = alloc_slice[g](3, 0);
+        test.assert(product_siblings.find(file(), "tools", out) == 0);
+        test.assert(bytes.equal(file()[out[1]..out[2]], "acme/tools.kit"));
+    }
+    return 0;
+}
+
+fn test_a_name_on_no_line_is_sibling_unknown() -> [] int {
+    test.assert(ask(file(), "other") == 3000);
+    // a part of a name is not the name
+    test.assert(ask(file(), "tool") == 3000);
+    test.assert(ask("", "compiler") == 3000);
+    return 0;
+}
+
+fn test_the_whole_file_is_judged_with_no_name() -> [] int {
+    test.assert(ask(file(), "") == 0);
+    test.assert(ask("", "") == 0);
+    return 0;
+}
+
+fn test_a_file_that_is_not_one_is_siblings_invalid() -> [] int {
+    // a last line with no line feed
+    test.assert(ask("a\tb/c\tneeds\tdraft", "a") == 2000);
+    // three parts, five parts
+    test.assert(ask("a\tb/c\tneeds\n", "a") == 2000);
+    test.assert(ask("a\tb/c\tneeds\tdraft\tx\n", "a") == 2000);
+    // a name that is not one, an empty name
+    test.assert(ask("A\tb/c\tneeds\tdraft\n", "") == 2000);
+    test.assert(ask("\tb/c\tneeds\tdraft\n", "") == 2000);
+    // a repository with no owner, with two slashes, with a byte that is not allowed
+    test.assert(ask("a\tc\tneeds\tdraft\n", "a") == 2000);
+    test.assert(ask("a\t/c\tneeds\tdraft\n", "a") == 2000);
+    test.assert(ask("a\tb/c/d\tneeds\tdraft\n", "a") == 2000);
+    test.assert(ask("a\tb/c d\tneeds\tdraft\n", "a") == 2000);
+    // a relation and an issues word that are not ones
+    test.assert(ask("a\tb/c\tuses\tdraft\n", "a") == 2000);
+    test.assert(ask("a\tb/c\tneeds\tyes\n", "a") == 2000);
+    // a name twice
+    test.assert(ask("a\tb/c\tneeds\tdraft\na\tb/d\tneeds\tnone\n", "a") == 2000);
+    // an empty line; a wrong line after the one asked for
+    test.assert(ask("a\tb/c\tneeds\tdraft\n\n", "a") == 2000);
+    test.assert(ask("a\tb/c\tneeds\tdraft\nb\n", "a") == 2000);
+    return 0;
+}
+
+fn test_nothing_too_large_or_too_short_traps() -> [] int {
+    region g {
+        let short = alloc_slice[g](2, 0);
+        test.assert(product_siblings.find(file(), "tools", short) == 2);
+        // thirty-three lines
+        let big = alloc_slice[g](33 * 14, byte_of(0));
+        var i = 0;
+        while i < 33 {
+            let line = "aa\tb/c\tneeds\tno";
+            var k = 0;
+            while k < 14 {
+                big[i * 14 + k] = line[k];
+                k = k + 1;
+            }
+            big[i * 14] = byte_of(97 + i / 26);
+            big[i * 14 + 1] = byte_of(97 + i % 26);
+            big[i * 14 + 13] = byte_of(10);
+            i = i + 1;
+        }
+        test.assert(ask(big, "") == 2000);
+        // over 4,096 bytes
+        let huge = alloc_slice[g](4097, byte_of(10));
+        test.assert(ask(huge, "") == 2000);
+    }
+    return 0;
+}
