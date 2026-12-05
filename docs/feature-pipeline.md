@@ -2584,3 +2584,16 @@ run only; its result is reported whichever way it goes, and section 57's result 
 What either result says: one more draw of the same builder on the same request. A pass says the miss was not
 certain; a fail on the same rule says the request's list invites it; a fail elsewhere says the builder is
 unsteady on this step.
+
+**The run** *(2026-12-05; evidence `spike/feature/webcam/build3/run1`; the reading is the session's)*: step 14
+`accepted` on the first attempt and its held-out test passed **101 of 101**, for **$0.010322** (under the $0.10
+ceiling). **By the rule above it passes.** The part A it missed in section 57 is there: a new FID on a delivered
+picture lets it go. One thing outside the test: the request says "one function added", and the builder added
+`decide` and a private helper `drop_held` (word 3 + 1, word 4 = the reason, word 0 = 0), used for every drop.
+Nothing already in the file changed. Forge accepted it, the held-out test does not look at what else is in the
+file, and the rule fixed above does not count functions, so this is reported, not counted against the run.
+
+So section 57's miss was not certain: one draw of two left the rule out. With section 57's steps 06, 09, 12 and
+13, every step of section 56's set has now passed its held-out test, across two runs, not in one (section 57's
+result stays four of five). The camera's pure path, apart from step 07, is built: $0.069 + $0.037 + $0.010 =
+$0.116 for thirteen steps.
