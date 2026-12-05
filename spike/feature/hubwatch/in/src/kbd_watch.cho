@@ -1,0 +1,164 @@
+edition 12;
+
+module kbd_watch;
+
+// kbd_watch.cho -- the watch of a USB keyboard that can be pulled out and put back (keyboard watch step 01).
+//
+// The module keeps its state in a block of 8 words of a slice of numbers `w` the caller owns, beginning at `at`
+// (word i is w[at + i]). It never touches a device and calls no other module. Nothing here traps on any input:
+// every function asks `inside` first and touches no word when the block is not inside the slice.
+//
+// words: 0 the millisecond of the last watch (-1 none yet); 1 the period in milliseconds (250); 2 1 when a number
+// of the layer's was taken as the base; 3 the layer's number last seen; 4 the number the last look was made at;
+// 5 looks asked for; 6 renews the layer answered with 0 or more; 7 why: the layer's last answer below 0 (0 none).
+
+// The one judge of the block's place: true exactly when at >= 0 and at <= len(w) - 8.
+fn inside[&w](w: &w [int], at: int) -> [] bool {
+    return at >= 0 && at <= len(w) - 8;
+}
+
+// The number of words in the block.
+pub fn room() -> [] int {
+    return 8;
+}
+
+// begin(w, at): starts the block. Answers -1 when the block is not inside w (nothing written), otherwise 0, with
+// words 0 to 7 set to -1, 250, 0, 0, 0, 0, 0, 0.
+pub fn begin[&w](w: &!w [int], at: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    w[at] = 0 - 1;
+    w[at + 1] = 250;
+    w[at + 2] = 0;
+    w[at + 3] = 0;
+    w[at + 4] = 0;
+    w[at + 5] = 0;
+    w[at + 6] = 0;
+    w[at + 7] = 0;
+    return 0;
+}
+
+// word(w, at, i): the word i of the block at `at`. Answers 0 when the block is not inside w, or i is not 0 to 7.
+// It writes nothing.
+pub fn word[&w](w: &w [int], at: int, i: int) -> [] int {
+    if !inside(w, at) || i < 0 || i > 7 {
+        return 0;
+    }
+    return w[at + i];
+}
+
+pub fn fresh[&w](w: &!w [int], at: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    w[at] = 0 - 1;
+    w[at + 2] = 0;
+    w[at + 3] = 0;
+    w[at + 4] = 0;
+    w[at + 7] = 0;
+    return 0;
+}
+
+pub fn period[&w](w: &!w [int], at: int, ms: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    if ms < 10 || ms > 60000 {
+        return 0 - 2;
+    }
+    w[at + 1] = ms;
+    return 0;
+}
+
+pub fn tick[&w](w: &!w [int], at: int, state: int, now: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    if state < 1 || state > 6 {
+        return 0;
+    }
+    if now < 0 || now > 4611686018427387904 {
+        return 0;
+    }
+    var p = w[at + 1];
+    if p < 10 || p > 60000 {
+        p = 250;
+    }
+    let last = w[at];
+    var fire = false;
+    if last < 0 {
+        fire = true;
+    } else if last > now {
+        fire = true;
+    } else if now - last >= p {
+        fire = true;
+    }
+    if fire {
+        w[at] = now;
+        return 1;
+    }
+    return 0;
+}
+
+pub fn saw[&w](w: &!w [int], at: int, n: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    if n < 0 {
+        w[at + 7] = n;
+        return 0;
+    }
+    if w[at + 2] != 1 {
+        w[at + 2] = 1;
+        w[at + 3] = n;
+        w[at + 4] = n;
+        return 0;
+    }
+    if n == w[at + 3] {
+        return 0;
+    }
+    w[at + 3] = n;
+    return 1;
+}
+
+fn more(v: int) -> [] int {
+    if v < 1000000000 {
+        return v + 1;
+    }
+    return v;
+}
+
+pub fn renewed[&w](w: &!w [int], at: int, r: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    if r < 0 {
+        w[at + 7] = r;
+        return 0;
+    }
+    w[at + 7] = 0;
+    w[at + 6] = more(w[at + 6]);
+    return 1;
+}
+
+pub fn verdict[&w](w: &!w [int], at: int, state: int) -> [] int {
+    if !inside(w, at) {
+        return 0 - 1;
+    }
+    if w[at + 2] != 1 {
+        return 0;
+    }
+    if w[at + 3] == w[at + 4] {
+        return 0;
+    }
+    if state == 1 || state == 6 {
+        w[at + 4] = w[at + 3];
+        w[at + 5] = more(w[at + 5]);
+        if state == 1 {
+            return 1;
+        }
+        return 2;
+    }
+    return 0;
+}

@@ -1174,3 +1174,36 @@ Built: `kbd_watch.cho` 164 lines, `usb_port.cho` 98.
 whole: an operator's decision (which agent, at whose cost). (2) A return on real work: a feature whose
 design is known to leave a gap, to see the ask carried and counted. (3) The way back from the check and
 from the build to a stage. (4) The machine part as steps with a judge that is a run in QEMU.
+
+## 29. The fifth example: hubs asked, with a script starting every stage *(designed 2026-12-05; the rule fixed here, before the design, the cut or the requests exist)*
+
+Section 28's first "next": an agent a script can start. The owner's answer: the command-line Claude on the
+key cancho-code's builder uses (it is not signed in on this machine for a subscription).
+`spike/feature/agent-claude.sh` is that agent command: headless, started in the run's directory on one
+order, the key read through a settings file by path, a bound on what one start may spend, and only these
+tools: reading and writing files, python3, mkdir, cp, ls, the compiler and the forge binary. It may read
+the checkout and the patterns and write only under the run's directory and a scratch place.
+
+**The feature.** "cancho-os notices that a device behind a USB hub has gone or come, without a person
+asking": decision D4 of section 28's design, taken as recommended (`spike/feature/hubwatch/in/brief.md`).
+It stands on section 28's design and its two built modules, which are handed in as files and are the seed
+of the build. The flow and the four role files are section 27's, unchanged, though they name the keyboard's
+files as patterns: whether roles written for one feature serve the next is part of what is seen.
+
+**Two things change at once, and the reading must not pull them apart.** The loop is a script, and the
+stages' model is a smaller one (`claude-sonnet-5-5`; sections 16 to 28 used the session's large model). A
+worse result than section 28's could be either.
+
+**The rule.**
+
+1. **The loop passes** when one start of `stages.sh` ends by itself, with `finished` or with a refusal of
+   Forge's own (`returns=4`), and the session did nothing between its start and its end: no file written
+   under the run's directory, no agent started, no message. A script that stops for any other reason (the
+   agent could not be started, a tool refused, a bound on spending met) fails this part, and what stopped it
+   is the finding.
+2. **The set** and 3. **the build**: as section 27's parts 2 and 3, on the seed of section 28's build.
+4. Counted: returns, and who asked whom; stages run again; for each start its tokens, its cost as the agent
+   reports it, and minutes; any tool the agent was refused.
+
+Bound on spending: 1.50 USD a start. No bound on the whole but that and the bound on returns: at most
+4 stages, 4 answers and the runs again they cause.
