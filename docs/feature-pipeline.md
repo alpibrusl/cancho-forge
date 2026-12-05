@@ -1542,3 +1542,14 @@ And the agent ends a run on a cut answer where it could say so to the model and 
 The tools have no way to add to the end of a file, so writing a long file in parts means a replace of a
 mark each time; a small model was not asked to. The run is started again in a new directory under the
 same rule and the same bound on money (1.00 USD for the case, of which 0.07 is spent).
+
+**A second run, failed the same way, and the cause (2026-12-05).** With 32,000 tokens an answer both
+starts ended `cut-off` again (0.15 USD, 17 minutes). The conversation the agent keeps showed why. In one
+answer the model spent 19,489 tokens and what came out was a call of 69 bytes (a write naming the brief
+as its content file, which the tool refused); in the last it spent all 32,000 and nothing came out. The
+tokens went on thinking: this model thinks unless told not to, the agent passes thinking over (it is not
+sent back), and the model was composing the whole document there before writing it. The first run's
+reading above ("writing the whole document as the argument of one call") was a guess and was wrong; it is
+left as written. Mended in cancho-agent (the thinking is the operator's word; this command says
+`disabled`), and the agent command's system text now says where a file's text goes in a write. A third
+run, new directory, same rule; 0.22 USD of the case's 1.00 is spent.
