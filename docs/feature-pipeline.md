@@ -2513,3 +2513,59 @@ already in their files). The judge is an agent of the session, briefed as in sec
 What a pass does not say: that the rules are right for a real camera's stream (nothing here ran on one), or
 that the stages would have reached them. The requests were written by the session, which had read the vet's
 four rounds of faults.
+
+## 57. Section 56's run: four of five; the run fails *(run 2026-12-05; evidence `spike/feature/webcam/build2`; the reading is the session's)*
+
+**The judge** (an agent of the session) wrote the five held-out tests (`build2/proofs/*.cho.txt`) from its own
+oracle (`oracle.py`) and checked them against its own reference and its mutants (`mutate.py`): every named
+wrong reading failed (103 of 103), and of 504 mechanical mutants two survived, both changing nothing that is
+read. One gap it found in its own test 14 (a block of four words inside `s` taken as five) it closed before the
+run. `forge feature check` said `valid: 5 steps` (run again by the session); the requests are byte-for-byte
+section 56's.
+
+**The owner's bound** was $0.50, and the builder's ceiling was set to it. The run spent **$0.037010**.
+
+| step | build | attempts | held-out test | USD |
+|---|---|---|---|---|
+| 06 `one_camera` | accepted | 1 | pass (28 of 28) | 0.004049 |
+| 09 `probe_read` | accepted | 3 | pass (17 of 17) | 0.017631 |
+| 12 `append` | accepted | 1 | pass (18 of 18) | 0.004278 |
+| 13 `whole` | accepted | 1 | pass (33 of 33) | 0.003524 |
+| 14 `decide` | accepted | 1 | **fail (55 of 101)** | 0.007528 |
+
+**By rule 2 the run fails**: four of five. Rules 1 and 3 held. Step 09's first two attempts were refused
+`tests-failed` by the builder's own tests; the third passed.
+
+**Step 14's fault: one rule left out.** Part A says a new FID on a delivered picture lets it go (word 0 = 0).
+The built `decide` handles building and damaged in part A and not delivered, so after the first picture is
+delivered every later payload is answered -12 (a repeat) whatever its FID: the camera's second picture never
+starts. The request's first example shows the opposite ("FID 1 no EOF: -10, a new picture"). **The session
+checked that this is the only fault**: with the one missing branch added (`run1/14.session-one-rule.diff`,
+three lines, in a copy, not the run's output) the held-out test passes 101 of 101 (`run1/14.session-one-rule.out`).
+That diff is the session's diagnosis; the run's result stays four of five.
+
+**The judge's unclear points, and what the built code does there** (rule 4):
+- **06**, a format or frame index under 1 is not passed over: the code does not pass it over (asserted; passes).
+  Examples 3 and 4 leave numbers out: every value the oracle tried agrees.
+- **09**, pairs of `list` after the first `nl` are not read; an asked interval over 2^32-1, or indices outside a
+  byte, never match: the code does both (asserted; passes).
+- **12**, word 0 is not judged by `append`, and no room sets word 0 to 2 whatever it was: the code does both.
+- **13**, the order of its two refusals is not stated (the test takes either): the code answers -1 first (block
+  outside `s`), then -2. A word 0 outside 0 to 3 is judged by size: so does the code.
+- **14**, example bullet 4 read as one run disagrees with the rules (-15 is only right on a fresh block; on the
+  same block the rules say -12). The code follows the rules, not the example. Part B adds nothing after part A
+  has dropped or let go; word 1 outside 0 and 1 is not refused; words 3 and 4 may hold anything; word 2 is not
+  reset by a drop: with the one missing rule added the code does all of these (the test asserts them and
+  passes); without it, the tests that need a second picture fail before they reach them.
+- Values whose arithmetic overflows 64 bits are not asserted anywhere (the compiler traps on overflow).
+
+**What this says.** The builder followed every rule of the five requests but one, on the first attempt for four
+of them, for under four cents. Settling H5 and H8 as clean rules was what made the steps buildable: the same
+steps under revision 4's rules were never `valid`. The one fault is a dropped bullet in a list of four, which
+the request's own example contradicts; the builder's own tests did not cover a second picture. A second build
+of step 14 alone, with its request unchanged, would say whether this was chance; that is not run here.
+
+**What it does not say:** the same as section 56: nothing here ran on a real camera's stream. That work is now
+tracked on the board side in alpibrusl/cancho-os#194 (#195 the design of isochronous IN and the cut between
+Forge and the board, #196 to #199 the camera on the Pi 4 up to the first picture). Forge's next camera steps,
+the pure pieces of isochronous transfers, are cut from #195's design.
