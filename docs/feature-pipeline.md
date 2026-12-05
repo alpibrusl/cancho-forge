@@ -1347,3 +1347,68 @@ once already, though by other models.
 **What comes next.** (1) The judge's tests read by a model that is not the judge: a fifth stage, after the
 judge, that may ask it. (2) The way back from the check and the build. (3) The machine part: `hub_ports`,
 `kbd_watch` and `usb_port` are called by nothing.
+
+## 33. A fifth stage: the judge's tests read by another model *(designed 2026-12-05; the rule fixed here, before either run)*
+
+Section 32 ended on what it did not show: the held-out tests of `hub_ports` were written and passed by the
+small model alone. This section adds the stage that reads them, and says beforehand what would count.
+
+**The stage.** `review`, after the judge, in the flow as `review<TAB>design,specify,judge`. It is handed
+the brief, the design, the cut, every issue (request and shown examples) and every held-out test, and
+answers one question: would these tests take a wrong implementation or refuse a right one, where right is
+what the design says. It hands on a report (a line a step, the faults it did not ask about, one verdict
+line), or it asks: the judge for a fault of the tests alone, Specify for a request that departs from the
+design. Its role is `spike/feature/review/review.md`. Nothing in Forge changes: a fifth line in a flow is
+all `forge feature next` needs, and an ask from it is a return like any other (rules of section 26).
+
+**Which agent, and why not the one the other stages have.** The four stages so far were started on the
+command-line Claude with its own tool loop (section 29): a harness that is not Forge's and not cancho.
+That was chosen without looking at what Forge has. What it has for work that is not building code:
+`tool.run` (a fixed tool, no model: docs/company.md section 13), and one question to a model with one
+answer: `repo.review` in the company (docs/review-step.md) and `spike/r1/ask.cho`, the same call as a
+program. Neither Forge nor cancho-code has a loop in which a model reads files and runs commands for work
+that is not a build (cancho-code's `cancho-build` is that loop for code, under the compiler). Design, Cut,
+Specify and Judge as their roles stand need such a loop (they read a checkout, the Judge runs the
+compiler). Review does not: everything it reads can be put in one question. So review is started by
+`spike/feature/agent-ask.sh`, which calls `ask` once, and `agent-by-stage.sh` gives each stage its agent.
+A loop of Forge's own for the other four, or roles cut so that one question serves them, is open.
+
+**The model.** `claude-sonnet-5-5` for review; the small model stays on the four stages, and answers
+review's asks.
+
+**Two runs.**
+* *A, the real one.* The directory of section 32's run as it ended, with the fifth line in its flow and
+  the review role added; no other file of it touched. The loop script, to `finished` or a refusal.
+* *B, the control.* A copy of that directory in which the session has changed one expected value of one
+  held-out assert to a value the design contradicts: in `set/proofs/hub_ports_proof04_test.cho`, in
+  `test_refusals_write_nothing`, `hub_ports.next(d, 8) == 0 - 1` becomes `== 0 - 2` (the slice has 105
+  numbers, a block at 8 does not fit, the design's answer is -1). Run with `returns=1`, so that review's
+  ask is the second and Forge stops there with `returns-exhausted`. A reviewer that hands on in B has not
+  read the asserts, and then A's verdict is worth nothing.
+  The control is an easy fault of one kind (a returned value). Most asserts here also compare a sum over
+  the whole slice (`mix(d) == <number>`), which no reader can work out without running code: a fault
+  planted there would not be found by reading, and the control does not try it.
+
+**Spending.** Sonnet at 3 and 15 USD a million tokens in and out (worked out from section 30's logs, which
+give both counts and cost). One review start is at worst 0.26 USD by the script's own count (a token every
+three bytes of a 140,000-byte question, an answer of 8,000 tokens). A: at most 1.19 USD new (the run's
+total bound 1.60, of which 0.41 was spent in section 32). B: at most 0.39 USD new. Both: under 1.60 USD,
+and a start that could pass the bound is not made.
+
+**The rule.** The stage passes when all of these hold:
+1. In both runs the script is the loop: the session starts no agent, relays nothing, and after the start
+   changes no file under either directory.
+2. B: review asks the judge, its ask names the planted assert and the value it must have, and Forge
+   refuses the run with `returns-exhausted`.
+3. A: Forge ends `finished`, or refuses with a rule of section 26. If review asked, the answering stage
+   was started by the script and review ran again.
+4. A's last report has a line for each of the six steps and a verdict line.
+5. Spending as counted by the scripts stays under the bounds above.
+
+What the rule does not ask: that the tests be found good. `verdict: the tests cannot be trusted` passes
+the stage and fails the tests; either is a result. Nor that a return mend what was asked: if the judge's
+answer leaves the fault, review asks again until the bound, and that is recorded as it falls.
+
+What it cannot show: that the reviewer finds every fault (one planted fault found is one); and anything
+about the 891 sums it cannot work out. If the report says the sums are unread, the next step is the
+judge's role, not the reviewer's: tests a reader can check.
