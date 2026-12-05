@@ -2569,3 +2569,18 @@ of step 14 alone, with its request unchanged, would say whether this was chance;
 tracked on the board side in alpibrusl/cancho-os#194 (#195 the design of isochronous IN and the cut between
 Forge and the board, #196 to #199 the camera on the Pi 4 up to the first picture). Forge's next camera steps,
 the pure pieces of isochronous transfers, are cut from #195's design.
+
+## 58. Step 14 built again, alone *(designed 2026-12-05, at the owner's word; the rule fixed here, before the run)*
+
+Section 57 left open whether step 14's missing rule was chance. **The set** is step 14 alone (`build3/cut.tsv`),
+its request and its held-out test byte-for-byte section 56's, seeded with section 57's repository as it stood
+after step 13 (commit "step 13", so `append` and `whole` are the ones that passed). `forge feature check`: `valid:
+1 steps`.
+
+**The rule.** The rebuild passes when step 14 ends `accepted` and its held-out test passes, 101 of 101, in one
+run, under a builder's ceiling of $0.10 (inside the owner's $0.50 for section 56, of which $0.463 was left). One
+run only; its result is reported whichever way it goes, and section 57's result stays four of five.
+
+What either result says: one more draw of the same builder on the same request. A pass says the miss was not
+certain; a fail on the same rule says the request's list invites it; a fail elsewhere says the builder is
+unsteady on this step.
