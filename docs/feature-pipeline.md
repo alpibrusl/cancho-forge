@@ -1207,3 +1207,62 @@ worse result than section 28's could be either.
 
 Bound on spending: 1.50 USD a start. No bound on the whole but that and the bound on returns: at most
 4 stages, 4 answers and the runs again they cause.
+
+## 30. Hubs asked, read against section 29's rule *(run 2026-12-05; evidence `spike/feature/hubwatch/`; the reading is the session's)*
+
+**The loop fails its part of the rule, by the bound on spending, and nothing after it was reached.** One
+start of `stages.sh` ran for 40 minutes and ended by itself with Forge's refusal `stage-silent`: the judge
+twice left nothing. The session did nothing between the start and the end. But the rule says a script that
+stops because a bound on spending was met fails, and that is why the judge left nothing: both its starts,
+and both of Design's, ended on the bound of 1.50 USD. There is no set and no build.
+
+| start | Forge's line | how the agent ended | USD | min | tokens | tools refused |
+|---|---|---|---|---|---|---|
+| 1 | `run design.1` | the bound on spending; no output | 1.60 | 7.8 | 653,798 | 4 |
+| 2 | `run design.2` | the bound on spending; an output, cut off after its section 3 | 1.50 | 6.1 | 1,330,626 | 3 |
+| 3 | `run cut.1` | asked Design | 0.20 | 0.6 | 133,695 | 1 |
+| 4 | `answer design cut.1` | answered, `changed: yes` | 1.05 | 4.8 | 880,124 | 2 |
+| 5 | `run cut.2` | handed on: 10 steps | 0.56 | 2.4 | 336,020 | 2 |
+| 6 | `run specify.1` | handed on: 10 requests | 1.42 | 4.8 | 1,672,251 | 10 |
+| 7 | `run judge.1` | the bound on spending; no output | 1.54 | 7.0 | 784,812 | 6 |
+| 8 | `run judge.2` | the bound on spending; no output | 1.53 | 6.3 | 1,615,436 | 11 |
+
+**9.40 USD** as the agent reports it, about 7.4 million tokens (most of them the same text read again each
+turn), on `claude-sonnet-5-5`. Section 28's four stages on the session's large model: 545,000 tokens. The
+two counts are not the same quantity (the session's harness and this agent count a turn's reading
+differently), so no ratio is claimed.
+
+**What the run does show.**
+
+* **A script was the loop, with a real agent, for eight starts.** Every decision was Forge's: which stage,
+  that Design run again after it left nothing, that an ask be answered first, that Cut run again with its
+  answer, that the judge not be started a third time.
+* **A return on real work, and it caught a real fault.** Design's second start was cut off by the bound
+  after it had written a file of 107 lines that stops after section 3. Forge took the file for a hand-on:
+  it cannot know a file is half written. Cut read it, refused to invent the missing rules, and asked. Its
+  ask names the cause, read from the log of Design's start. Design, run to answer, wrote the missing part
+  (323 lines) and said `changed: yes`; Cut ran again and cut ten steps. That is section 26's rules 1 to 3
+  working on work that needed them, once.
+* **`stage-silent` stopped the spending.** Without it the judge would have been started until something
+  else gave.
+
+**What went wrong, and whose it is.**
+
+* *The bound was the session's guess, and too low for Design and the judge on this agent.* The stage that
+  writes most (Design, the judge) met it; Cut and Specify did not.
+* *A stage cut off mid-write hands on a broken file.* The role says "write the `write` file last"; that is
+  no guard against being stopped while writing it. Forge needs the agent's own ending as well as the file:
+  `stages.sh` printed "the agent ended with status 1" and went on. A start that ended in an error should be
+  `none`, whatever files it left. **A fault of section 26's design, found here.**
+* *The agent's tools were too few.* 39 commands were refused across the starts: `cat`, `sed`, `awk`, `wc`,
+  `cd`, a variable set before a command, a shell loop, `mkdir` in a chain. Each cost a turn or more against
+  the bound. The list in `agent-claude.sh` was the session's, written without having watched a stage work.
+* *Two things changed at once* (section 29 said so): nothing here says whether the smaller model would
+  have finished under a higher bound.
+
+**Left by the run, unjudged:** a design of 323 lines for `hub_watch`, a cut of ten steps, ten requests and
+two stubs (`run1/spec`, `stages/`). No test, no set. Nothing built.
+
+**What comes next.** (1) In `stages.sh` and `ran`: an agent's failed ending is told to Forge and is `none`.
+(2) The agent's tools widened to what the stages used. (3) Then the judge alone, on what stands, under a
+bound an owner sets knowing start 7 and 8's cost: each further dollar is the owner's to grant.
