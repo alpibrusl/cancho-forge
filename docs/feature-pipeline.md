@@ -2560,9 +2560,9 @@ That diff is the session's diagnosis; the run's result stays four of five.
 - Values whose arithmetic overflows 64 bits are not asserted anywhere (the compiler traps on overflow).
 
 **What this says.** The builder followed every rule of the five requests but one, on the first attempt for four
-of them, for under four cents. Settling H5 and H8 as clean rules was what made the steps buildable: the same
-steps under revision 4's rules were never `valid`. The one fault is a dropped bullet in a list of four, which
-the request's own example contradicts; the builder's own tests did not cover a second picture. A second build
+of them, for under four cents. These five steps were the ones the Vet stage never accepted under revision 4's
+rules; as the session's rules they built. The one fault is a dropped bullet in a list of four, which the
+request's own example contradicts; whether the builder's own tests reached a second picture was not read. A second build
 of step 14 alone, with its request unchanged, would say whether this was chance; that is not run here.
 
 **What it does not say:** the same as section 56: nothing here ran on a real camera's stream. That work is now
