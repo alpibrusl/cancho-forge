@@ -1891,16 +1891,16 @@ agent counts after an answer, and one answer of the larger model that thinks cos
 | | first start | second start |
 |---|---|---|
 | answers | 9 | 11 |
-| tool calls | 30 (26 reads, 3 of the compiler) | about 35 |
-| tokens out (thinking among them) | 44,400 | 52,900 |
-| tokens written to the cache, read from it | 76,400 and 403,000 | 80,500 and 502,000 |
+| tool calls run (the last answer's were not) | 29 (26 reads, 3 of the compiler) | 28 (25 reads, 3 of the compiler) |
+| tokens out (thinking among them) | 44,400 | 53,100 |
+| tokens written to the cache, read from it | 78,400 and 404,000 | 82,000 and 503,000 |
 | cost | 1.08 USD | 1.25 USD |
-| how it ended | `out-of-budget`, its tenth call (the compiler, on a stub it had rewritten to try) not run | `out-of-budget`, searching the checkout for an edition line |
+| how it ended | `out-of-budget`, its last call (the compiler, on a stub it had rewritten to try) not run | `out-of-budget`, searching the checkout for an edition line |
 
 **What went wrong, in the order it cost.**
 * *The session's reckoning.* Section 40 said a start of Vet is about 0.40 USD. Reading alone was more:
-  the design, nine requests, the notes, the stubs and the two fact files are about 75,000 tokens, written
-  once to the cache (0.28 USD) and read back at every later answer (0.02 USD each), 0.50 USD before a
+  the design, nine requests, the notes, the stubs and the two fact files are about 80,000 tokens, written
+  once to the cache (0.30 USD) and read back at every later answer (0.02 USD each), 0.50 USD before a
   word of judgement. The session reckoned the reading once and forgot the model's thinking.
 * *Thinking that is thrown away.* On "adaptive" the model spent 14,000 to 23,000 tokens in each of its
   last answers (0.21 to 0.35 USD an answer). The agent does not send thinking back, so what it worked
