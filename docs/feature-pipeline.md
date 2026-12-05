@@ -1390,10 +1390,19 @@ review's asks.
   planted there would not be found by reading, and the control does not try it.
 
 **Spending.** Sonnet at 3 and 15 USD a million tokens in and out (worked out from section 30's logs, which
-give both counts and cost). One review start is at worst 0.26 USD by the script's own count (a token every
-three bytes of a 140,000-byte question, an answer of 8,000 tokens). A: at most 1.19 USD new (the run's
-total bound 1.60, of which 0.41 was spent in section 32). B: at most 0.39 USD new. Both: under 1.60 USD,
-and a start that could pass the bound is not made.
+give both counts and cost). *Corrected before any run that counts, 2026-12-05.* This paragraph first said
+a review start costs at worst 0.26 USD, from a token every three bytes of the question and an answer of
+8,000 tokens. Both were wrong, and a first start of the control showed it: the question (153,237 bytes)
+was 74,437 tokens, a token every two bytes; and the 8,000 tokens went on the model's thinking, which
+counts in the bound, so the answer came back empty. That start cost 0.34 USD and left nothing. The script
+also misread the count of tokens in (it took the last number of the line that ends in `input_tokens`),
+so it counted 0.12. Mended: the count is read from its own field, the worst case is a token every two
+bytes, an answer may have 16,000 tokens. A start is now at worst 0.47 USD. B: one start. A: one start,
+and if review asks, the answer (the small model, about 0.15) and one more. With the lost start, all of
+it: under 2.00 USD, and a start that could pass a run's bound is not made (A: 1.50 new; B: 0.47 new).
+An earlier start of B failed before any call: the `ask` binary the session pointed at was an old build
+that ends at once; it was built again from `spike/r1/ask.cho`. Both are the session's faults, and B is
+started again from a new copy.
 
 **The rule.** The stage passes when all of these hold:
 1. In both runs the script is the loop: the session starts no agent, relays nothing, and after the start
