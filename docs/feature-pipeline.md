@@ -2325,3 +2325,63 @@ seed `usb_desc.cho` alone, `FRESH=1`, the bound of 12,000 bytes a request, `forg
 What a pass does not say: that the code runs a camera. These are the pure parts; the machine part
 (isochronous transfers, the control requests on the wire) is not cut yet, and nothing here was tried on the
 board.
+
+## 52. Section 51's run: seven of eight, step 02 wrong *(run 2026-12-05; evidence `spike/feature/webcam/build`; the reading is the session's)*
+
+**The run fails section 51's rule at point 2.** Seven steps ended `accepted` with the held-out test passed. Step
+02 (`video_alternates`) was accepted by the builder's own tests and failed its held-out test: it is wrong. The
+owner's bound for the run was 1.00 USD; the ceiling given to the builder was the rule's 0.50.
+
+| step | function | build | attempts | held-out test | USD |
+|---|---|---|---|---|---|
+| 01 | `packet_split` | accepted | 2 | pass | 0.0053 |
+| 02 | `video_alternates` | accepted | 2 | **fail** (16 of 18) | 0.0418 |
+| 03 | `formats` | accepted | 1 | pass | 0.0171 |
+| 04 | `rate` | accepted | 1 | pass | 0.0027 |
+| 05 | `microframe_bytes` | accepted | 1 | pass | 0.0020 |
+| 08 | `probe_write` | accepted | 4 | pass | 0.0120 |
+| 10 | `next_step` | accepted | 1 | pass | 0.0023 |
+| 11 | `header` | accepted | 1 | pass | 0.0041 |
+
+Against the rule:
+1. **Held.** `forge feature check` answered `valid: 8 steps` on the requests unchanged; no step was left out.
+2. **Not held.** Seven of eight. Step 02's two failed tests are `test_open_cut_short` and
+   `test_nothing_is_read_after_m_is_full`, and both ended in a trap, not in a wrong number: the built function
+   reads a byte outside the slice it was given. Where in the code was not traced. The second test is the judge's
+   case 02-J: the request says the function "writes only what fits and stops there", and the built code walks
+   the whole configuration twice (once to count, once to write), so it meets bytes after the last alternate
+   that fits. The other sixteen tests pass, the bench camera's six alternates among them.
+3. **Held.** 0.087 USD spent of 0.50.
+4. The judge's list is `build/judge-list.md`. Where a request and the design disagree, the built code follows
+   the request, as the tests do:
+   - **02-I.** The design's H1 wants the transactions a microframe (1, 1, 1, 2, 3, 3 on the camera); the
+     request writes the packet size alone. The built code writes the size alone, so the camera's alternates 3,
+     4 and 5 differ only in their setting and step 05's caller has no number to give it.
+   - **03-A, 03-B.** The request says eight numbers a frame and names seven; the design also answers the
+     interval type. The built code writes seven, without the type; a continuous frame and one of three discrete
+     intervals come out the same. The test accepts seven or eight, so it does not hold the layout.
+   - **03-F.** No step of the cut answers the bounds of the class part; the design's H1 does.
+   - **04-C, 05-A.** The requests add refusals the design lacks (an interval, width, height or `bpp` under 0;
+     a packet or transaction count out of range); the built code has them. An alternate under 0 is taken as
+     any alternate that is not 0.
+
+**What else the judge found in the requests** (all in its list; none changed here):
+- Two examples are wrong by the request's own rule: step 01's `0x2000` (it is accepted; `0x1000` is meant)
+  and byte 5 of step 08's block for the interval 333,333 (`0x16`). The built code follows the rules.
+- Step 08's parameter `len` hides the built-in `len`. The builder wrote `len(p)` only where the signature of
+  its own making allowed it (it named the parameter `size`); the step took four attempts, three of them
+  refused for a new file without its `edition` line and one for its own tests.
+- Requests 08, 10 and 11 say their file "is already present as a stub"; the seed holds `usb_desc.cho` alone.
+- Open cases a caller can reach and no request answers: a format descriptor of 3 bytes (the built `formats`
+  reads its fourth byte, a trap), a frame of 3 to 8 bytes, a streaming interface with no alternate.
+
+**What this does not say.** No USB or video class document was opened: the tests hold what the requests say,
+and the requests' layouts are in part from memory (`in/uvc-tables.md`). Nothing was run on a camera or the
+board. The held-out tests were written by an agent of the session, not by the judge on cancho's agent.
+
+**What to do next** (not done):
+1. Step 02 goes back to Specify with the judge's cases 02-A, 02-B and 02-J answered in the request, and is
+   built again. The trap is a defect by the repository's own rule that no input reaches a panic.
+2. The design and the requests are made to agree on 02-I and 03-A before step 05 or any machine step uses
+   their numbers: this is a decision of the design, not of the builder.
+3. The requests' two wrong examples and the `len` parameter are corrected at Specify.
