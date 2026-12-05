@@ -1,0 +1,392 @@
+edition 9;
+module forge.feature_steer_cmd;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import forge.company_cmd;
+import forge.feature_cut;
+import forge.feature_steer;
+import forge.journal_io;
+import forge.task;
+
+// `forge feature next <run-dir> [returns=<n>]` and `forge feature ran <run-dir> <stage> [returns=<n>]` (docs/feature-pipeline.md
+// section 26): which stage of a feature runs next, and what a stage that was run left. Neither starts anything: whoever starts the
+// stages asks `next`, starts what it names, and tells `ran`. `next` reads and prints; `ran` appends to the journal and writes
+// nothing else.
+//
+// The run, as Forge reads it (no directory is listed: every path comes from the flow and the journal):
+//   <run-dir>/flow.tsv                        the flow: `stage<TAB>needs`, a line a stage (src/feature_steer.cho)
+//   <run-dir>/steer.tsv                       the journal; not there before the first `ran`
+//   <run-dir>/out/<S>.<R>.md                  what stage S's run R hands on
+//   <run-dir>/asks/<S>.<R>-to-<T>.md          what S's run R asks T, in place of handing on
+//   <run-dir>/asks/<S>.<R>-to-<T>.answer.md   T's answer; its first line is `changed: yes` or `changed: no`
+//
+// What `next` prints: a first line `run <S>.<R>`, `answer <T> <S>.<R>` or `finished`, then a line a file, each a word and a path under
+// the run's directory: `write` what the stage must leave, `read` what it is handed, `ask` where it may ask in place of handing on,
+// `before` what its own run before left (an answer it was given, or the output that must be made again), `change` the output an
+// answering stage may change.
+
+pub fn max_flow() -> [] int {
+    return 8192;
+}
+
+pub fn max_journal() -> [] int {
+    return 65536;
+}
+
+// The decimal digits of `v` (0 or more) after `text`.
+fn num[&h](heap: &!h Heap, text: buffer.Buffer, v: int) -> [heap] buffer.Buffer {
+    var out = text;
+    var div = 1;
+    while v / div >= 10 {
+        div = div * 10;
+    }
+    while div > 0 {
+        out = buffer.push(heap, out, byte_of(48 + v / div % 10));
+        div = div / 10;
+    }
+    return out;
+}
+
+// Print a line and drop it.
+fn say[&h, &i](heap: &!h Heap, io: &!i Io, text: buffer.Buffer) -> [heap, io_write] int {
+    let ended = buffer.push(heap, text, byte_of(10));
+    borrow ended as &tb in {
+        buffer.write(io, tb);
+    }
+    buffer.drop(heap, ended);
+    return 0;
+}
+
+fn refuse[&i](io: &!i Io, code: int) -> [io_write] int {
+    return company_cmd.refuse(io, feature_cut.rule_name(code));
+}
+
+// `<dir>/<name>`.
+fn under[&h, &d, &n](heap: &!h Heap, dir: &d [byte], name: &n [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), dir), "/"), name);
+}
+
+// `<S>.<R>` after `text`.
+fn run_name[&h, &f, &s](heap: &!h Heap, text: buffer.Buffer, flow: &f [byte], spans: &s [int], s: int, r: int) -> [heap] buffer.Buffer {
+    return num(heap, buffer.append(heap, buffer.append(heap, text, flow[spans[2 * s]..spans[2 * s + 1]]), "."), r);
+}
+
+// `asks/<S>.<R>-to-<T>.md` after `text`, or with `.answer.md`.
+fn ask_name[&h, &f, &s](heap: &!h Heap, text: buffer.Buffer, flow: &f [byte], spans: &s [int], s: int, r: int, t: int, answer: bool) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, run_name(heap, buffer.append(heap, text, "asks/"), flow, spans, s, r), "-to-");
+    out = buffer.append(heap, out, flow[spans[2 * t]..spans[2 * t + 1]]);
+    if answer {
+        return buffer.append(heap, out, ".answer.md");
+    }
+    return buffer.append(heap, out, ".md");
+}
+
+// Is there a file at `<dir>/<rel>`? `rel` is dropped.
+fn there[&h, &f, &d](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], rel: buffer.Buffer) -> [heap, fs_read("")] bool {
+    var found = false;
+    borrow rel as &rb in {
+        let path = under(heap, dir, buffer.bytes(rb));
+        borrow path as &pb in {
+            found = journal_io.exists(fs, buffer.bytes(pb));
+        }
+        buffer.drop(heap, path);
+    }
+    buffer.drop(heap, rel);
+    return found;
+}
+
+// The number after `returns=` (1 to 3 digits), or -1.
+fn returns_of[&a](text: &a [byte]) -> [] int {
+    if len(text) < 9 || len(text) > 11 || bytes.equal(text[0..8], "returns=") == false {
+        return 0 - 1;
+    }
+    var v = 0;
+    var k = 8;
+    while k < len(text) {
+        let c = int_of(text[k]);
+        if c < 48 || c > 57 {
+            return 0 - 1;
+        }
+        v = v * 10 + (c - 48);
+        k = k + 1;
+    }
+    return v;
+}
+
+// Read the flow and the journal and decide. 0 with `act` filled (feature_steer.decide) and `w` as `replay` left it, the flow's
+// stages in `spans` and `need`, and their number in act[4]; or the refusal's code, printed here after a line that says where.
+fn load[&h, &i, &c, &j, &s, &n, &w, &a](heap: &!h Heap, io: &!i Io, flow: &c [byte], ferr: int, journal: &j [byte], jerr: int, bound: int, spans: &!s [int], need: &!n [int], w: &!w [int], act: &!a [int]) -> [heap, io_write] int {
+    if ferr != 0 {
+        say(heap, io, buffer.append(heap, buffer.empty(heap, 64), "flow.tsv: not read, or over 8192 bytes"));
+        refuse(io, feature_steer.flow_missing());
+        return feature_steer.flow_missing();
+    }
+    let n = feature_cut.read(flow, spans, need);
+    if n > feature_steer.max_stages() {
+        say(heap, io, buffer.append(heap, buffer.empty(heap, 64), "flow.tsv: not a flow: over 16 stages"));
+        refuse(io, feature_steer.flow_invalid());
+        return feature_steer.flow_invalid();
+    }
+    if n < 1 {
+        say(heap, io, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "flow.tsv: not a flow: "), feature_cut.rule_name(0 - n)));
+        refuse(io, feature_steer.flow_invalid());
+        return feature_steer.flow_invalid();
+    }
+    act[4] = n;
+    var asks = 0 - 14;
+    if jerr == 0 {
+        asks = feature_steer.replay(flow, spans, n, need, journal, w);
+    }
+    if asks < 0 {
+        say(heap, io, buffer.append(heap, buffer.empty(heap, 64), "steer.tsv: not read, over 65536 bytes, or not a journal of this flow"));
+        refuse(io, feature_steer.journal_invalid());
+        return feature_steer.journal_invalid();
+    }
+    let code = feature_steer.decide(n, w, asks, bound, act);
+    if code == feature_steer.returns_exhausted() {
+        say(heap, io, num(heap, buffer.append(heap, num(heap, buffer.append(heap, buffer.empty(heap, 64), "returns: "), asks), ", bound "), bound));
+    } else if code == feature_steer.stage_silent() {
+        say(heap, io, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), flow[spans[2 * act[1]]..spans[2 * act[1] + 1]]), ": twice in a row it left nothing"));
+    }
+    if code != 0 {
+        refuse(io, code);
+    }
+    return code;
+}
+
+// What `next` prints for a decision: the first line says what, the others which files (each relative to the run's directory).
+fn tell[&h, &f, &i, &d, &c, &s, &n, &w, &a](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], flow: &c [byte], spans: &s [int], need: &n [int], w: &w [int], act: &a [int]) -> [heap, fs_read(""), io_write] int {
+    let n = act[4];
+    if act[0] == feature_steer.finished() {
+        say(heap, io, buffer.append(heap, buffer.empty(heap, 32), "finished"));
+        var i = 0;
+        while i < n {
+            say(heap, io, buffer.append(heap, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "read out/"), flow, spans, i, w[16 + i]), ".md"));
+            i = i + 1;
+        }
+        return 0;
+    }
+    if act[0] == feature_steer.answer() {
+        let t = act[1];
+        let s = act[3];
+        var head = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "answer "), flow[spans[2 * t]..spans[2 * t + 1]]);
+        say(heap, io, run_name(heap, buffer.append(heap, head, " "), flow, spans, s, act[2]));
+        say(heap, io, ask_name(heap, buffer.append(heap, buffer.empty(heap, 64), "read "), flow, spans, s, act[2], t, false));
+        say(heap, io, ask_name(heap, buffer.append(heap, buffer.empty(heap, 64), "write "), flow, spans, s, act[2], t, true));
+        say(heap, io, buffer.append(heap, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "change out/"), flow, spans, t, w[16 + t]), ".md"));
+        return 0;
+    }
+    let s = act[1];
+    say(heap, io, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "run "), flow, spans, s, act[2]));
+    say(heap, io, buffer.append(heap, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "write out/"), flow, spans, s, act[2]), ".md"));
+    if w[s] == 3 {
+        // it asked: the answers its run before was given
+        var q = 0;
+        while q < n {
+            if need[64 * s + q] == 1 && there(heap, fs, dir, ask_name(heap, buffer.empty(heap, 64), flow, spans, s, w[16 + s], q, true)) {
+                say(heap, io, ask_name(heap, buffer.append(heap, buffer.empty(heap, 64), "before "), flow, spans, s, w[16 + s], q, true));
+            }
+            q = q + 1;
+        }
+    } else if w[s] == 2 {
+        // it had handed on, and what it read has changed since
+        say(heap, io, buffer.append(heap, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "before out/"), flow, spans, s, w[16 + s]), ".md"));
+    }
+    var t = 0;
+    while t < n {
+        if need[64 * s + t] == 1 {
+            say(heap, io, buffer.append(heap, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "read out/"), flow, spans, t, w[16 + t]), ".md"));
+            say(heap, io, ask_name(heap, buffer.append(heap, buffer.empty(heap, 64), "ask "), flow, spans, s, act[2], t, false));
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Does the answer file begin `changed: yes` (1) or `changed: no` (0) and a line feed? -1 when it does not or is not read.
+fn changed[&h, &f, &d](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], rel: buffer.Buffer) -> [heap, fs_read(""), file_read] int {
+    var answer = 0 - 1;
+    borrow rel as &rb in {
+        let path = under(heap, dir, buffer.bytes(rb));
+        borrow path as &pb in {
+            if journal_io.path_ok(fs, buffer.bytes(pb)) {
+                let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(pb), 1048576);
+                borrow got as &gb in {
+                    let b = buffer.bytes(gb);
+                    if e == 0 && len(b) >= 13 && bytes.equal(b[0..13], "changed: yes\n") {
+                        answer = 1;
+                    } else if e == 0 && len(b) >= 12 && bytes.equal(b[0..12], "changed: no\n") {
+                        answer = 0;
+                    }
+                }
+                buffer.drop(heap, got);
+            }
+        }
+        buffer.drop(heap, path);
+    }
+    buffer.drop(heap, rel);
+    return answer;
+}
+
+// The journal's lines for what stage `st` left, by the files, after a decision that it was `st` that ran: `record` takes them.
+fn found[&h, &f, &d, &c, &s, &n, &w, &a](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], flow: &c [byte], spans: &s [int], need: &n [int], w: &w [int], act: &a [int]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var record = buffer.empty(heap, 128);
+    let n = act[4];
+    if act[0] == feature_steer.answer() {
+        let c = changed(heap, fs, dir, ask_name(heap, buffer.empty(heap, 64), flow, spans, act[3], act[2], act[1], true));
+        if c < 0 {
+            record = buffer.append(heap, record, "silent\t");
+        } else {
+            record = buffer.append(heap, record, "answer\t");
+        }
+        record = buffer.append(heap, run_name_tab(heap, record, flow, spans, act[3], act[2]), "\t");
+        record = buffer.append(heap, record, flow[spans[2 * act[1]]..spans[2 * act[1] + 1]]);
+        if c == 1 {
+            record = buffer.append(heap, record, "\tyes");
+        } else if c == 0 {
+            record = buffer.append(heap, record, "\tno");
+        }
+        return buffer.push(heap, record, byte_of(10));
+    }
+    let s = act[1];
+    var asked = false;
+    var t = 0;
+    while t < n {
+        if need[64 * s + t] == 1 && there(heap, fs, dir, ask_name(heap, buffer.empty(heap, 64), flow, spans, s, act[2], t, false)) {
+            record = buffer.append(heap, run_name_tab(heap, buffer.append(heap, record, "ask\t"), flow, spans, s, act[2]), "\t");
+            record = buffer.push(heap, buffer.append(heap, record, flow[spans[2 * t]..spans[2 * t + 1]]), byte_of(10));
+            asked = true;
+        }
+        t = t + 1;
+    }
+    if asked {
+        return record;
+    }
+    if there(heap, fs, dir, buffer.append(heap, run_name(heap, buffer.append(heap, buffer.empty(heap, 64), "out/"), flow, spans, s, act[2]), ".md")) {
+        record = buffer.append(heap, record, "ran\t");
+    } else {
+        record = buffer.append(heap, record, "none\t");
+    }
+    return buffer.push(heap, run_name_tab(heap, record, flow, spans, s, act[2]), byte_of(10));
+}
+
+// `<S><TAB><R>` after `text`.
+fn run_name_tab[&h, &f, &s](heap: &!h Heap, text: buffer.Buffer, flow: &f [byte], spans: &s [int], s: int, r: int) -> [heap] buffer.Buffer {
+    return num(heap, buffer.append(heap, buffer.append(heap, text, flow[spans[2 * s]..spans[2 * s + 1]]), "\t"), r);
+}
+
+// Both commands. `stage` is "" for `next`. Exit status: 0 a decision was printed (`next`) or what the stage left was written to the
+// journal and printed (`ran`); 1 a refusal (a line `refusal: <tag>` after a line that says where); 2 bad usage, or a run directory
+// that is not an ok path (`refusal: path-invalid`).
+fn steer[&h, &f, &i, &d, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], stage: &g [byte], bound: int) -> [heap, fs_read(""), fs_write(""), file_read, file_write, io_write, err_write] int {
+    if journal_io.path_ok(fs, dir) == false {
+        company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+        return 2;
+    }
+    let fpath = under(heap, dir, "flow.tsv");
+    let jpath = under(heap, dir, "steer.tsv");
+    var flow = buffer.empty(heap, 1);
+    var journal = buffer.empty(heap, 1);
+    var ferr = 0;
+    var jerr = 0;
+    var fresh = true;
+    borrow fpath as &fp in {
+        let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(fp), max_flow());
+        buffer.drop(heap, flow);
+        flow = got;
+        ferr = e;
+    }
+    borrow jpath as &jp in {
+        if journal_io.exists(fs, buffer.bytes(jp)) {
+            fresh = false;
+            let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(jp), max_journal());
+            buffer.drop(heap, journal);
+            journal = got;
+            jerr = e;
+        }
+    }
+    let spans = box_slice(heap, 128, 0);
+    let need = box_slice(heap, 4096, 0);
+    let w = box_slice(heap, feature_steer.work(), 0);
+    let act = box_slice(heap, 5, 0);
+    var status = 1;
+    borrow flow as &fb in {
+        borrow journal as &jb in {
+            borrow mut spans as &!sp in {
+                borrow mut need as &!nd in {
+                    borrow mut w as &!wk in {
+                        borrow mut act as &!ac in {
+                            let code = load(heap, io, buffer.bytes(fb), ferr, buffer.bytes(jb), jerr, bound, contents(sp), contents(nd), contents(wk), contents(ac));
+                            if code == 0 && len(stage) == 0 {
+                                tell(heap, fs, io, dir, buffer.bytes(fb), contents(sp), contents(nd), contents(wk), contents(ac));
+                                status = 0;
+                            } else if code == 0 {
+                                let a = contents(ac);
+                                let s = contents(sp);
+                                let f = buffer.bytes(fb);
+                                if a[0] == feature_steer.finished() || bytes.equal(f[s[2 * a[1]]..s[2 * a[1] + 1]], stage) == false {
+                                    say(heap, io, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), stage), ": not the stage that is next"));
+                                    refuse(io, feature_steer.stage_not_next());
+                                } else {
+                                    let record = found(heap, fs, dir, f, s, contents(nd), contents(wk), a);
+                                    borrow record as &rb in {
+                                        borrow jpath as &jp in {
+                                            if journal_io.append(fs, buffer.bytes(jp), buffer.bytes(rb), fresh) == 0 {
+                                                buffer.write(io, rb);
+                                                status = 0;
+                                            } else {
+                                                io.error_all(io, "forge: the journal steer.tsv could not be written\n");
+                                            }
+                                        }
+                                    }
+                                    buffer.drop(heap, record);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    unbox_slice(heap, act);
+    unbox_slice(heap, w);
+    unbox_slice(heap, need);
+    unbox_slice(heap, spans);
+    buffer.drop(heap, journal);
+    buffer.drop(heap, flow);
+    buffer.drop(heap, jpath);
+    buffer.drop(heap, fpath);
+    return status;
+}
+
+// `forge feature next <run-dir> [returns=<n>]`.
+pub fn next_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), fs_write(""), file_read, file_write, io_write, err_write] int {
+    if arg_count(args) != 4 && arg_count(args) != 5 {
+        return 2;
+    }
+    var bound = feature_steer.max_returns();
+    if arg_count(args) == 5 {
+        bound = returns_of(arg(args, 4));
+        if bound < 0 {
+            return 2;
+        }
+    }
+    return steer(heap, fs, io, arg(args, 3), "", bound);
+}
+
+// `forge feature ran <run-dir> <stage> [returns=<n>]`.
+pub fn ran_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), fs_write(""), file_read, file_write, io_write, err_write] int {
+    if arg_count(args) != 5 && arg_count(args) != 6 || len(arg(args, 4)) == 0 {
+        return 2;
+    }
+    var bound = feature_steer.max_returns();
+    if arg_count(args) == 6 {
+        bound = returns_of(arg(args, 5));
+        if bound < 0 {
+            return 2;
+        }
+    }
+    return steer(heap, fs, io, arg(args, 3), arg(args, 4), bound);
+}

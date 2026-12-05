@@ -977,6 +977,19 @@ A feature's steps (`forge.feature_cut`, `src/feature_cut.cho`, pure; `forge feat
 | `step-need-missing` | a step is not built because a step it needs is not done (not built, wrong, skipped, unjudged, or not tried); the refusal names the lowest such step. No command prints it yet | `test_step_need_missing_is_reached_as_in_the_keyboards_first_run` |
 | `proof-need-missing` | a step's held-out test calls a function of a step that is not done; the test is not run and the step is unjudged: neither done nor wrong. No command prints it yet | `test_proof_need_missing_is_reached_from_a_tests_calls` |
 
+The stages before a build (`forge.feature_steer`, `src/feature_steer.cho`, pure; `forge feature next <run-dir>`
+and `forge feature ran <run-dir> <stage>`, `src/feature_steer_cmd.cho`; `docs/feature-pipeline.md` section 26).
+Both commands print all six, and `path-invalid`:
+
+| rule | meaning | Reached by (`tests/feature_steer_test.cho`; `scripts/check_steer.sh` for the commands) |
+|---|---|---|
+| `flow-missing` | the run has no `flow.tsv` that can be read, or it is over 8,192 bytes | script: "flow-missing" |
+| `flow-invalid` | `flow.tsv` is not a flow: not a cut's text (the line before the refusal names which of the cut's rules), or more than 16 stages | script: "flow-invalid" (two cases) |
+| `steer-journal-invalid` | `steer.tsv` cannot be read, is over 65,536 bytes, or is not a journal the rules could have written for this flow: a line of another shape, a last line with no line feed, a stage run before a stage it follows, a run number that is not the next, an ask to a stage that is not a need, an answer to nothing asked | `test_a_journal_the_rules_could_not_have_written_is_refused`; script: "steer-journal-invalid" (two cases) |
+| `returns-exhausted` | the stages have asked more often than the bound on returns (`returns=<n>`; 6 when none is given); nothing more is started | `test_returns_exhausted_at_one_ask_over_the_bound`; script: "returns-exhausted at one ask over the bound", "a run stopped at its bound on returns" |
+| `stage-silent` | a stage twice in a row left nothing: no output and no ask, or, run to answer, no answer; it is not run a third time | `test_stage_silent_after_two_runs_in_a_row_that_left_nothing`; script: "stage-silent" |
+| `stage-not-next` | `forge feature ran` was told of a stage that is not the one `next` names (or the stages are finished); the journal is not written | script: "ran: a stage that is not next is refused and nothing is written" |
+
 The contract and the roadmap may add rules; none ships without its row
 here and a test.
 

@@ -1,0 +1,168 @@
+edition 9;
+
+import std.bytes;
+import std.test;
+import forge.feature_cut;
+import forge.feature_steer;
+
+// Unit tests for src/feature_steer.cho (docs/feature-pipeline.md section 26): each decision and each of its three refusals is
+// reached, and the keyboard driver's own history (section 25: two returns to Design, one from Cut and one from Specify, neither
+// changing what stood between) is read to the decisions the session took by hand. Run with `cancho test`.
+
+// The four stages before a build, as the keyboard's driver had them.
+fn flow() -> [] &static [byte] {
+    return "design\t-\ncut\tdesign\nspecify\tdesign,cut\njudge\tdesign,cut,specify\n";
+}
+
+// What is decided after `journal`, under `bound`: kind * 1000000 + stage * 10000 + run * 100 + asker; or the refusal's code negated;
+// -99 when the flow is not read.
+fn after[&j](journal: &j [byte], bound: int) -> [] int {
+    var out = 0 - 99;
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let act = alloc_slice[g](4, 0);
+        let n = feature_cut.read(flow(), spans, need);
+        if n == 4 {
+            let asks = feature_steer.replay(flow(), spans, n, need, journal, w);
+            if asks < 0 {
+                out = asks;
+            } else {
+                let code = feature_steer.decide(n, w, asks, bound, act);
+                if code != 0 {
+                    out = 0 - (code * 100 + act[1]);
+                } else {
+                    out = act[0] * 1000000 + act[1] * 10000 + act[2] * 100 + act[3];
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn run(stage: int, r: int) -> [] int {
+    return 1000000 + stage * 10000 + r * 100;
+}
+
+fn answer(by: int, r: int, asker: int) -> [] int {
+    return 2000000 + by * 10000 + r * 100 + asker;
+}
+
+fn test_the_codes_have_their_tags() -> [] int {
+    test.assert(bytes.equal(feature_steer.rule_name(feature_steer.flow_missing()), "flow-missing"));
+    test.assert(bytes.equal(feature_steer.rule_name(feature_steer.flow_invalid()), "flow-invalid"));
+    test.assert(bytes.equal(feature_steer.rule_name(feature_steer.journal_invalid()), "steer-journal-invalid"));
+    test.assert(bytes.equal(feature_steer.rule_name(feature_steer.returns_exhausted()), "returns-exhausted"));
+    test.assert(bytes.equal(feature_steer.rule_name(feature_steer.stage_silent()), "stage-silent"));
+    test.assert(bytes.equal(feature_steer.rule_name(feature_steer.stage_not_next()), "stage-not-next"));
+    return 0;
+}
+
+fn test_with_nothing_done_the_first_stage_runs() -> [] int {
+    test.assert(after("", 6) == run(0, 1));
+    return 0;
+}
+
+fn test_stages_run_in_the_flows_order_and_then_it_is_finished() -> [] int {
+    test.assert(after("ran\tdesign\t1\n", 6) == run(1, 1));
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\n", 6) == run(2, 1));
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\n", 6) == run(3, 1));
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nran\tjudge\t1\n", 6) == 3000000);
+    return 0;
+}
+
+fn test_an_ask_is_answered_before_any_stage_runs_and_the_asker_runs_again() -> [] int {
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\n", 6) == answer(0, 1, 1));
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nanswer\tcut\t1\tdesign\tyes\n", 6) == run(1, 2));
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nanswer\tcut\t1\tdesign\tno\n", 6) == run(1, 2));
+    return 0;
+}
+
+fn test_two_asks_of_one_run_are_answered_one_after_the_other() -> [] int {
+    let j = "ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nask\tspecify\t1\tcut\n";
+    test.assert(after(j, 6) == answer(0, 1, 2));
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nask\tspecify\t1\tcut\nanswer\tspecify\t1\tdesign\tno\n", 6) == answer(1, 1, 2));
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nask\tspecify\t1\tcut\nanswer\tspecify\t1\tdesign\tno\nanswer\tspecify\t1\tcut\tno\n", 6) == run(2, 2));
+    return 0;
+}
+
+fn test_an_answer_that_changed_makes_what_stood_between_run_again_first() -> [] int {
+    // specify asked design; design changed its output: cut, which had handed on, runs again, then specify
+    let yes = "ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nanswer\tspecify\t1\tdesign\tyes\n";
+    test.assert(after(yes, 6) == run(1, 2));
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nanswer\tspecify\t1\tdesign\tyes\nran\tcut\t2\n", 6) == run(2, 2));
+    // it did not change: cut stands, specify runs again
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nanswer\tspecify\t1\tdesign\tno\n", 6) == run(2, 2));
+    // cut answered and changed: nothing stands between cut and specify
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tcut\nanswer\tspecify\t1\tcut\tyes\n", 6) == run(2, 2));
+    return 0;
+}
+
+fn test_the_keyboard_drivers_history_is_decided_as_it_was_by_hand() -> [] int {
+    let j = "ran\tdesign\t1\nask\tcut\t1\tdesign\nanswer\tcut\t1\tdesign\tyes\nran\tcut\t2\nask\tspecify\t1\tdesign\nanswer\tspecify\t1\tdesign\tno\nran\tspecify\t2\nran\tjudge\t1\n";
+    test.assert(after(j, 6) == 3000000);
+    test.assert(after(j, 2) == 3000000);
+    test.assert(after(j, 1) == 0 - 1500);
+    return 0;
+}
+
+fn test_returns_exhausted_at_one_ask_over_the_bound() -> [] int {
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\n", 1) == answer(0, 1, 1));
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\n", 0) == 0 - 1500);
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nanswer\tcut\t1\tdesign\tno\nask\tcut\t2\tdesign\n", 1) == 0 - 1500);
+    return 0;
+}
+
+fn test_stage_silent_after_two_runs_in_a_row_that_left_nothing() -> [] int {
+    test.assert(after("none\tdesign\t1\n", 6) == run(0, 2));
+    test.assert(after("none\tdesign\t1\nnone\tdesign\t2\n", 6) == 0 - 1600);
+    test.assert(after("ran\tdesign\t1\nnone\tcut\t1\nran\tcut\t2\n", 6) == run(2, 1));
+    // a stage run to answer that left no answer is asked again, and the second time it is silent
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nsilent\tcut\t1\tdesign\n", 6) == answer(0, 1, 1));
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nsilent\tcut\t1\tdesign\nsilent\tcut\t1\tdesign\n", 6) == 0 - 1600);
+    test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tcut\nsilent\tspecify\t1\tcut\nsilent\tspecify\t1\tcut\n", 6) == 0 - 1601);
+    return 0;
+}
+
+fn test_a_journal_the_rules_could_not_have_written_is_refused() -> [] int {
+    test.assert(after("ran\tdesign\t1", 6) == 0 - 14);
+    test.assert(after("ran\tcut\t1\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t2\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t1\nran\tdesign\t2\n", 6) == 0 - 14);
+    test.assert(after("ran\tnobody\t1\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t01\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t1\textra\n", 6) == 0 - 14);
+    test.assert(after("went\tdesign\t1\n", 6) == 0 - 14);
+    test.assert(after("\n", 6) == 0 - 14);
+    // an ask to a stage that is not a need of the asker: itself, a later one
+    test.assert(after("ask\tdesign\t1\tdesign\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tspecify\n", 6) == 0 - 14);
+    // an answer to nothing asked, to another run, and a word that is neither yes nor no
+    test.assert(after("ran\tdesign\t1\nanswer\tcut\t1\tdesign\tno\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nanswer\tcut\t2\tdesign\tno\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nanswer\tcut\t1\tdesign\tmaybe\n", 6) == 0 - 14);
+    // a stage that runs while an ask is open, and the same ask twice
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nran\tcut\t2\n", 6) == 0 - 14);
+    test.assert(after("ran\tdesign\t1\nask\tcut\t1\tdesign\nask\tcut\t1\tdesign\n", 6) == 0 - 14);
+    return 0;
+}
+
+fn test_arrays_that_are_too_short_are_refused_and_nothing_traps() -> [] int {
+    var a = 0;
+    var b = 0;
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let short = alloc_slice[g](100, 0);
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let act = alloc_slice[g](3, 0);
+        let n = feature_cut.read(flow(), spans, need);
+        a = feature_steer.replay(flow(), spans, n, need, "", short);
+        b = feature_steer.decide(n, w, 0, 6, act);
+    }
+    test.assert(a == 0 - 14);
+    test.assert(b == 14);
+    return 0;
+}

@@ -1003,3 +1003,105 @@ Nothing has run on a board.
   place is shown by section 18 (a set that would have been refused before 0.11 USD was spent), not by this run.
 * Still by hand: the session starts each role, carries questions between them, copies the set together, and
   joins the result. That is the next thing to put in Forge (section 23, "What comes next").
+
+## 26. Forge names the next stage: `forge feature next` and `forge feature ran` *(built 2026-12-05; two commands of `forge`; no model, no worker)*
+
+Section 25 ends on what was still by hand: the session starts each role and carries the questions between
+them. Which role runs next, and to whom a question goes, were therefore the session's decisions. They are
+Forge's now: `forge.feature_steer` (`src/feature_steer.cho`, pure) decides, and two commands read and
+write the files (`src/feature_steer_cmd.cho`). Forge still **starts** nothing: whoever starts the agents
+asks `next`, starts what it names, tells `ran`, and asks again. `spike/feature/stages.sh` is that loop as a
+script, and it holds no decision.
+
+**The run's directory.** No directory is listed; every path comes from the flow and the journal.
+
+| file | whose | what |
+|---|---|---|
+| `flow.tsv` | the operator's | a line a stage, in the order they run: `stage<TAB>need,need` or `stage<TAB>-`. A need is an earlier stage whose output the stage reads, and the only stages it may ask. The text is a cut's (`feature_cut.read`), with at most 16 stages |
+| `steer.tsv` | Forge's (`ran` appends; nothing else writes it) | the journal: what each run left |
+| `out/<S>.<R>.md` | stage S's run R | what it hands on. A run that hands on writes this file; other files it makes are named in it |
+| `asks/<S>.<R>-to-<T>.md` | stage S's run R | what it asks T, **in place of** handing on |
+| `asks/<S>.<R>-to-<T>.answer.md` | stage T | its answer. The first line is `changed: yes` (T changed its own output to answer) or `changed: no` |
+
+**The journal.** One line an event, the parts apart by a tab: `ran S R` (handed on), `none S R` (left
+nothing), `ask S R T`, `answer S R T yes|no`, `silent S R T` (T was run to answer and left none). `ran`
+writes them from the files: an ask file of the run that was next means an ask, even if an output is there
+too; else the output of that run means `ran`; else `none`.
+
+**The rules** (each a test of `tests/feature_steer_test.cho`):
+
+1. An ask that is not answered is answered before any stage runs.
+2. After its asks are answered the asker runs again, and is shown the answers.
+3. An answer that says `changed: yes` makes every stage between the answerer and the asker that had handed
+   on run again, in the flow's order, before the asker does. `changed: no` leaves them.
+4. Else the first stage in the flow's order that has not handed on runs. When there is none: `finished`.
+5. An ask is a **return**. More returns than the bound (`returns=<n>`, 6 when none is given) is
+   `returns-exhausted`: the feature stops for a person.
+6. A stage that twice in a row leaves nothing (no output, no ask; or, asked, no answer) is not run a third
+   time: `stage-silent`.
+7. `ran` for a stage that is not the one `next` names is `stage-not-next`, and writes nothing.
+8. A journal these rules could not have written is not used: `steer-journal-invalid`.
+
+`next` prints the decision as a first line (`run <S>.<R>`, `answer <T> <S>.<R>` or `finished`) and then a
+line a file: `write` what must be left, `read` what the stage is handed, `ask` where it may ask, `before`
+what its own run before left, `change` the output an answering stage may change. So the text a stage is
+started with is its role's file and those lines; nobody composes it.
+
+**Checked.** 11 unit tests; `scripts/check_steer.sh`, 31 checks on the built binary, in the gate: each of
+the six refusals, `ran` reading each kind of result from files, and a whole run started by `stages.sh` with
+a stand-in agent (a shell script following a recipe): two returns, one of which makes the stage between run
+again, the journal compared line for line. One test reads the keyboard driver's own history (section 25)
+and decides as the session did by hand.
+
+**What it is not.**
+
+* Forge does not start the agents. The loop is a script, and in a company it would be the runner's
+  (`forge company run`): not joined.
+* Nothing goes back from the build or from `forge feature check` to a stage. A set the check refuses, or a
+  step the builder cannot build, still stops with a person.
+* An answering stage cannot itself ask. A judge that needs the design asks Specify, and Specify answers
+  from what it has.
+* `changed: yes` is the answerer's word. Forge does not compare the output before and after.
+* No budget: a stage's tokens are not counted by Forge, and nothing bounds them but the bound on returns.
+* One feature at a time in a directory, no lock: two loops on one directory would both append.
+
+## 27. The fourth example: a keyboard unplugged, with Forge naming every stage *(designed 2026-12-05; the rule fixed here, before the design, the cut or the requests exist)*
+
+**The feature.** "A USB keyboard that is unplugged while cancho-os reads it stops cleanly, and one plugged
+in again types again without a command." The kernel's own design lists it as not done (`docs/keyboard.md`
+9.6 of cancho-os, PR 174): the layer below has no word for "gone". As in section 24, most of it is machine
+code, and the Design role is asked to put every decision in pure functions.
+
+**What is fixed before the run** (`spike/feature/unplug/`): `flow.tsv` (design; cut, which reads design;
+specify, which reads both; judge, which reads specify alone, so that it never sees the design), the four
+role files under `roles/`, and `in/brief.md`. The checkout the stages read is cancho-os at the commit of
+PR 174 (`3d912c7`). The seed of the build is that commit's pure keyboard modules and their tests.
+
+**Who starts the agents.** No agent that a script could start is granted to this run: the operator's key
+is for the builder, and the command-line agent on this machine is not signed in. So the session is the
+agent, and that is the difference from "one command": `stages.sh` is run with `-` for the agent command, so
+it writes each order (the role file's text and `next`'s lines) and stops; the session starts one agent told
+only to read that file and do what it says, calls `ran` for the stage the script named, and starts the
+script again. The agents are the
+session's own (a large model), as in sections 16 and 24.
+
+**The rule.**
+
+1. **The stages pass** when Forge reaches `finished` under `returns=6` and the session **intervened zero
+   times**. An intervention is any of: a file under the run's directory written or changed by the session
+   after the first `next` (the orders are the script's); a message to an agent that is not the role file and `next`'s lines; an agent
+   started that `next` did not name; a line of the journal not written by `ran`. A refusal by Forge's own
+   rule (`returns-exhausted`, `stage-silent`) is not a pass, and it is not a fault of section 26 either:
+   it is reported as what happened.
+2. **The set passes** when `forge feature check` accepts what the stages left at the first try. If it
+   refuses, the run stops there (section 26: nothing goes back from the check) and that is counted.
+3. **The build passes** when every step is done (accepted, and its held-out test passes) or is unjudged
+   with its reason, and **none is wrong**; ceiling 1.00 USD, bound 12,000 bytes, `FRESH=1`, as before.
+4. Counted, whatever the outcome: the returns and which stage asked which; the stages run again because an
+   answer changed something; tokens and minutes a stage; how many of the design's items are host and how
+   many machine.
+
+**What this run cannot show.** That a script can be the loop with a real agent (section 26 shows it with a
+stand-in only). Anything about the machine part: no kernel is built and nothing runs in QEMU or on a
+board. Whether the roles' files are good: they were written by the session from the briefs of sections 16
+and 24, once.

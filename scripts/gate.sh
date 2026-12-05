@@ -11,6 +11,7 @@
 #   recover              `forge recover` on journals a crash left, one real crash included (scripts/check_recover.sh)
 #   company              `forge company check` / `status` end to end on the manifest fixtures (scripts/check_company.sh)
 #   feature              `forge feature check` end to end on sets made there and on the keyboard's (scripts/check_feature.sh)
+#   feature stages       `forge feature next` / `ran` end to end, a whole run with a stand-in agent (scripts/check_steer.sh)
 #   company run          `forge company run` end to end, real workers, the lying-worker test (tests/conformance/company_run.sh)
 #   company kill         `forge company run` killed mid-step and run again: nothing left running, each step accepted once (tests/conformance/company_kill.sh)
 #   company change      `forge company run` of a repo.change step, the change worker real, a stand-in build tool (tests/conformance/company_change.sh)
@@ -192,6 +193,9 @@ CANCHO="$C" sh scripts/check_company.sh "$scratch/company" || fail=1
 echo "== forge feature check (sets made here and the keyboard's own; read-only; docs/feature-pipeline.md section 23)"
 mkdir "$scratch/feature" || exit 1
 CANCHO="$C" sh scripts/check_feature.sh "$scratch/feature" || fail=1
+echo "== forge feature next / ran (run directories made here, a whole run with a stand-in agent; docs/feature-pipeline.md section 26)"
+mkdir "$scratch/steer" || exit 1
+CANCHO="$C" sh scripts/check_steer.sh "$scratch/steer" || fail=1
 
 echo "== forge company run (real workers and a stand-in build tool; the lying worker, gates, budget, resume: tests/conformance/company_run.sh)"
 mkdir "$scratch/company-run" || exit 1
