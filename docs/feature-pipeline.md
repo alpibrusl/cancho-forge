@@ -2175,3 +2175,32 @@ test" (`run10/check_set.txt`). Two of Vet's five starts were all thinking and no
    The second is also smaller starts, which the small model does better (section 38).
 3. *The section's place* (point 3) is the role's wording, and is worth nothing until 2 is done: the list in
    it was wrong twice (request 09 "made again in full", requests "kept").
+
+## 47. An answer that is all thinking is asked again once *(built 2026-12-05, at the owner's word; no model run)*
+
+Section 46's first thing to build. Two of Vet's five starts in run 10, and one in run 9, came back with 16,000
+tokens counted and no text: the model thought up to the bound of the answer. Each cost a whole reading and a whole
+answer and left nothing, and two in a row end the run `stage-silent`.
+
+**What is built.**
+- `spike/r1/ask.cho` takes `--thinking adaptive|disabled` and `--effort low|medium|high|xhigh|max` and says them to
+  the model as given; with neither it says nothing, as before. Any other word is bad usage (exit 2).
+- `spike/feature/agent-ask.sh`: when the answer has no text in it, it asks again **once**, the same question, with
+  the thinking off. Not when the operator already said `STAGE_ASK_THINKING=disabled`, and not when what is left of
+  `STAGE_TOTAL`, this start's first ask counted, is under the worst cost of the second: then it says so and the
+  start left nothing, as before. The start's cost line counts both asks (`asks` says how many).
+  `STAGE_ASK_THINKING` and `STAGE_ASK_EFFORT` are the operator's.
+
+**Why once, and why off.** A second answer with thinking may be empty again at the same price; with it off, every
+token of the bound is text. What an answer without thinking is worth for this stage is not measured: the eight
+faults of section 43 and the ten of section 46 were found by answers that thought. So the first ask still thinks,
+and the answer without is the one that is taken only where the other gave nothing.
+
+**The reckoning changes.** A start of Vet can now cost two readings and two answers: at run 10's sizes at most
+about 0.42 USD twice. The bound on the run is still `STAGE_TOTAL`, and no ask is made that could pass it.
+
+**Checked** without a model: `scripts/check_agent_ask.sh`, 7 checks with a stand-in for `ask`, in the gate: one
+ask when the answer has text; two when the first has none, the second told `--thinking disabled`, both counted;
+no third; none when the money left does not allow it and one when it does; none when the thinking was off from
+the start. **Not checked:** the retry against a real model, and whether `--thinking disabled` is accepted by the
+model named (the request builder is cancho-code's, vendored; its values are the API's own).

@@ -4,7 +4,10 @@ edition 7;
 // the TLS client, as scripts/build-agent.sh builds them); it is not a Forge worker.
 //
 //   ask --model <m> --key-file <path> --host <name> --ip <a.b.c.d> --roots <pem> --prompt <file> --out <file> --usage <file> [--max-tokens N]
+//       [--thinking adaptive|disabled] [--effort low|medium|high|xhigh|max]
 //
+// With no --thinking and no --effort nothing is said of either and the model does as it does by default (some think by default, and their thinking
+// counts in --max-tokens: an answer can be all thinking and no text, docs/feature-pipeline.md section 46).
 // The prompt is the whole user message. The answer's text is written to --out, one line of usage (tokens in and out, stop reason) is appended to
 // --usage. The key is read here and goes to the provider's host only; it is never printed, logged or put in a file. Exit 0: an answer was written.
 // Exit 1: the provider could not be reached or did not answer 200 (nothing written). Exit 2: the command line was wrong.
@@ -85,6 +88,16 @@ fn go[&h, &f, &n, &c, &i, &g](heap: &!h Heap, fs: &f Fs(""), net: &n Net(""), cl
     if len(opt(args, "--max-tokens")) > 0 {
         max_tokens = number(opt(args, "--max-tokens"));
     }
+    let thinking = opt(args, "--thinking");
+    let effort = opt(args, "--effort");
+    if len(thinking) > 0 && bytes.equal(thinking, "adaptive") == false && bytes.equal(thinking, "disabled") == false {
+        say(io, "--thinking is adaptive or disabled");
+        return 2;
+    }
+    if len(effort) > 0 && bytes.equal(effort, "low") == false && bytes.equal(effort, "medium") == false && bytes.equal(effort, "high") == false && bytes.equal(effort, "xhigh") == false && bytes.equal(effort, "max") == false {
+        say(io, "--effort is low, medium, high, xhigh or max");
+        return 2;
+    }
     if len(model) == 0 || len(key_file) == 0 || len(host) == 0 || len(ip) == 0 || len(roots_file) == 0 || len(prompt_file) == 0 || len(out_file) == 0 || len(usage_file) == 0 {
         say(io, "every of --model --key-file --host --ip --roots --prompt --out --usage is required");
         return 2;
@@ -109,7 +122,7 @@ fn go[&h, &f, &n, &c, &i, &g](heap: &!h Heap, fs: &f Fs(""), net: &n Net(""), cl
         var body = buffer.empty(heap, 16);
         borrow prompt as &pr in {
             buffer.drop(heap, body);
-            body = anthropic.request_body(heap, model, max_tokens, "", buffer.bytes(pr), "", "");
+            body = anthropic.request_body(heap, model, max_tokens, "", buffer.bytes(pr), thinking, effort);
         }
         borrow headers as &hb in {
             borrow body as &bb in {
