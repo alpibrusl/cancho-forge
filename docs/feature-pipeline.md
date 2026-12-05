@@ -2113,3 +2113,65 @@ The run passes when 1 and 6 hold, 2 holds, and 3, 4 and 5 hold for every hand-on
 
 Not asked, and reported either way: whether Forge ends `finished`; what `check_set.py` says at the end;
 whether a start of Vet is again all thinking and no answer.
+
+## 46. The camera case with `because`, read against section 45's rule *(run 2026-12-05; evidence `spike/feature/webcam/run10`; the reading is the session's)*
+
+**The run fails the rule, on points 3, 4 and 5. What section 44 was built for it does: a stage that is told why
+now makes again what rests on the change.** In section 43 Cut and Specify kept every unit and every request
+through three changes of the design. Here five runs again were handed on with `because` lines, and in four of
+them every rule the answer changed was changed in the stage's files.
+
+**What happened.** 15 starts that cost money, 1.25 USD of 1.50, 19 minutes. Design, Cut; Specify asked Design
+(yes); Cut 2, Specify 2; Vet asked Design six points (yes); Cut 3, Specify 3; a start of Vet that left nothing
+(0.39 USD, an answer with no text in it, as section 43's start 23); Vet asked Design four points (yes); Cut 4,
+Specify 4; a start of Vet that left nothing (0.27 USD); two starts not made, because each could cost 0.42 USD
+and 0.25 was left. Forge: `stage-silent`. The journal is `run10/steer.tsv`.
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 the loop, nothing relayed, nothing changed | yes | one start of `stages.sh`; the copying loop read the run directory only |
+| 2 put to the test | yes | five orders with `because` handed on: cut 2, cut 3, specify 3, cut 4, specify 4 (`run10/orders/5, 9, 10, 14, 15`) |
+| 3 every such output ends with `## Made again` | **no** | cut 2 has no such section; specify 3 has it, but not last. cut 3, cut 4 and specify 4 end with it |
+| 4 nothing the answer changed stands as it stood | **no**, in one of five | see below: specify 3 left request 09's rule on a changed answer as it was |
+| 5 nothing else lost a rule | **no** | see below: Specify wrote every request again each time, and two that it said it kept changed what they answer |
+| 6 at most 1.50 USD | yes | 1.25; no start made that could pass the bound |
+
+**Point 4, case by case** (before and after: `run10/before/` and `run10/spec`, `run10/out`).
+- *cut 2* (Specify's question on "out of order"): the one step for the picture became three (12, 13, 14) with the
+  answer's rules 1 to 7; `set/cut.tsv` gained two lines. Changed.
+- *cut 3 and specify 3* (Vet's six points). Request 01: the refusal "-3, a count of 3 under 1,024" is gone, a
+  count of 4 is refused, 0x1320 is 800 by 3 and accepted. Request 03: the frame layout has bFrameIntervalType at
+  25 and the intervals from 26, and dwMaxVideoFrameBufferSize is answered. Requests 06 and 07: a capacity test
+  with the interval in it and a total order; "the lowest index of its list" is gone. Requests 12 to 14: a
+  DELIVERED word, rules 6 and 7 disjoint. The 7,500 "bits" are in no file. **Request 09 is the failure**: the
+  answer said the format and frame must be among those asked and a higher rate is refused; after the run again
+  its rule 3 stands word for word ("not the one asked **and** its interval is under"), and the text beside it
+  says the indices are "not compared with the asked ones". The stage's own list says "D3 as one rule: made
+  again in full". Vet found it again in its next ask.
+- *cut 4 and specify 4* (Vet's four points). Request 14 has rule 0 (a delivered picture's FID is dropped) and
+  rule 1a (a damaged picture), rule 3 no longer takes the new payload, rule 4 cannot mark a delivered picture.
+  Request 09 takes a list of pairs and compares the indices. Changed. One wrinkle: the answer said "No -17 is
+  invented" and gave reason 7; the request keeps the answer number -17 and says it is reason 7's. The session
+  reads that as a name for the same rule, not the old rule standing.
+- Cut 3 and cut 4 were read by their lists and by searching for the old words, not line by line.
+
+**Point 5.** Specify's lists say requests 05, 08, 10 and 11 "did not rest on the change" and were kept. Each
+differs from the copy before in 33 to 40 lines, each time: the stage writes all fourteen again. Request 05 lost
+a refusal at specify 3 (an alternate under 0 was -3; -3 now means a packet of 0, and an alternate under 0 has no
+answer), and alternate 0 went from "0 whatever the rest" to "0 only when the rest is in range". Request 10's
+oracle says `next_step(-1, 0, 1)` is 0 before and 1 after. Neither was asked by anybody. So "keep the rest as
+it is" is not what happens: what is kept is what the stage remembers of it.
+
+**Not asked, reported.** Forge did not end `finished`. `check_set.py` at the end: 10 of 12 lines `ok`, the
+compiler's included; request 14 is 8,049 bytes against a bound of 8,000, and a request holds a heading "The
+test" (`run10/check_set.txt`). Two of Vet's five starts were all thinking and no answer, 0.66 USD of the 1.25.
+
+**What it says to build next**, in the order the money says:
+1. *Vet's empty answers.* Over half the run's money bought nothing. `agent-ask.sh` should bound the thinking
+   apart from the answer, or ask again once with thinking off, before anything else is measured with Vet.
+2. *Keeping is copying.* A stage that runs again should not write a file it says it keeps. Either Forge hands
+   it the list of its own files and the order says which it may write (a `change` line a file, as an answering
+   stage has), or Specify becomes one start a request, so that a request nobody named is not started at all.
+   The second is also smaller starts, which the small model does better (section 38).
+3. *The section's place* (point 3) is the role's wording, and is worth nothing until 2 is done: the list in
+   it was wrong twice (request 09 "made again in full", requests "kept").
