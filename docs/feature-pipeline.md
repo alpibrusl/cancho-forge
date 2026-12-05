@@ -2072,3 +2072,44 @@ the rest as it is, and say in the output which parts were made again and why. Th
 and that no stage number or array that is not one reaches a trap); `scripts/check_steer.sh`, 39 checks
 (two new, on the whole run with the stand-in agent: the order of the stage between names the question
 and the answer, and those files are there; an asker that had handed on nothing has no `because`).
+
+## 45. The camera case again, with a stage told why it runs again *(designed 2026-12-05, at the owner's word "1"; the rule fixed here, before the run)*
+
+Section 44 put to a run. The whole case from an empty run directory (`start.sh`): Design, Cut and
+Specify on the small model with the tools (`agent-cancho.sh`, Specify with the compiler), Vet as one
+question to the larger model (`agent-ask.sh`), as in section 42. Forge is the binary built from this
+commit's sources. A bound of 12 returns.
+
+**What is measured** is one thing: when a stage is run again with `because` lines, does it make again
+what rests on the change. Whether the run ends `finished` is not asked: section 43 found that three
+asks to Design in a row, each mending the last mend, is a design the small model may not close, and
+nothing was built for that.
+
+**How the outputs before a change are kept.** Cut and Specify write their units, requests and stubs in
+place, so the files a run again started from are gone after it. A loop outside the run directory copies
+`out/`, `set/`, `spec/`, `stub/` and `asks/` to a directory beside it each time the journal grows. It
+reads the run directory and writes nothing in it.
+
+**The rule.**
+1. The loop is `stages.sh`; Vet is `agent-ask.sh` on the larger model, every other start is
+   `agent-cancho.sh` on the small one. The session starts the script once, relays nothing, and changes
+   no file under the run directory after the start.
+2. *Was it put to the test:* at least one order of the run holds a `because` line, and the stage of
+   that order handed on. If none does, the run says nothing of section 44, and that is what is
+   reported: neither a pass nor a failure.
+3. Every output handed on from an order with a `because` line ends with a section `## Made again`.
+4. For each such hand-on the session reads the question, the answer, the stage's files as they were
+   before and as they are after. Every rule, number or name that the answer says was wrong or changed,
+   and that the files before held, is other than it was in the files after: none stands as it stood.
+   The reading is the session's; each case is listed with the words before and after.
+5. No such hand-on made again a part that did not rest on the change in a way that broke it: a request
+   or a unit that the change did not touch still says what it said (it may be written again word for
+   word; it may not have lost a rule).
+6. Spending as the programs count it: at most 1.50 USD for this run, and no start made that could pass
+   it. Reckoned: a start of Vet at most 0.375 USD (section 42; they were 0.17 to 0.32), a start of a
+   small-model stage 0.01 to 0.05; `agent-ask.sh` makes no start whose worst cost is over what is left.
+
+The run passes when 1 and 6 hold, 2 holds, and 3, 4 and 5 hold for every hand-on that 2 counts.
+
+Not asked, and reported either way: whether Forge ends `finished`; what `check_set.py` says at the end;
+whether a start of Vet is again all thinking and no answer.
