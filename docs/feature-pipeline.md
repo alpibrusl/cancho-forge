@@ -1879,3 +1879,48 @@ mending its own set.
 
 Not asked, and reported either way: whether Vet finds request 01's wrong vector, the tail of a dropped
 picture delivered as a picture, or the design's budget in two units.
+
+## 41. The reader of the requests, a first run: refused, and the session's reckoning was wrong *(run 2026-12-05; evidence `spike/feature/webcam/run8`; the reading is the session's)*
+
+**It fails section 40's rule on points 2 and 3. Forge ended `stage-silent`: Vet started twice, each
+start ran out of its money and left nothing. 2.34 of the 3.00 USD is spent and nothing was learned
+about the requests.** Points 4 and 5 were never reached. Point 1 held; point 6 held for the run (2.34
+under 3.00) and not for a start: each start was given 0.90 USD and spent 1.08 and 1.25, because the
+agent counts after an answer, and one answer of the larger model that thinks costs up to 0.48 USD.
+
+| | first start | second start |
+|---|---|---|
+| answers | 9 | 11 |
+| tool calls | 30 (26 reads, 3 of the compiler) | about 35 |
+| tokens out (thinking among them) | 44,400 | 52,900 |
+| tokens written to the cache, read from it | 76,400 and 403,000 | 80,500 and 502,000 |
+| cost | 1.08 USD | 1.25 USD |
+| how it ended | `out-of-budget`, its tenth call (the compiler, on a stub it had rewritten to try) not run | `out-of-budget`, searching the checkout for an edition line |
+
+**What went wrong, in the order it cost.**
+* *The session's reckoning.* Section 40 said a start of Vet is about 0.40 USD. Reading alone was more:
+  the design, nine requests, the notes, the stubs and the two fact files are about 75,000 tokens, written
+  once to the cache (0.28 USD) and read back at every later answer (0.02 USD each), 0.50 USD before a
+  word of judgement. The session reckoned the reading once and forgot the model's thinking.
+* *Thinking that is thrown away.* On "adaptive" the model spent 14,000 to 23,000 tokens in each of its
+  last answers (0.21 to 0.35 USD an answer). The agent does not send thinking back, so what it worked
+  out in one answer was gone at the next, and it had written nothing to a file. A reader that thinks
+  for ten answers and writes at the end leaves nothing when the money ends at answer nine.
+* *The role gave a reader a compiler and it went to mend.* Both starts found that the stubs do not
+  compile within their first compiler call, and then spent their dearest answers finding out why and
+  trying corrected stubs, which is Specify's work. The role said "compile the stubs" and did not say
+  "once, and report".
+* *Forge's rule and the bounds did their work.* Two silent starts and it stopped; the run's bound held.
+  Without them the third start would have been the same.
+
+**What it means for the design of this stage.** A reader of requests needs no tools: everything it
+reads is known before it starts, which is section 33's shape (one question, the files in it, one answer
+that is the report or the ask). That costs the reading once and no cache, keeps the thinking in the one
+answer where it is used, and cannot wander. The compiler belongs to Specify, who now has it. So: Vet as
+one question through `agent-ask.sh` on the larger model (about 45,000 tokens in and up to 16,000 out:
+0.14 and at most 0.24 USD a start, by the same prices), Specify with the compiler on the small model.
+Not run: it needs a new bound from the owner, and this section is where the old one ends.
+
+**For the agent** (cancho-agent, not built): a start's bound should hold back the worst cost of one
+answer; and an answer that ends a run for money should be said to the model one answer before, so that
+it writes what it has.
