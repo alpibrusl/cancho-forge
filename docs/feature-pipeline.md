@@ -2461,7 +2461,8 @@ camera's `/sys/bus/usb/devices/1-2/descriptors` on the Pi 5 once more, in one re
 `in/camera.descriptors.hex`.** So the held-out tests of steps 01 to 03, which hold those bytes, already hold
 this camera's, and section 54's eight passes stand for it without a new run. No file of the run changed.
 
-What the hub's absence changes is not in these bytes: the camera's isochronous transfers now go to the root
-port's own controller rather than through a hub's transaction translator. That touches the machine steps
-(the bandwidth a choice of alternate takes on the bus), which are not cut yet, and the two-camera question H5,
-which a single camera sets aside for a first path. Nothing ran on cancho-os.
+What the hub's absence changes is not in these bytes. A high-speed camera behind a high-speed hub takes no
+transaction translator, so the hub changed the path, not the camera's transfers; what changes is that the
+camera no longer shares the hub's bus time with a second camera and the servo adapters. That touches the
+machine steps (the bandwidth a choice of alternate takes), which are not cut yet, and the two-camera question
+H5, which a single camera sets aside for a first path. Nothing ran on cancho-os.
