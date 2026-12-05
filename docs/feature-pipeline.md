@@ -2452,3 +2452,16 @@ Section 51's caveats hold: nothing here ran on a camera, and the tests hold what
 request was written by the session with the test's cases in view (section 53). The six disputed steps (06,
 07, 09, 12 to 14) are not built. The bench changed after these runs (the owner, 2026-12-05): the Pi 5 now has
 one USB camera, plugged in directly, no hub. `in/camera.descriptors.hex` was taken before that change.
+
+## 55. The bench's one camera read again *(read 2026-12-05; the reading is the session's)*
+
+After the owner's change (one camera on the Pi 5, plugged into a root port, no hub), the session read the
+camera's `/sys/bus/usb/devices/1-2/descriptors` on the Pi 5 once more, in one read-only session. The camera is
+0x05a3:0x9230 at high speed (480 Mbit/s), as before. **Its 1,173 bytes are the same, byte for byte, as
+`in/camera.descriptors.hex`.** So the held-out tests of steps 01 to 03, which hold those bytes, already hold
+this camera's, and section 54's eight passes stand for it without a new run. No file of the run changed.
+
+What the hub's absence changes is not in these bytes: the camera's isochronous transfers now go to the root
+port's own controller rather than through a hub's transaction translator. That touches the machine steps
+(the bandwidth a choice of alternate takes on the bus), which are not cut yet, and the two-camera question H5,
+which a single camera sets aside for a first path. Nothing ran on cancho-os.
