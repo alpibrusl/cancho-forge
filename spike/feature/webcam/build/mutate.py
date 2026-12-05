@@ -25,6 +25,9 @@ SWAPS = [(" < ", " <= "), (" <= ", " < "), (" > ", " >= "), (" >= ", " > "), (" 
 
 # (step, file, the text, what it becomes, the rule changed). Each text occurs once in its file.
 NAMED = [
+    ("02", "uvc_desc.cho", "if bad < 0 {\n        return bad;\n    }\n    if found < 0 {", "if bad < 0 && (k == 0 || put == 0 && k == 0) {\n        return bad;\n    }\n    if found < 0 {", "a broken descriptor after an alternate: the alternates before it are the answer"),
+    ("02", "uvc_desc.cho", "nx != 0 - 5 {\n                    bad = 0 - 12;", "nx != 0 - 5 {\n                    bad = 0 - 9;", "a descriptor running past the cut is -9"),
+    ("02", "uvc_desc.cho", "going = false;\n                if cut == 1 {\n                    bad = 0 - 12;\n                }", "going = false;", "a cut configuration walked to its cut is not refused"),
     ("01", "uvc_desc.cho", "if size > 1024 {\n        return 0 - 2;", "if size > 1023 {\n        return 0 - 2;", "a packet of 1,024 refused"),
     ("01", "uvc_desc.cho", "if size > 1024 {\n        return 0 - 2;", "if size > 1025 {\n        return 0 - 2;", "a packet of 1,025 taken"),
     ("01", "uvc_desc.cho", "if extra == 3 {\n        return 0 - 4;\n    }\n", "", "the reserved count not refused"),
@@ -102,9 +105,6 @@ NAMED = [
 # may not take a side there.
 OPEN = [
     ("01", "uvc_desc.cho", "if size == 0 && extra != 0 {", "if size == 0 && field >> 11 != 0 {", "0x2000 refused -5, as the request's example says"),
-    ("02", "uvc_desc.cho", "if bad < 0 {\n        return bad;\n    }\n    if found < 0 {", "if bad < 0 && (k == 0 || put == 0 && k == 0) {\n        return bad;\n    }\n    if found < 0 {", "a broken descriptor after an alternate: the alternates before it are the answer"),
-    ("02", "uvc_desc.cho", "bad = 0 - 12;", "bad = 0 - 9;", "a descriptor running past the cut is -9"),
-    ("02", "uvc_desc.cho", "if nx == 0 - 3 {\n                going = false;", "if nx == 0 - 3 {\n                going = false;\n                if cut == 1 {\n                    bad = 0 - 12;\n                }", "a cut configuration walked to its cut is -12"),
     ("02", "uvc_desc.cho", "if l < 9 {\n                        bad = 0 - 10;", "if l < 4 {\n                        bad = 0 - 10;", "an interface of 4 to 8 bytes is read"),
     ("03", "uvc_desc.cho", "if w + 7 + cnt > len(m) {", "if w + 8 + cnt > len(m) {", None),
     ("08", "uvc_probe.cho", "if fmt <= 0 || fmt > 255 {", "if fmt == 0 || fmt > 255 || fmt < 0 - 5 {", "an index under 0 is not refused by -3 (down to -5)"),

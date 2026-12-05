@@ -2346,11 +2346,14 @@ owner's bound for the run was 1.00 USD; the ceiling given to the builder was the
 Against the rule:
 1. **Held.** `forge feature check` answered `valid: 8 steps` on the requests unchanged; no step was left out.
 2. **Not held.** Seven of eight. Step 02's two failed tests are `test_open_cut_short` and
-   `test_nothing_is_read_after_m_is_full`, and both ended in a trap, not in a wrong number: the built function
-   reads a byte outside the slice it was given. Where in the code was not traced. The second test is the judge's
-   case 02-J: the request says the function "writes only what fits and stops there", and the built code walks
-   the whole configuration twice (once to count, once to write), so it meets bytes after the last alternate
-   that fits. The other sixteen tests pass, the bench camera's six alternates among them.
+   `test_nothing_is_read_after_m_is_full`. Both ended in the trap of a failed assertion: a wrong answer.
+   *(Corrected 2026-12-05: this point first said the function reads a byte outside its slice. That was not
+   checked and is false: every read is behind `desc_at`'s bounds. A failed assertion and a read out of
+   bounds end in the same signal.)* Both are the judge's case 02-J: the request says the function "writes
+   only what fits and stops there", and the built code walks the whole configuration twice (once to count,
+   once to write) without stopping when `m` is full, so a broken descriptor or the cut after the last
+   alternate that fits is answered as a refusal. The other sixteen tests pass, the bench camera's six
+   alternates among them.
 3. **Held.** 0.087 USD spent of 0.50.
 4. The judge's list is `build/judge-list.md`. Where a request and the design disagree, the built code follows
    the request, as the tests do:
@@ -2381,7 +2384,38 @@ board. The held-out tests were written by an agent of the session, not by the ju
 
 **What to do next** (not done):
 1. Step 02 goes back to Specify with the judge's cases 02-A, 02-B and 02-J answered in the request, and is
-   built again. The trap is a defect by the repository's own rule that no input reaches a panic.
+   built again.
 2. The design and the requests are made to agree on 02-I and 03-A before step 05 or any machine step uses
    their numbers: this is a decision of the design, not of the builder.
 3. The requests' two wrong examples and the `len` parameter are corrected at Specify.
+
+## 53. Step 02's request settled and the eight built again *(designed 2026-12-05, at the owner's word; the rule fixed here, before the run)*
+
+Section 52's first choice, taken. **The request of step 02 is changed by the session, not by Specify** (a
+round of the stages was not paid for one request). Three of the judge's cases are answered in it; the others
+(02-C to 02-I) stay as they were, 02-I among them: the request still writes the packet size alone.
+
+- **02-J.** The walk ends at the endpoint of the alternate that fills `m`'s room. Nothing after it is read or
+  judged. The request now says how: two walks by the same rules, the first writing nothing, and the first
+  does not go on past that endpoint.
+- **02-B.** A broken descriptor met in the walk is a refusal with nothing written, also after alternates were
+  met. A broken configuration is not half an answer.
+- **02-A.** In a configuration cut short, the walk reaching the cut (the end of the bytes, one byte left, a
+  length past the count) is -12, whatever was met before it, since what lies after the cut is not known. A
+  length under 2 is -9, cut or not. -11 is answered only when the configuration is not cut. This is the
+  design's H1 ("a length past the count when not cut").
+
+The judge's oracle and reference follow (`build/oracle.py`): no call of step 02's test accepts two outcomes
+now (19 did), six calls are added (252 assertions, 240 before), and the three readings that were open are
+named changes that must fail the test: 15 of 15 do. The other seven held-out tests are byte for byte the
+same. `forge feature check` answers `valid: 8 steps` on the changed set.
+
+**The rule** is section 51's, on a second run from the seed, all eight steps again (step 02's file is step
+01's, and a run from the seed is the only one that says "in one run"):
+1. All eight end `accepted` with the held-out test passed. A wrong step fails the run.
+2. The builder's ceiling is 0.50 USD. With the first run's 0.087 the two stay under the owner's 1.00.
+3. Step 02's built code is read for the three cases above, and what it does is written in the reading.
+
+What a pass would not say is what section 51 says, and this besides: step 02's request was written by the
+session with the held-out test's cases in view, so a pass shows the builder can follow this request, not that
+Specify would have written it.

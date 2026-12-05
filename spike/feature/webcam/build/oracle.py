@@ -148,8 +148,7 @@ def video_alternates(b, n, m0):
     def broken(codes, number, outs):
         # A refusal met after an alternate was taken: the request says "met before the answer" and does not
         # say whether the alternates before it are an answer. Both are accepted; a refusal writes nothing.
-        if outs:
-            return refuse(codes) + accept(number, outs)
+        # (settled in the request, section 53: a refusal, the alternates before it are not an answer)
         return refuse(codes)
 
     if len(m0) < 1:
@@ -180,7 +179,7 @@ def video_alternates(b, n, m0):
         if left < 2 or b[at] < 2 or at + b[at] > count:
             under2 = b[at] < 2
             # cut short, and the descriptor runs past the cut: the request gives -9 (rule 3) and -12 (rule 5)
-            codes = [-9] if (under2 or not cut) else [-9, -12]
+            codes = [-9] if (under2 or not cut) else [-12]
             return broken(codes, number, outs)
         l, t = b[at], b[at + 1]
         if t == 4:
@@ -218,12 +217,12 @@ def video_alternates(b, n, m0):
                 if len(outs) == room:
                     return accept(number, outs)
         at += l
+    if cut:
+        return refuse([-12])
     if number is None:
-        return refuse([-11, -12] if cut else [-11])
+        return refuse([-11])
     if not outs:
         raise Unclear("02: a streaming interface and no alternate with an endpoint")
-    if cut:
-        return accept(number, outs) + refuse([-12])
     return accept(number, outs)
 
 
@@ -886,31 +885,34 @@ def gen02():
     bad[1] = 3
     case(bad, want=[-4], note="the header is judged before the walk")
 
-    f.fn("open_broken_after_an_alternate",
-         "A broken descriptor met after an alternate was taken. The request says a broken descriptor \"met\n"
-         "before the answer\" is refused and does not say whether the alternates before it are an answer.\n"
-         "Either is accepted here: the refusal with nothing written, or the alternates before it.")
+    f.fn("broken_after_an_alternate",
+         "A broken descriptor met after an alternate was taken, with room left in m: the refusal, nothing written.")
     A2 = iface(1, 2) + ep(0x81, 5, 0x0100, 1)
-    case(cfg(VC, S0, A1, bytes([0, 0]), A2), want=[-9, 1])
-    case(cfg(VC, S0, A1, A2, bytes([1])), want=[-9, 2])
-    case(cfg(VC, S0, A1, A2, bytes([9, 4, 1, 3])), want=[-9, 2])
-    case(cfg(VC, S0, A1, bytes([3, 5, 0x81]), A2), want=[-10, 1])
-    case(cfg(VC, S0, A1, bytes([2, 4]), A2), want=[-10, 1])
-    case(cfg(VC, S0, A1, iface(1, 2), ep(0x81, 5, 0x1800, 1)), want=[-10, 1])
-    case(cfg(VC, S0, A1, A2, iface(1, 3), ep(0x81, 5, 0x0401, 1)), want=[-10, 2])
+    case(cfg(VC, S0, A1, bytes([0, 0]), A2), want=[-9])
+    case(cfg(VC, S0, A1, A2, bytes([1])), want=[-9])
+    case(cfg(VC, S0, A1, A2, bytes([9, 4, 1, 3])), want=[-9])
+    case(cfg(VC, S0, A1, bytes([3, 5, 0x81]), A2), want=[-10])
+    case(cfg(VC, S0, A1, bytes([2, 4]), A2), want=[-10])
+    case(cfg(VC, S0, A1, iface(1, 2), ep(0x81, 5, 0x1800, 1)), want=[-10])
+    case(cfg(VC, S0, A1, A2, iface(1, 3), ep(0x81, 5, 0x0401, 1)), want=[-10])
 
-    f.fn("open_cut_short",
-         "A configuration cut short (n under the header's total length). The request gives -9 for a\n"
-         "descriptor running past the count and -12 \"only if the answer needs bytes past the cut\", and does\n"
-         "not say which bytes the answer needs. Accepted here: what the bytes before the cut give, or the\n"
-         "refusals the request names, with nothing written.")
-    case(cam, base=cam, n=1103, blen=1155, want=[-9, -12, 2], note="the camera, cut inside the third alternate's endpoint")
-    case(cam[:1103], n=1103, want=[-9, -12, 2], note="the same, and the slice ends at the cut")
-    case(cam, base=cam, n=1091, blen=1155, want=[2, -12], note="cut between two descriptors, after the second alternate")
-    case(cam, base=cam, n=30, blen=1155, want=[-9, -12], note="cut inside a descriptor before the streaming interface")
-    case(cam[:30], n=30, want=[-9, -12])
-    case(cam, base=cam, n=26, blen=1155, want=[-11, -12], note="cut between two descriptors before the streaming interface")
-    case(cam[:9], n=9, want=[-11, -12])
+    f.fn("cut_short",
+         "A configuration cut short (n under the header's total length): the walk reaching the cut is -12,\n"
+         "nothing written; a length under 2 before it is -9; m full before the cut is the answer.")
+    case(cam, base=cam, n=1103, blen=1155, want=[-12], note="the camera, cut inside the third alternate's endpoint")
+    case(cam[:1103], n=1103, want=[-12], note="the same, and the slice ends at the cut")
+    case(cam, base=cam, n=1091, blen=1155, want=[-12], note="cut between two descriptors, after the second alternate")
+    case(cam, base=cam, n=30, blen=1155, want=[-12], note="cut inside a descriptor before the streaming interface")
+    case(cam[:30], n=30, want=[-12])
+    case(cam, base=cam, n=26, blen=1155, want=[-12], note="cut between two descriptors before the streaming interface")
+    case(cam[:9], n=9, want=[-12])
+    case(cam, base=cam, n=1103, blen=1155, mlen=11, want=[2], note="m full at the second alternate, before the cut")
+    case(cam, base=cam, n=1103, blen=1155, mlen=16, want=[-12], note="room for a third: the cut is reached")
+    case(cam, base=cam, n=1155, blen=1155, mlen=31, want=[6], note="not cut: all six")
+    cz = list(cam[:1091]) + [0, 0]
+    case(cz, n=1093, want=[-9], note="cut, and a length under 2 before the cut: -9")
+    case(cz, n=1093, mlen=11, want=[2], note="the same with m full before it")
+    case(cfg(VC, S0, A1, A2, bytes([0, 0])), mlen=16, want=[-9], note="not cut, room for a third: the broken descriptor is met")
     case(cam, base=cam, n=1100, blen=1155, mlen=6, want=[1], note="cut after m is full: the first alternate is whole before the cut")
 
     f.fn("nothing_is_read_after_m_is_full", "The walk stops when m is full: a broken descriptor after that is not met.")
