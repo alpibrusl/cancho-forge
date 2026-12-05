@@ -1958,3 +1958,70 @@ cost is over what is left. A start of a small-model stage has been 0.01 to 0.02 
 
 Not asked, and reported either way: whether Vet finds request 01's wrong vector, the tail of a dropped
 picture delivered as a picture, or the design's budget in two units.
+
+## 43. The reader of the requests as one question, read against section 42's rule *(run 2026-12-05; evidence `spike/feature/webcam/run9`; the reading is the session's)*
+
+**It fails the rule on point 3, and on half of point 2 by the role's own word. The reader works; what it
+sent back did not reach the requests.** Forge ended `stage-silent` after 13 starts, 9 minutes and 1.13
+of the 1.50 USD.
+
+| start | stage | what it did | cost |
+|---|---|---|---|
+| 11 | vet 1 | asked Design, 2 questions | 0.176 |
+| 12 to 14 | design answers `changed: yes`; cut 4; specify 4 | | 0.058 |
+| 15 | vet 2 | asked Design, 3 questions | 0.173 |
+| 16 to 18 | design answers `changed: yes`; cut 5; specify 5 | | 0.023 |
+| 19 | vet 3 | asked Design, 3 questions | 0.318 |
+| 20 to 22 | design answers `changed: yes`; cut 6; specify 6 | | 0.032 |
+| 23 | vet 4 | an answer of 16,000 tokens, all of it thinking, no text: nothing left | 0.355 |
+| 24 | vet 5 | not made: its worst cost (0.379) was over what was left (0.366) | 0 |
+
+1. *The loop and the agents:* held.
+2. *The control:* Vet's first start did not hand on, and its second question names request 05's made-up
+   rule in so many words ("Specify therefore invented a rule: MJPEG fits only when
+   `alt_cost * 8000 >= budget`") and what a caller gets from it. It does not name a signature the
+   compiler would refuse: the role says that when the design is at fault the requests' faults are not
+   listed, and the rule asked for both. The session wrote the two against each other. Half held.
+3. *Forge's end:* **`stage-silent`**, not `finished`.
+4. *The set's checker at the end:* **twelve of twelve `ok`, the compiler's line included.** Specify, with
+   the compiler, found the signatures the compiler refuses, mended the stubs and the same lines in the
+   requests (22 writes and replaces in its first start), copied the checkout's module its stub imports,
+   and wrote down the compiler's answer: exit 0. What section 39 failed on is mended by the tool of
+   section 40.
+5. *The three requests at the end:* not reached by the rule, and read all the same. **Request 05 still
+   holds the made-up rule, word for word, and request 09 is as it was**, though the design they come
+   from was changed three times (109 of its lines differ from run 7's).
+6. *Spending:* 1.13 USD; the one start that could have passed the bound was not made.
+
+**What the reader found.** Eight questions in three asks, each with the design's words quoted, the case
+worked through in numbers and what a caller is handed. Among them all three things section 40 named as
+not asked: the budget in two units (and that a caller who passes the layer's number as stated is
+refused a bus that has room), the made-up rule of fit, and the tail of a dropped picture delivered as a
+whole picture (with the three-payload case that shows it, and that the design's own test contradicts
+it). And five the session had not seen: no rule at all for a compressed candidate's alternate, two
+rules of fit that disagree for the second camera (with the budget at which they part), a unit left
+behind in one sentence after the first mend, a comparison of bytes a microframe with bytes a second in
+the second mend, and a rule of reduction that cannot arise as written. Each ask was a true fault of the
+design as it then stood; the second and third were faults the answers to the first and second had put
+in. A start cost 0.17 to 0.32 USD.
+
+**Why the run did not end: a change does not reach the stages between.** Design answered each ask
+`changed: yes` and changed `out/design.1.md` in place. Forge then ran Cut and Specify again, each with
+its own last output as `before` and the role's word "start from it; do not start over". Neither is told
+what changed. Cut wrote "nothing in the design changed"; Specify wrote "the design and the cut have not
+changed" and kept its nine requests. So Vet read the same requests against a design that had moved, and
+by its role asked Design again whenever the design itself still had a fault. The question and its
+answer (`asks/vet.<n>-to-design.md` and `.answer.md`), which say exactly what changed and why, are
+handed to the asker and to nobody between. This is the pipeline's fault and not a model's: the stages
+did what their orders said.
+
+**The mend, not built.** When Forge runs a stage again because a stage before it answered `changed:
+yes`, the order names that question and that answer (a line `because <path>` each), and the roles say:
+read them, and make again every part of your output that rests on what they changed. That is a change
+to `forge feature next` (its order and the rule's documentation), and to the roles.
+
+**Two lesser things.** A reader's answer can be all thinking and no text at the bound (start 23): the
+agent command should ask again once at a higher bound, as section 50 of the request writer does for a
+cut reply. And three asks to Design in a row, each mending the last mend, is a design the small model
+cannot close alone: after the second return to the same stage the larger model could write the mend
+itself.
