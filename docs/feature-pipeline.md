@@ -1529,3 +1529,16 @@ What the rule does not ask: that the design be right about the video class. Nobo
 descriptor, and what the small model holds of UVC from memory is what the document must mark as such; a
 reviewer (section 33) and the board are what settle it. For comparison only, not a rule: section 32's
 Design start on the other agent cost 0.09 USD.
+
+**A first run, failed, and what it showed (2026-12-05, before the reading of section 36).** Forge refused
+with `stage-silent`: both starts of Design ended `cut-off` and left no file (0.07 USD, 5 minutes). Each
+start read well (21 tool calls in the first: the brief, the documents, the sources, in parts) and then
+gave one answer of exactly 16,000 tokens, the bound of an answer, with no text and no call in it: the
+model was writing the whole document as the argument of one `run_write`, and an argument that is cut is
+no call. Two things follow. The bound of an answer must hold the largest file a stage writes in one call
+plus what the model thinks before it (the operator's number, `STAGE_ANSWER`; 32,000 for the next run).
+And the agent ends a run on a cut answer where it could say so to the model and go on: that is
+`agent.decide`'s rule and is left as it is for this run, and noted in cancho-agent's design as not built.
+The tools have no way to add to the end of a file, so writing a long file in parts means a replace of a
+mark each time; a small model was not asked to. The run is started again in a new directory under the
+same rule and the same bound on money (1.00 USD for the case, of which 0.07 is spent).
