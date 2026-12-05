@@ -2205,7 +2205,7 @@ no third; none when the money left does not allow it and one when it does; none 
 the start. **Not checked:** the retry against a real model, and whether `--thinking disabled` is accepted by the
 model named (the request builder is cancho-code's, vendored; its values are the API's own).
 
-## 48. The camera case, gone on with from run 10 *(designed 2026-12-05; the rule fixed here, before the run; not run until the owner says the bound)*
+## 48. The camera case, gone on with from run 10 *(designed 2026-12-05; the rule fixed here, before the run)*
 
 The aim is the camera's requests accepted by their reader, so that the build can begin. The run is seeded with run
 10 as it ended: its design, cut, requests and stubs, and its journal without the last two lines (`none vet 4`,
@@ -2220,9 +2220,10 @@ the models are run 10's; `agent-ask.sh` and `ask` are section 47's.
    has. (If no first answer is empty, section 47 was not put to the test, and that is what is reported.)
 3. Forge ends `finished`, Vet's report handed on, inside the 12 returns.
 4. At the end `check_set.py` says `ok` on every line.
-5. Spending as the programs count it: at most 1.50 USD, and no ask made that could pass it. Reckoned: a start of
-   Vet 0.20 to 0.45 USD, twice that where it asks again; a run again of Cut and Specify together 0.03 to 0.09.
-   So the bound holds three or four rounds of Vet. It may not be enough to reach 3, and then 3 fails.
+5. Spending as the programs count it: at most 3.00 USD (the owner's word, "2", to the choice of 1.50 or 3.00;
+   written here before the start), and no ask made that could pass it. Reckoned: a start of Vet 0.20 to 0.45 USD,
+   twice that where it asks again; a run again of Cut and Specify together 0.03 to 0.09. So the bound holds six
+   to eight rounds of Vet. It may not be enough to reach 3, and then 3 fails.
 
 Reported either way: section 45's points 3 to 5 for every run again (the copying loop runs beside it), and each
 fault Vet names.
