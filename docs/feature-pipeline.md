@@ -2466,3 +2466,50 @@ transaction translator, so the hub changed the path, not the camera's transfers;
 camera no longer shares the hub's bus time with a second camera and the servo adapters. That touches the
 machine steps (the bandwidth a choice of alternate takes), which are not cut yet, and the two-camera question
 H5, which a single camera sets aside for a first path. Nothing ran on cancho-os.
+
+## 56. H5 and H8 settled by the session; the five disputed steps put to the builder *(designed 2026-12-05, at the owner's word; the rule fixed here, before the judge's tests are seen and before the run)*
+
+Section 50's second choice, taken after section 55. **The session settles the two points Vet never accepted,
+in place of more rounds of the stages**, and writes the five requests itself (`build2/issues`). Specify did not
+write them; they will be shown to no stage before the build.
+
+**H5, the bus choice: one camera.** The owner's bench now has one camera (section 55), so the two-camera choice
+(step 07) is **deferred, not built**. Step 06 (`one_camera`) keeps revision 4's per-microframe test: a candidate
+fits when its reserved bytes R are at most the bus's and its mean M at most R; the largest M wins; ties fall
+to the smaller alternate, format, frame and then position. What run 12's request left open is now said: which
+candidates are passed over (alternate 0, interval under 1, R under 1, M under 0), and that the function does no
+scaling for an endpoint interval (the caller's numbers are per microframe). The test (iii) of revision 4 is
+dropped: with M at most R and R at most the bus it adds nothing.
+
+**H8, the picture: one state table, every picture ends once.** Revision 4's twelve rules (0, 1, 1a, 1b, 2, 3,
+3a, 4, 5, 6, 7, 8), with a payload "not taken" and given again on the next call, are replaced by four states and
+three parts of one call:
+- the state is none, building, damaged or delivered; the transient "ended" is gone, so rule 4 (unreachable) and
+  rule 5 (withdrawn) are gone;
+- **part A**: a new FID ends the held picture: building is dropped (reason 7), damaged is dropped (reason 6),
+  delivered is let go (it was answered when delivered);
+- **part B**: then, by the state: delivered and the same FID is a repeat (-12); damaged drops the payload, and
+  EOF ends the picture dropped (reason 6); none with ERR drops the payload (-11), else starts a picture;
+- **part C**: building takes the payload: ERR damages it, no room damages it, EOF judges it (whole: delivered,
+  answered by its byte count; size wrong: dropped, reason 5).
+
+The new payload is always taken in the same call, so nothing is given twice. A dropped picture is not an
+answer: the block counts dropped pictures (word 3) with the last reason (word 4). Every picture ends exactly
+once, delivered or counted. Steps 12 (`append`), 13 (`whole`) and 14 (`decide`) are written for this block of
+five words. Step 09 (`probe_read`) is run 12's with its parameter `len` renamed `size` and the pair rule said as
+a pair.
+
+**The set** is five steps, 06, 09, 12, 13, 14, seeded with section 54's built repository (the eight steps
+already in their files). The judge is an agent of the session, briefed as in section 51.
+
+**The rule.** The run passes when:
+1. The set is `valid` by `forge feature check` before the first build, the requests unchanged after this commit.
+2. All five steps end `accepted` with the held-out test passed, in one run. A wrong step fails the run; a step
+   stuck or skipped is reported as so many of five.
+3. The builder's ceiling is fixed when the owner gives the bound, before the run, and is not passed.
+4. Every case of the judge's list where a request is unclear is written in the reading, with what the built
+   code does there.
+
+What a pass does not say: that the rules are right for a real camera's stream (nothing here ran on one), or
+that the stages would have reached them. The requests were written by the session, which had read the vet's
+four rounds of faults.
