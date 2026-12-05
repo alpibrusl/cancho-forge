@@ -41,6 +41,28 @@ fn after[&j](journal: &j [byte], bound: int) -> [] int {
     return out;
 }
 
+// Why stage u runs again after `journal`: for each pair in order, asker * 10000 + asked * 100 + the asker's run, the pairs as the
+// digits of one number in base 1000000; then * 100 + the run of u that last handed on. -1 when the journal is not read.
+fn why[&j](journal: &j [byte], u: int) -> [] int {
+    var out = 0 - 1;
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let n = feature_cut.read(flow(), spans, need);
+        if n == 4 && feature_steer.replay(flow(), spans, n, need, journal, w) >= 0 {
+            out = 0;
+            var p = feature_steer.because(n, w, u, 0);
+            while p >= 0 {
+                out = out * 1000000 + p / 16 * 10000 + p % 16 * 100 + w[600 + p];
+                p = feature_steer.because(n, w, u, p + 1);
+            }
+            out = out * 100 + feature_steer.handed(w, u);
+        }
+    }
+    return out;
+}
+
 fn run(stage: int, r: int) -> [] int {
     return 1000000 + stage * 10000 + r * 100;
 }
@@ -96,6 +118,54 @@ fn test_an_answer_that_changed_makes_what_stood_between_run_again_first() -> [] 
     test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nanswer\tspecify\t1\tdesign\tno\n", 6) == run(2, 2));
     // cut answered and changed: nothing stands between cut and specify
     test.assert(after("ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tcut\nanswer\tspecify\t1\tcut\tyes\n", 6) == run(2, 2));
+    return 0;
+}
+
+fn test_a_stage_that_runs_again_is_told_which_asks_changed_what_it_read() -> [] int {
+    // section 44. judge asked design, design changed: cut and specify, between them, are told of judge's ask
+    let one = "ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nask\tjudge\t1\tdesign\nanswer\tjudge\t1\tdesign\tyes\n";
+    test.assert(after(one, 6) == run(1, 2));
+    test.assert(why(one, 1) == 30001 * 100 + 1);
+    test.assert(why(one, 2) == 30001 * 100 + 1);
+    // design is not between, and judge has handed on nothing
+    test.assert(why(one, 0) == 1);
+    test.assert(why(one, 3) == 0);
+    // cut hands on again: it has no because now, specify still has
+    let two = "ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nask\tjudge\t1\tdesign\nanswer\tjudge\t1\tdesign\tyes\nran\tcut\t2\n";
+    test.assert(why(two, 1) == 2);
+    test.assert(why(two, 2) == 30001 * 100 + 1);
+    // an answer that changed nothing is no because
+    test.assert(why("ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nask\tjudge\t1\tdesign\nanswer\tjudge\t1\tdesign\tno\n", 1) == 1);
+    // two asks of one run, both changing: cut stands between judge and design only, specify between both pairs
+    let both = "ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nask\tjudge\t1\tdesign\nask\tjudge\t1\tcut\nanswer\tjudge\t1\tdesign\tyes\nanswer\tjudge\t1\tcut\tyes\n";
+    test.assert(why(both, 1) == 30001 * 100 + 1);
+    test.assert(why(both, 2) == (30001 * 1000000 + 30101) * 100 + 1);
+    // specify runs again and asks in place of handing on: it is still told of judge's ask, and of the output it last handed on;
+    // and a run again that left nothing does not move that output's number
+    let asked = "ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nask\tjudge\t1\tdesign\nanswer\tjudge\t1\tdesign\tyes\nran\tcut\t2\nnone\tspecify\t2\nask\tspecify\t3\tcut\nanswer\tspecify\t3\tcut\tno\n";
+    test.assert(after(asked, 6) == run(2, 4));
+    test.assert(why(asked, 2) == 30001 * 100 + 1);
+    // the second return of the same pair: only what came after the stage's last hand-on
+    let again = "ran\tdesign\t1\nran\tcut\t1\nran\tspecify\t1\nask\tjudge\t1\tdesign\nanswer\tjudge\t1\tdesign\tyes\nran\tcut\t2\nran\tspecify\t2\nask\tjudge\t2\tdesign\nanswer\tjudge\t2\tdesign\tyes\n";
+    test.assert(why(again, 1) == 30002 * 100 + 2);
+    test.assert(why(again, 2) == 30002 * 100 + 2);
+    return 0;
+}
+
+fn test_because_refuses_what_is_not_a_stage_or_a_work_array() -> [] int {
+    region g {
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let short = alloc_slice[g](312, 0);
+        test.assert(feature_steer.because(4, w, 0 - 1, 0) == 0 - 1);
+        test.assert(feature_steer.because(4, w, 4, 0) == 0 - 1);
+        test.assert(feature_steer.because(17, w, 1, 0) == 0 - 1);
+        test.assert(feature_steer.because(4, w, 1, 0 - 1) == 0 - 1);
+        test.assert(feature_steer.because(4, w, 1, 100000) == 0 - 1);
+        test.assert(feature_steer.because(4, short, 1, 0) == 0 - 1);
+        test.assert(feature_steer.handed(short, 1) == 0);
+        test.assert(feature_steer.handed(w, 16) == 0);
+        test.assert(feature_steer.handed(w, 0 - 1) == 0);
+    }
     return 0;
 }
 

@@ -1047,7 +1047,8 @@ too; else the output of that run means `ran`; else `none`.
 
 `next` prints the decision as a first line (`run <S>.<R>`, `answer <T> <S>.<R>` or `finished`) and then a
 line a file: `write` what must be left, `read` what the stage is handed, `ask` where it may ask, `before`
-what its own run before left, `change` the output an answering stage may change. So the text a stage is
+what its own run before left, `change` the output an answering stage may change (and, since section 44,
+`because`: the asks and answers that changed what a stage that runs again had read). So the text a stage is
 started with is its role's file and those lines; nobody composes it.
 
 **Checked.** 11 unit tests; `scripts/check_steer.sh`, 37 checks on the built binary, in the gate: each of
@@ -2025,3 +2026,49 @@ agent command should ask again once at a higher bound, as section 50 of the requ
 cut reply. And three asks to Design in a row, each mending the last mend, is a design the small model
 cannot close alone: after the second return to the same stage the larger model could write the mend
 itself.
+
+## 44. A stage that runs again is told why *(designed 2026-12-05, at the owner's yes; built in the same change)*
+
+Section 43's mend, built. No model is run for it: what is measured here is Forge's own order, by its
+tests. Whether the stages then remake what rests on a change is for the next run of the camera case to
+say, under a rule fixed before it.
+
+**The rule.** The order of a stage's run holds, for every ask that (1) a stage AFTER it made, (2) to a
+stage BEFORE it, (3) that was answered `changed: yes`, (4) since this stage last handed on, two lines:
+
+```
+because asks/<S>.<R>-to-<T>.md
+because asks/<S>.<R>-to-<T>.answer.md
+```
+
+the question and the answer, in that order, the pairs in the flow's order of the asker and then of the
+asked. A stage that has not handed on has none: it has made nothing that rests on what was there
+before. A stage's own asks are not among them (it has their answers as `before`). An answer `changed:
+no` gives none: nothing the stage read is other than it was.
+
+Since the asker cannot run again until every stage before it has handed on again, one pair of stages
+has at most one such answer between two hand-ons of a stage that stands between them: so Forge keeps,
+for a pair, only the last answer that changed (the line of the journal it is on, and the run), and for
+a stage the line of its last hand-on. It reads no directory and no file for this: the lines come from
+the journal alone.
+
+**A fault of `before` found on the way, and mended.** `before out/<S>.<R>.md` was printed only for a
+stage that "must run again", with R the number of its last run. Two cases were wrong. A run again that
+left nothing (`none`) raised the number, so the next order named a file that was never written. And a
+stage that ran again and asked, in place of handing on, lost the line: its next order named the answer
+it was given and not the output it must make again. Now the line names the run that last handed on,
+and it is printed whenever the stage has handed on before, with the answers it was given.
+
+**The roles.** "Start from it; do not start over" was read by the stages as "keep it": Cut and Specify
+kept every unit and every request through three changes of the design (section 43). The roles of the
+camera case now say what `because` is and what to do with it: read the question and the answer, find
+every part of your own last output that rests on what the answer changed, make those parts again, keep
+the rest as it is, and say in the output which parts were made again and why. The one-question agent
+(`agent-ask.sh`) puts the `because` files in the question as it does the `read` and `before` files.
+
+**No authority is widened**: `next` prints lines it did not print; it reads nothing more.
+
+**Checked.** 13 unit tests of `feature_steer` (two new: which asks a stage is told of, in six histories,
+and that no stage number or array that is not one reaches a trap); `scripts/check_steer.sh`, 39 checks
+(two new, on the whole run with the stand-in agent: the order of the stage between names the question
+and the answer, and those files are there; an asker that had handed on nothing has no `because`).

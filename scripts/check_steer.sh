@@ -106,7 +106,7 @@ if [ "$kind" = answer ]; then
 fi
 case $w in
   out/cut.1.md|out/specify.1.md) echo "a question" > "$(sed -n 's/^ask //p' "$order" | head -1)" ;;
-  *) for f in $(sed -n 's/^read //p;s/^before //p' "$order"); do [ -f "$f" ] || { echo "handed a file that is not there: $f"; exit 1; }; done; echo "made by $stage" > "$w" ;;
+  *) for f in $(sed -n 's/^read //p;s/^before //p;s/^because //p' "$order"); do [ -f "$f" ] || { echo "handed a file that is not there: $f"; exit 1; }; done; echo "made by $stage" > "$w" ;;
 esac
 AGENT
   chmod +x "$scratch/agent.sh"
@@ -124,6 +124,14 @@ ran	specify	2"
 read out/design.1.md
 read out/cut.3.md
 read out/specify.2.md" ]; then echo "ok   steer: finished names what each stage handed on last"; else echo "FAIL steer: the last lines"; tail -5 "$scratch/whole.out"; fail=1; fi
+  if [ "$(cat "$scratch/whole/orders/7.txt.next")" = "run cut.3
+write out/cut.3.md
+before out/cut.2.md
+because asks/specify.1-to-design.md
+because asks/specify.1-to-design.answer.md
+read out/design.1.md
+ask asks/cut.3-to-design.md" ]; then echo "ok   steer: the stage between is told why it runs again: the question and the answer that changed what it read"; else echo "FAIL steer: the order of the stage that runs again"; cat "$scratch/whole/orders/7.txt.next"; fail=1; fi
+  if [ "$(cat "$scratch/whole/orders/4.txt.next" "$scratch/whole/orders/8.txt.next" | grep -c '^because ')" = 0 ]; then echo "ok   steer: an asker that runs again, having handed on nothing, has no because"; else echo "FAIL steer: a because for a stage that had made nothing"; fail=1; fi
   if grep -q "not there\|does not begin" "$scratch/whole"/logs/*.log; then echo "FAIL steer: a stage was handed a file that is not there"; fail=1; else echo "ok   steer: every file a stage was handed was there"; fi
   sh spike/feature/stages.sh "$F" "$scratch/whole" "$scratch/agent.sh" > "$scratch/again.out" 2>&1
   if [ "$(head -1 "$scratch/again.out")" = finished ] && [ "$(cat "$scratch/whole/steer.tsv")" = "$want" ]; then echo "ok   steer: started again on a finished run, nothing runs"; else echo "FAIL steer: started again"; fail=1; fi
