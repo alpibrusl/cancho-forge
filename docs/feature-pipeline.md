@@ -931,3 +931,75 @@ is the driver and its join to the console. This run puts that to the pipeline.
 **Not claimed by this run, whatever it gives.** That the keyboard works: the thin part is written and joined
 after it, by the session, and is shown in QEMU and then on the board, and that is said apart. A second
 measurement, whether the builder can write the thin part with QEMU as its judge, is not designed here.
+
+## 25. The keyboard's driver, read against section 24's rule *(run 2026-12-05; evidence `spike/feature/kbd-drive/`; the reading is the session's)*
+
+**The rule passes.** Seven steps, seven done, none wrong, in one run.
+
+| step | holds | build | attempts | held-out test | USD |
+|---|---|---|---|---|---|
+| 01 | `room`, `most`, `begin`, `word` | accepted | 1 | pass | 0.0043 |
+| 02 | `switch`, `lost`, `set` | accepted | 1 | pass | 0.0059 |
+| 03 | `found` | accepted | 1 | pass | 0.0055 |
+| 04 | `next`, `due`, `lamps` | accepted | 1 | pass | 0.0068 |
+| 05 | `received` | accepted | 1 | pass | 0.0066 |
+| 06 | `answered` (the one that joins the others) | accepted | 1 | pass | 0.0239 |
+| 07 | `setup`, `asked` | accepted | 1 | pass | 0.0066 |
+
+The builder cost 0.060 USD for a module of 421 lines. Step 06 took 75,442 tokens in and 32,650 out, three to
+six times any other step, in one accepted attempt: the pattern of section 17 (a function that joins earlier
+ones is where the builder spends), this time under the limit.
+
+**Rule 1, the check.** `forge feature check` answered `valid: 7 steps` on the first set put to it: no return
+caused by the check. It read step 06's test as calling steps 04 and 05, which is what the cut says step 06
+needs. The Specify and judge roles had been told the check's rules in their briefs (each function's signature
+line in the request of the step that first adds it; a test calls nothing of a later step), and both said they
+held to them by script. So this run does not show the check catching a fault; it shows a set written to its
+rules passing it. The harness ran it again as its first act.
+
+**Returns between the roles: two, both to the Design role, none after the requests existed.**
+
+* The Cut returned five questions (what a function answers for a block outside the slice; an answer above 0;
+  what state a lost keyboard is left in; a flag on reaching the reading state; whether the first poll is due).
+  All five were settled in the design's text, and three helper functions were named so that two steps agree.
+* The Specify role returned five gaps it had filled with its own reading. The Design role confirmed all five
+  and changed none: no request was rewritten.
+* The judge found no request that disagrees with the design and no shown test that fails on its reference; it
+  listed six places where a request says more than the design, none changed. Of 669 mutants of its reference
+  656 fail a test; it gives the 13 that survive as changing nothing a caller can see. That reading is the
+  judge's, not checked by the session.
+
+**The stages, as the harness counted them.**
+
+| stage | tokens | minutes |
+|---|---|---|
+| Design (the driver, section 9 of the kernel's document; resumed twice for the questions) | 274,330 | 6.3 |
+| Cut | 172,549 | 1.8 |
+| Specify | 263,836 | 6.3 |
+| Judge | 166,946 | 29.7 |
+
+About 878,000 tokens and 44 minutes before the build; the build itself about five minutes. No Map or
+Research stage was run: the feature stands on the keyboard's own (section 16).
+
+**What section 24 asked to be counted: how much of the driver is on the pure side.** `kbd_drive.cho`, built by
+the pipeline: 421 lines. The thin part, written by the session from the design after the run:
+`usb_kbd.cho` 227 lines and `console.cho` 29, 256 together. So 62 lines in a hundred of the driver were built
+and judged by the pipeline. In the thin part every condition asks a pure module; whether that holds is a
+reader's to judge, no test says it.
+
+**Apart from the rule, and not a claim of this run:** joined to the kernel (cancho-os PR 174), the driver
+types at the console in QEMU at the first build that compiled: `about` pressed on QEMU's keyboard is answered,
+a key held 1,500 ms types 21 of itself, the kernel's authority report is unchanged. One fault was the
+session's own, in the thin part and found by reading before any run: the place of a count in the status line.
+Nothing has run on a board.
+
+**What this adds to sections 18 and 20, in the session's reading.**
+
+* A feature that is mostly machine code was put through the pipeline by asking the Design role to move every
+  decision into pure functions. The builder then built all of it at the first attempt, and the hand-written
+  remainder worked at once. One feature; the split was the Design role's, and how far that generalises is not
+  known.
+* Telling the roles the check's rules beforehand cost nothing and the set passed. Whether the check earns its
+  place is shown by section 18 (a set that would have been refused before 0.11 USD was spent), not by this run.
+* Still by hand: the session starts each role, carries questions between them, copies the set together, and
+  joins the result. That is the next thing to put in Forge (section 23, "What comes next").
