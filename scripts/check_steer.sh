@@ -66,6 +66,17 @@ write out/cut.2.md
 before asks/cut.1-to-design.answer.md
 read out/design.2.md
 ask asks/cut.2-to-design.md" "$F" feature next "$scratch/a"
+  # ---- a start that did not end well left nothing, whatever files are there
+  mk cutoff; echo "half a design" > "$scratch/cutoff/out/design.1.md"
+  run "ran failed: an output is there and it is not a hand-on" 0 "none	design	1" "$F" feature ran "$scratch/cutoff" design failed
+  echo d > "$scratch/cutoff/out/design.2.md"; "$F" feature ran "$scratch/cutoff" design > /dev/null
+  echo q > "$scratch/cutoff/asks/cut.1-to-design.md"
+  run "ran failed: an ask is there and it is not an ask" 0 "none	cut	1" "$F" feature ran "$scratch/cutoff" cut failed returns=3
+  echo q > "$scratch/cutoff/asks/cut.2-to-design.md"; "$F" feature ran "$scratch/cutoff" cut > /dev/null
+  printf 'changed: yes\n' > "$scratch/cutoff/asks/cut.2-to-design.answer.md"
+  run "ran failed: an answer is there and it is no answer" 0 "silent	cut	2	design" "$F" feature ran "$scratch/cutoff" design failed
+  run "ran: a word after the stage that is neither is usage" 2 "" "$F" feature ran "$scratch/cutoff" design broken
+  run "ran: failed after the bound is usage" 2 "" "$F" feature ran "$scratch/cutoff" design returns=3 failed
   # ---- the refusals of a journal
   cp "$scratch/a/steer.tsv" "$scratch/keep"
   run "returns-exhausted at one ask over the bound" 1 "returns: 1, bound 0
@@ -116,6 +127,20 @@ read out/specify.2.md" ]; then echo "ok   steer: finished names what each stage 
   if grep -q "not there\|does not begin" "$scratch/whole"/logs/*.log; then echo "FAIL steer: a stage was handed a file that is not there"; fail=1; else echo "ok   steer: every file a stage was handed was there"; fi
   sh spike/feature/stages.sh "$F" "$scratch/whole" "$scratch/agent.sh" > "$scratch/again.out" 2>&1
   if [ "$(head -1 "$scratch/again.out")" = finished ] && [ "$(cat "$scratch/whole/steer.tsv")" = "$want" ]; then echo "ok   steer: started again on a finished run, nothing runs"; else echo "FAIL steer: started again"; fail=1; fi
+  # an agent that ends badly after leaving a file: the script tells Forge, and the stage runs again
+  mk bad2
+  cat > "$scratch/agent2.sh" <<'AGENT'
+#!/bin/sh
+w=$(sed -n 's/^write //p' "$3"); echo "made by $1" > "$w"
+[ "$w" = out/cut.1.md ] && exit 1
+exit 0
+AGENT
+  chmod +x "$scratch/agent2.sh"
+  sh spike/feature/stages.sh "$F" "$scratch/bad2" "$scratch/agent2.sh" > "$scratch/bad2.out" 2>&1; rc=$?
+  if [ $rc = 0 ] && [ "$(cat "$scratch/bad2/steer.tsv")" = "ran	design	1
+none	cut	1
+ran	cut	2
+ran	specify	1" ]; then echo "ok   steer: an agent that ended badly left nothing, though its file is there"; else echo "FAIL steer: an agent that ended badly (exit $rc)"; cat "$scratch/bad2.out"; fail=1; fi
   # with `-` for the agent the script starts nothing: it leaves the order and says which stage to tell `ran` of
   mk hand
   sh spike/feature/stages.sh "$F" "$scratch/hand" - > "$scratch/hand.out" 2>&1; rc=$?

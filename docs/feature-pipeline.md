@@ -1040,6 +1040,9 @@ too; else the output of that run means `ran`; else `none`.
 6. A stage that twice in a row leaves nothing (no output, no ask; or, asked, no answer) is not run a third
    time: `stage-silent`.
 7. `ran` for a stage that is not the one `next` names is `stage-not-next`, and writes nothing.
+   *Added after section 30:* `ran <run-dir> <stage> failed` is the word of whoever started the stage that
+   the start did not end well. The stage then left nothing (`none`, or `silent` for an answer), whatever
+   files are there. `stages.sh` says it when the agent's exit status is not 0.
 8. A journal these rules could not have written is not used: `steer-journal-invalid`.
 
 `next` prints the decision as a first line (`run <S>.<R>`, `answer <T> <S>.<R>` or `finished`) and then a
@@ -1047,7 +1050,7 @@ line a file: `write` what must be left, `read` what the stage is handed, `ask` w
 what its own run before left, `change` the output an answering stage may change. So the text a stage is
 started with is its role's file and those lines; nobody composes it.
 
-**Checked.** 11 unit tests; `scripts/check_steer.sh`, 31 checks on the built binary, in the gate: each of
+**Checked.** 11 unit tests; `scripts/check_steer.sh`, 37 checks on the built binary, in the gate: each of
 the six refusals, `ran` reading each kind of result from files, and a whole run started by `stages.sh` with
 a stand-in agent (a shell script following a recipe): two returns, one of which makes the stage between run
 again, the journal compared line for line. One test reads the keyboard driver's own history (section 25)
@@ -1266,3 +1269,26 @@ two stubs (`run1/spec`, `stages/`). No test, no set. Nothing built.
 **What comes next.** (1) In `stages.sh` and `ran`: an agent's failed ending is told to Forge and is `none`.
 (2) The agent's tools widened to what the stages used. (3) Then the judge alone, on what stands, under a
 bound an owner sets knowing start 7 and 8's cost: each further dollar is the owner's to grant.
+
+## 31. Hubs asked again: section 30's two faults mended, and the small model on every stage *(designed 2026-12-05; the rule fixed here, before the run)*
+
+**Mended, at no cost.** (1) `forge feature ran ... failed` (section 26, rule 7's note), and `stages.sh`
+says it: three new checks on the binary and one whole run where a stand-in agent leaves a file and ends
+badly. (2) `agent-claude.sh`: the tools the stages reached for in section 30 are allowed (`cat`, `head`,
+`tail`, `sed`, `awk`, `wc`, `grep`, `diff`, `sort`, `cmp`), and the agent is told what its shell refuses (a
+chain, a loop, a variable before a command, `cd`, a redirection). (3) A bound on the whole run's spending,
+`STAGE_TOTAL`: what the earlier starts' logs say was spent is taken from it, and a start with nothing left
+is not made.
+
+**The owner's question:** was the small model tried on every stage? It was not. So: the same feature, the
+same brief, flow and roles as section 29, a new run directory, and `claude-haiku-5-5` (the builder's model)
+for Design, Cut, Specify and the judge.
+
+**The rule.** As section 29's four parts, with these bounds: 2.00 USD for the whole run (the owner's),
+0.70 USD a start, `returns=4`. Part 1 passes only on `finished`; any other ending is the finding. Counted
+besides: for each start the turns, the cost and the tools refused, to set beside section 30's table.
+
+**What a pass would and would not mean.** A set that `forge feature check` accepts and steps the builder
+builds would show the small model can play the roles on this feature, once. It would **not** show the
+held-out tests are good: a weak judge passes wrong code, and nothing here catches that. So, pass or fail,
+the judge's tests are to be read by a larger model or a person before the modules are used.

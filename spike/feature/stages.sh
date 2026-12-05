@@ -7,7 +7,7 @@
 # The agent command is started in the run directory with three more words: the stage, `run` or `answer`, and a file holding the
 # role's text followed by what `next` printed. It is the operator's: this script does not know what it is.
 # With `-` for the agent command the script starts nothing: it writes the order, prints `order <file>` and `then <stage>`, and ends
-# with status 3. Whoever has the agent starts it on that file, runs `forge feature ran <run dir> <stage>`, and starts this again.
+# with status 3. Whoever has the agent starts it on that file, runs `forge feature ran <run dir> <stage>` (with `failed` after the stage when the agent did not end well), and starts this again.
 # Exit 0: finished. 1: Forge refused (its lines are the last printed). 2: usage, or the agent could not be started. 3: see above.
 set -u
 forge=$1; run=$2; agent=$3; returns=${4:-}
@@ -29,7 +29,8 @@ while :; do
   [ -f "$run/roles/$stage.md" ] || { echo "no role file roles/$stage.md"; exit 2; }
   { cat "$run/roles/$stage.md"; printf '\n---\nWhat Forge asks of this run (paths are under the run directory):\n\n'; cat "$order.next"; } > "$order"
   if [ "$agent" = - ]; then echo "order $order"; echo "then $stage"; exit 3; fi
-  ( cd "$run" && $agent "$stage" "$kind" "$order" ) > "$run/logs/$i.log" 2>&1 || echo "the agent ended with status $?"
-  "$forge" feature ran "$run" "$stage" ${returns:+returns=$returns} || exit 1
+  # a start that does not end well left nothing, whatever files are there (section 30): Forge is told so
+  ended=""; ( cd "$run" && $agent "$stage" "$kind" "$order" ) > "$run/logs/$i.log" 2>&1 < /dev/null || { echo "the agent ended with status $?"; ended=failed; }
+  "$forge" feature ran "$run" "$stage" $ended ${returns:+returns=$returns} || exit 1
   [ $i -lt 60 ] || { echo "sixty starts: stopped"; exit 1; }
 done

@@ -10,7 +10,7 @@ import forge.feature_steer;
 import forge.journal_io;
 import forge.task;
 
-// `forge feature next <run-dir> [returns=<n>]` and `forge feature ran <run-dir> <stage> [returns=<n>]` (docs/feature-pipeline.md
+// `forge feature next <run-dir> [returns=<n>]` and `forge feature ran <run-dir> <stage> [failed] [returns=<n>]` (docs/feature-pipeline.md
 // section 26): which stage of a feature runs next, and what a stage that was run left. Neither starts anything: whoever starts the
 // stages asks `next`, starts what it names, and tells `ran`. `next` reads and prints; `ran` appends to the journal and writes
 // nothing else.
@@ -231,11 +231,14 @@ fn changed[&h, &f, &d](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], rel: buffe
 }
 
 // The journal's lines for what stage `st` left, by the files, after a decision that it was `st` that ran: `record` takes them.
-fn found[&h, &f, &d, &c, &s, &n, &w, &a](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], flow: &c [byte], spans: &s [int], need: &n [int], w: &w [int], act: &a [int]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+fn found[&h, &f, &d, &c, &s, &n, &w, &a](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], flow: &c [byte], spans: &s [int], need: &n [int], w: &w [int], act: &a [int], failed: bool) -> [heap, fs_read(""), file_read] buffer.Buffer {
     var record = buffer.empty(heap, 128);
     let n = act[4];
     if act[0] == feature_steer.answer() {
-        let c = changed(heap, fs, dir, ask_name(heap, buffer.empty(heap, 64), flow, spans, act[3], act[2], act[1], true));
+        var c = 0 - 1;
+        if failed == false {
+            c = changed(heap, fs, dir, ask_name(heap, buffer.empty(heap, 64), flow, spans, act[3], act[2], act[1], true));
+        }
         if c < 0 {
             record = buffer.append(heap, record, "silent\t");
         } else {
@@ -251,6 +254,9 @@ fn found[&h, &f, &d, &c, &s, &n, &w, &a](heap: &!h Heap, fs: &f Fs(""), dir: &d 
         return buffer.push(heap, record, byte_of(10));
     }
     let s = act[1];
+    if failed {
+        return buffer.push(heap, run_name_tab(heap, buffer.append(heap, record, "none\t"), flow, spans, s, act[2]), byte_of(10));
+    }
     var asked = false;
     var t = 0;
     while t < n {
@@ -280,7 +286,7 @@ fn run_name_tab[&h, &f, &s](heap: &!h Heap, text: buffer.Buffer, flow: &f [byte]
 // Both commands. `stage` is "" for `next`. Exit status: 0 a decision was printed (`next`) or what the stage left was written to the
 // journal and printed (`ran`); 1 a refusal (a line `refusal: <tag>` after a line that says where); 2 bad usage, or a run directory
 // that is not an ok path (`refusal: path-invalid`).
-fn steer[&h, &f, &i, &d, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], stage: &g [byte], bound: int) -> [heap, fs_read(""), fs_write(""), file_read, file_write, io_write, err_write] int {
+fn steer[&h, &f, &i, &d, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], stage: &g [byte], failed: bool, bound: int) -> [heap, fs_read(""), fs_write(""), file_read, file_write, io_write, err_write] int {
     if journal_io.path_ok(fs, dir) == false {
         company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
         return 2;
@@ -330,7 +336,7 @@ fn steer[&h, &f, &i, &d, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d 
                                     say(heap, io, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), stage), ": not the stage that is next"));
                                     refuse(io, feature_steer.stage_not_next());
                                 } else {
-                                    let record = found(heap, fs, dir, f, s, contents(nd), contents(wk), a);
+                                    let record = found(heap, fs, dir, f, s, contents(nd), contents(wk), a, failed);
                                     borrow record as &rb in {
                                         borrow jpath as &jp in {
                                             if journal_io.append(fs, buffer.bytes(jp), buffer.bytes(rb), fresh) == 0 {
@@ -373,20 +379,33 @@ pub fn next_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args:
             return 2;
         }
     }
-    return steer(heap, fs, io, arg(args, 3), "", bound);
+    return steer(heap, fs, io, arg(args, 3), "", false, bound);
 }
 
-// `forge feature ran <run-dir> <stage> [returns=<n>]`.
+// `forge feature ran <run-dir> <stage> [failed] [returns=<n>]`. `failed` is the word of whoever started the stage that the start
+// did not end well (the agent ended in an error, was stopped at a bound, could not be started): the stage then left nothing,
+// whatever files are there (section 30: a start cut off while it wrote left half a file, and it was taken for a hand-on).
 pub fn ran_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), fs_write(""), file_read, file_write, io_write, err_write] int {
-    if arg_count(args) != 5 && arg_count(args) != 6 || len(arg(args, 4)) == 0 {
+    let count = arg_count(args);
+    if count < 5 || count > 7 || len(arg(args, 4)) == 0 {
         return 2;
     }
+    var failed = false;
+    var at = 5;
+    if count > at && bytes.equal(arg(args, at), "failed") {
+        failed = true;
+        at = at + 1;
+    }
     var bound = feature_steer.max_returns();
-    if arg_count(args) == 6 {
-        bound = returns_of(arg(args, 5));
+    if count > at {
+        bound = returns_of(arg(args, at));
+        at = at + 1;
         if bound < 0 {
             return 2;
         }
     }
-    return steer(heap, fs, io, arg(args, 3), arg(args, 4), bound);
+    if count > at {
+        return 2;
+    }
+    return steer(heap, fs, io, arg(args, 3), arg(args, 4), failed, bound);
 }
