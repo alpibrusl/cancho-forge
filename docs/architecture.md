@@ -990,6 +990,16 @@ Both commands print all six, and `path-invalid`:
 | `stage-silent` | a stage twice in a row left nothing: no output and no ask, or, run to answer, no answer; it is not run a third time | `test_stage_silent_after_two_runs_in_a_row_that_left_nothing`; script: "stage-silent" |
 | `stage-not-next` | `forge feature ran` was told of a stage that is not the one `next` names (or the stages are finished); the journal is not written | script: "ran: a stage that is not next is refused and nothing is written" |
 
+The siblings of a product (`forge.product_siblings`, `src/product_siblings.cho`, pure; `forge product issue <product-dir>
+<sibling>`, `src/product_cmd.cho`; `docs/product-folder.md` section 3). The command prints all four, and `path-invalid`:
+
+| rule | meaning | Reached by (`tests/product_siblings_test.cho`; `scripts/check_product.sh` for the command) |
+|---|---|---|
+| `siblings-missing` | the product has no `forge/siblings.tsv` that can be read, or it is over 4,096 bytes | script: "siblings-missing" (two cases) |
+| `siblings-invalid` | `forge/siblings.tsv` is not the file the design says: a line of another shape, a last line with no line feed, a name, repository, relation or issues word that is not one, a name twice, more than 32 lines. A file with a wrong line answers for no sibling | `test_a_file_that_is_not_one_is_siblings_invalid`, `test_nothing_too_large_or_too_short_traps`; script: "siblings-invalid" |
+| `sibling-unknown` | the sibling asked for is on no line: the product has no business in that repository, and no issue is opened there | `test_a_name_on_no_line_is_sibling_unknown`; script: "sibling-unknown" |
+| `sibling-issues-closed` | the sibling's line says `none`: no issue is opened there for this product's work | script: "sibling-issues-closed" |
+
 The contract and the roadmap may add rules; none ships without its row
 here and a test.
 
