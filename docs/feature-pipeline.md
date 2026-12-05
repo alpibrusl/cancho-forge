@@ -1292,3 +1292,58 @@ besides: for each start the turns, the cost and the tools refused, to set beside
 builds would show the small model can play the roles on this feature, once. It would **not** show the
 held-out tests are good: a weak judge passes wrong code, and nothing here catches that. So, pass or fail,
 the judge's tests are to be read by a larger model or a person before the modules are used.
+
+## 32. Hubs asked on the small model, read against section 31's rule *(run 2026-12-05; evidence `spike/feature/hubwatch/run2/`; the reading is the session's)*
+
+**The rule's parts pass.** One run, one feature.
+
+| part | result |
+|---|---|
+| 1. the loop | one start of `stages.sh`, 27 minutes, ended by itself on `finished`; the session did nothing between. Eight starts of the agent, **0.41 USD** of 2.00, no start at its bound, no tool refused |
+| 2. the set | `forge feature check`: `valid: 6 steps` at the first try |
+| 3. the build | 6 of 6 done, none wrong; five at the first attempt and step 04 at the second; 0.051 USD |
+
+| start | Forge's line | what it left | USD | min | turns |
+|---|---|---|---|---|---|
+| 1 | `run design.1` | a design of 304 lines | 0.09 | 6.5 | 46 |
+| 2 | `run cut.1` | nothing (see below) | 0.01 | 1.7 | 13 |
+| 3 | `run cut.2` | a cut of six steps | 0.02 | 1.9 | 24 |
+| 4 | `run specify.1` | a question to Design | 0.07 | 4.0 | 51 |
+| 5 | `answer design specify.1` | an answer, `changed: yes` | 0.01 | 0.9 | 15 |
+| 6 | `run cut.3` | the cut again, as rule 3 says | 0.01 | 1.0 | 20 |
+| 7 | `run specify.2` | six requests | 0.03 | 2.1 | 34 |
+| 8 | `run judge.1` | six shown parts, six held-out tests (891 asserts), an oracle | 0.13 | 9.5 | 86 |
+
+Section 30, the same feature on the larger model with the faults unmended: 9.40 USD, 40 minutes, no set.
+This run: 0.46 USD with the build, a module of 199 lines built and judged. Three things differ between the
+two (the model, the tools allowed, the bounds), so the 20-fold difference in cost is the model's price
+mostly and the rest is not pulled apart.
+
+**Forge's decisions, on real work.**
+
+* *A stage that left nothing, run again.* Cut's first start ended well by its own status and wrote no file:
+  its last message says the tool that writes files was not enabled, which was not so (the same tool wrote
+  the design one start earlier and the cut one start later). Forge read no output and no ask, recorded
+  `none`, and named Cut again; the second start wrote. The cause of the first is not known.
+* *A return that mattered.* Specify found an input with no answer in the design: what the function that
+  picks the next port answers when the block's count says there are entries and none is in use. It did not
+  choose; it asked, with its proposal. Design answered and changed its document. Because the answer
+  changed the design, Forge had Cut run again before Specify, though Cut's steps came out the same six.
+  That rerun cost 0.01 USD and a minute; whether rule 3 should ask what changed before it reruns what
+  stood between is a question this one case does not settle.
+
+**What is not shown, as section 31 said beforehand.** That the held-out tests are good. The judge reports
+every check held and a reference module of its own that passes them; nobody but the judge has read the
+tests. It names one gap itself (a count at the largest integer, where the request gives no answer and no
+test looks). Until a larger model or a person has read the six tests against the design, `hub_ports` is
+built and judged by the small model alone, on both sides.
+
+**What this adds.** The four roles can be played by the builder's model, on this feature, at about a
+twentieth of a dollar a stage, with a script as the loop and nobody between the start and the end. Two of
+the eight starts needed Forge to do something other than go on, and both times its rule was the right one.
+It is one feature, a small pure module, on the second attempt at it: the brief and the roles had been used
+once already, though by other models.
+
+**What comes next.** (1) The judge's tests read by a model that is not the judge: a fifth stage, after the
+judge, that may ask it. (2) The way back from the check and the build. (3) The machine part: `hub_ports`,
+`kbd_watch` and `usb_port` are called by nothing.
