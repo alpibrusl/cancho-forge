@@ -1,0 +1,217 @@
+edition 9;
+module forge.feature_board_cmd;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import std.json;
+import forge.company_cmd;
+import forge.feature_board;
+import forge.feature_cut;
+import forge.feature_steer;
+import forge.feature_steer_cmd;
+import forge.journal_io;
+import forge.task;
+
+// `forge feature board <run-dir> [returns=<n>]` (docs/feature-pipeline.md section 37): a feature's stages, what has happened and
+// what is next, as one JSON document on standard output (`feature_board.render`), for a page to draw. It reads and prints, as
+// `forge feature next` does, and writes nothing.
+//
+// Read: `<run-dir>/flow.tsv` and `<run-dir>/steer.tsv` (Forge's own), and, if they are there, `<run-dir>/logs/1.log`, `2.log`, ...
+// up to the first that is not: the files the loop script keeps of each start (spike/feature/stages.sh). They are not Forge's, so
+// nothing is asked of them: of each, the last line that is a JSON object is put in the document as it is (an agent command's
+// line of cost), and a log with no such line is `null`. `starts` is `[{"n":1,"log":{...}},{"n":2,"log":null}, ...]`.
+//
+// A refusal of `feature_steer.decide` (the returns exhausted, a stage silent) is part of the board (`next.what` is `refused`) and
+// the exit status is 0. A flow or a journal that cannot be read is a refusal of this command: a line that says where, a line
+// `refusal: <tag>`, exit status 1, as `forge feature next` has it. 2 for bad usage or a run directory that is not an ok path.
+
+// The most starts whose logs are looked for, and the most of one log that is read.
+fn max_starts() -> [] int {
+    return 200;
+}
+
+fn max_log() -> [] int {
+    return 4194304;
+}
+
+fn under[&h, &d, &n](heap: &!h Heap, dir: &d [byte], name: &n [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), dir), "/"), name);
+}
+
+// The last line of `text` that is a JSON object, as (start, end), or (-1, -1).
+fn last_object[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] (int, int) {
+    var b = len(text);
+    var found_a = 0 - 1;
+    var found_b = 0 - 1;
+    while b > 0 && found_a < 0 {
+        var a = b;
+        while a > 0 && int_of(text[a - 1]) != 10 {
+            a = a - 1;
+        }
+        if b > a && int_of(text[a]) == 123 {
+            let tape = box_slice(heap, 3 * (b - a) + 3, 0);
+            var tape_w = tape;
+            borrow mut tape_w as &!tw in {
+                if json.parse(text[a..b], contents(tw)) >= 0 && json.is_object(contents(tw), 0) {
+                    found_a = a;
+                    found_b = b;
+                }
+            }
+            unbox_slice(heap, tape_w);
+        }
+        b = a - 1;
+    }
+    return (found_a, found_b);
+}
+
+// `[{"n":1,"log":...}, ...]` from `<dir>/logs/<i>.log`, or nothing (an empty text) when `logs/1.log` is not there.
+fn starts[&h, &f, &d](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    var i = 1;
+    var more = true;
+    while more && i <= max_starts() {
+        var rel = buffer.append(heap, buffer.empty(heap, 32), "logs/");
+        rel = buffer.append(heap, buffer.push_nat(heap, rel, i), ".log");
+        var path = buffer.empty(heap, 1);
+        borrow rel as &rb in {
+            buffer.drop(heap, path);
+            path = under(heap, dir, buffer.bytes(rb));
+        }
+        buffer.drop(heap, rel);
+        borrow path as &pb in {
+            if journal_io.exists(fs, buffer.bytes(pb)) == false {
+                more = false;
+            } else {
+                if i == 1 {
+                    out = buffer.append(heap, out, "[");
+                } else {
+                    out = buffer.append(heap, out, ",");
+                }
+                out = buffer.append(heap, buffer.push_nat(heap, buffer.append(heap, out, "{\"n\":"), i), ",\"log\":");
+                let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(pb), max_log());
+                var put = false;
+                borrow got as &gb in {
+                    if e == 0 {
+                        let (a, b) = last_object(heap, buffer.bytes(gb));
+                        if a >= 0 {
+                            out = buffer.append(heap, out, buffer.bytes(gb)[a..b]);
+                            put = true;
+                        }
+                    }
+                }
+                buffer.drop(heap, got);
+                if put == false {
+                    out = buffer.append(heap, out, "null");
+                }
+                out = buffer.append(heap, out, "}");
+            }
+        }
+        buffer.drop(heap, path);
+        i = i + 1;
+    }
+    if i > 2 || more == false && i > 2 {
+        out = buffer.append(heap, out, "]");
+    }
+    return out;
+}
+
+fn where_and_refuse[&i, &t](io: &!i Io, place: &t [byte], code: int) -> [io_write] int {
+    io.write_all(io, place);
+    io.write_all(io, "\n");
+    company_cmd.refuse(io, feature_cut.rule_name(code));
+    return 1;
+}
+
+pub fn board_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), file_read, io_write] int {
+    if arg_count(args) != 4 && arg_count(args) != 5 {
+        return 2;
+    }
+    var bound = feature_steer.max_returns();
+    if arg_count(args) == 5 {
+        let text = arg(args, 4);
+        if len(text) < 9 || len(text) > 11 || bytes.equal(text[0..8], "returns=") == false {
+            return 2;
+        }
+        bound = 0;
+        var k = 8;
+        while k < len(text) {
+            let c = int_of(text[k]);
+            if c < 48 || c > 57 {
+                return 2;
+            }
+            bound = bound * 10 + (c - 48);
+            k = k + 1;
+        }
+    }
+    let dir = arg(args, 3);
+    if journal_io.path_ok(fs, dir) == false {
+        company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+        return 2;
+    }
+    let fpath = under(heap, dir, "flow.tsv");
+    let jpath = under(heap, dir, "steer.tsv");
+    var flow = buffer.empty(heap, 1);
+    var journal = buffer.empty(heap, 1);
+    var ferr = 0;
+    var jerr = 0;
+    borrow fpath as &fp in {
+        let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(fp), feature_steer_cmd.max_flow());
+        buffer.drop(heap, flow);
+        flow = got;
+        ferr = e;
+    }
+    borrow jpath as &jp in {
+        if journal_io.exists(fs, buffer.bytes(jp)) {
+            let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(jp), feature_steer_cmd.max_journal());
+            buffer.drop(heap, journal);
+            journal = got;
+            jerr = e;
+        }
+    }
+    buffer.drop(heap, fpath);
+    buffer.drop(heap, jpath);
+    let kept = starts(heap, fs, dir);
+    var status = 1;
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let act = alloc_slice[g](4, 0);
+        borrow flow as &fb in {
+            borrow journal as &jb in {
+                borrow kept as &kb in {
+                    if ferr != 0 {
+                        where_and_refuse(io, "flow.tsv: not read, or over 8192 bytes", feature_steer.flow_missing());
+                    } else {
+                        let n = feature_cut.read(buffer.bytes(fb), spans, need);
+                        if n < 1 || n > feature_steer.max_stages() {
+                            where_and_refuse(io, "flow.tsv: not a flow", feature_steer.flow_invalid());
+                        } else {
+                            var asks = 0 - 14;
+                            if jerr == 0 {
+                                asks = feature_steer.replay(buffer.bytes(fb), spans, n, need, buffer.bytes(jb), w);
+                            }
+                            if asks < 0 {
+                                where_and_refuse(io, "steer.tsv: not read, over 65536 bytes, or not a journal of this flow", feature_steer.journal_invalid());
+                            } else {
+                                let code = feature_steer.decide(n, w, asks, bound, act);
+                                let doc = feature_board.render(heap, buffer.bytes(fb), spans, n, need, buffer.bytes(jb), w, asks, bound, code, act, buffer.bytes(kb));
+                                borrow doc as &db in {
+                                    io.write_all(io, buffer.bytes(db));
+                                    io.write_all(io, "\n");
+                                }
+                                buffer.drop(heap, doc);
+                                status = 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    buffer.drop(heap, kept);
+    buffer.drop(heap, journal);
+    buffer.drop(heap, flow);
+    return status;
+}

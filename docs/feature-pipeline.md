@@ -1617,3 +1617,47 @@ specification in hand, and it is not done.
 **What is not shown.** A stage that must run a program (the Judge): this agent has no such tool wired.
 A return between two stages on this agent. A second provider: the OpenAI-compatible adapter is in the
 agent and was not run here. The other three stages of this feature.
+
+## 37. A board: a feature's stages, seen *(built 2026-12-05, at the owner's asking)*
+
+Until now a run was read from `steer.tsv` and the loop script's output. cancho-code has a board for a
+build (a run directory read into one `board.json`, a page that draws it); this is the same two halves
+for the stages before a build.
+
+**`forge feature board <run-dir> [returns=<n>]`** prints one JSON document and writes nothing
+(`src/feature_board.cho`, pure; `src/feature_board_cmd.cho`). It holds what `forge feature next` knows:
+each stage with its needs, its state (`not-run`, `handed-on`, `asked`, `must-run-again`), its runs and how
+often in a row it left nothing; the journal as events; what is next (a stage to run, an answer to give,
+`finished`, or the refusal of the decision with its rule); the returns against their bound. It decides
+nothing: the flow is read by `feature_cut.read`, the journal by `feature_steer.replay`, the next step by
+`feature_steer.decide`, and the board says their answers in words. A decision's refusal (`stage-silent`,
+`returns-exhausted`) is part of the board and the exit status is 0; a flow or journal that cannot be read
+is refused as `next` refuses it. No new rule tag. Forge's authority is as it was (`docs/authority.txt`
+unchanged: the command reads).
+
+**The cost of each start is not Forge's to know,** and the board says so. If the loop script's logs are
+there (`logs/1.log`, `2.log`, ...), the last line of each that is a JSON object is put in as it is, under
+`starts`; a log with none is `null`. The three agent commands print such a line (`total_cost_usd`). The
+journal does not say which event a start made, so the page lists starts beside events and joins nothing.
+
+**The page.** `docs/feature-board.html` draws the document: what is next in one sentence, four numbers
+(stages handed on, questions against the bound, starts, money), the stages as boxes in the flow's order
+with their state, an arrow for every question sent back (dashed while it waits; it says whether the
+answer changed anything), the events in order, the starts. `scripts/feature-board.sh <forge> <run-dir>
+<out.html>` puts the document inside the page, so one file opens from disk; with `watch` it writes it
+again every three seconds and the page reloads. The page is HTML and JavaScript, as cancho-code's is; it
+holds no rule of Forge's.
+
+**Checked.** 4 unit tests (the document byte for byte for a run not begun, an ask open, an answer that
+changed, finished, both refusals, arrays that are not a read flow). `scripts/check_board.sh`, 26 checks
+on the built binary, in the gate: the states and the next step on directories made there, the logs'
+three shapes, that nothing in the run directory is written, that the page's document is the command's,
+and that a log holding `</script>` does not end the page's script. Seen by the session in a browser on
+four real runs (the hubs' run finished, its control stopped at an ask, the cameras' run finished, the
+cameras' second run refused): no error on the console. No mutants were run.
+
+**What it does not show.** A stage that is running: the journal has a line only when a start ends, so a
+stage in the middle of its run is drawn as "next". A line written when a start begins would mend it, and
+is a change to `forge feature ran`'s contract, not made here. The build after the stages (which steps
+built, at which attempt) is cancho-code's board, one directory further on; the two are not joined. Time:
+the journal has no clock.

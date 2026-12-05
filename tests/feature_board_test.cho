@@ -1,0 +1,79 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.feature_board;
+import forge.feature_cut;
+import forge.feature_steer;
+
+// Unit tests for src/feature_board.cho (docs/feature-pipeline.md section 37): the document for a flow and a journal, byte for byte.
+
+fn flow() -> [] &static [byte] {
+    return "design\t-\ncut\tdesign\nspecify\tdesign,cut\n";
+}
+
+// Does the board of `journal` under `bound`, with `starts`, equal `want`?
+fn board_is[&h, &j, &t, &x](heap: &!h Heap, journal: &j [byte], bound: int, starts: &t [byte], want: &x [byte]) -> [heap] bool {
+    var same = false;
+    region g {
+        let spans = alloc_slice[g](128, 0);
+        let need = alloc_slice[g](4096, 0);
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let act = alloc_slice[g](4, 0);
+        let n = feature_cut.read(flow(), spans, need);
+        let asks = feature_steer.replay(flow(), spans, n, need, journal, w);
+        if n == 3 && asks >= 0 {
+            let code = feature_steer.decide(n, w, asks, bound, act);
+            let doc = feature_board.render(heap, flow(), spans, n, need, journal, w, asks, bound, code, act, starts);
+            borrow doc as &db in {
+                same = bytes.equal(buffer.bytes(db), want);
+            }
+            buffer.drop(heap, doc);
+        }
+    }
+    return same;
+}
+
+fn test_a_run_not_begun[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(board_is(heap, "", 6, "", "{\"board\":1,\"stages\":[{\"name\":\"design\",\"needs\":[],\"state\":\"not-run\",\"runs\":0,\"silent\":0},{\"name\":\"cut\",\"needs\":[\"design\"],\"state\":\"not-run\",\"runs\":0,\"silent\":0},{\"name\":\"specify\",\"needs\":[\"design\",\"cut\"],\"state\":\"not-run\",\"runs\":0,\"silent\":0}],\"events\":[],\"next\":{\"what\":\"run\",\"stage\":\"design\",\"run\":1},\"returns\":{\"asked\":0,\"bound\":6},\"starts\":null}"));
+    return 0;
+}
+
+fn test_an_ask_open_and_then_answered_with_a_change[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(board_is(heap, "ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\n", 6, "[1]", "{\"board\":1,\"stages\":[{\"name\":\"design\",\"needs\":[],\"state\":\"handed-on\",\"runs\":1,\"silent\":0},{\"name\":\"cut\",\"needs\":[\"design\"],\"state\":\"handed-on\",\"runs\":1,\"silent\":0},{\"name\":\"specify\",\"needs\":[\"design\",\"cut\"],\"state\":\"asked\",\"runs\":1,\"silent\":0}],\"events\":[{\"kind\":\"ran\",\"stage\":\"design\",\"run\":1},{\"kind\":\"ran\",\"stage\":\"cut\",\"run\":1},{\"kind\":\"ask\",\"stage\":\"specify\",\"run\":1,\"to\":\"design\"}],\"next\":{\"what\":\"answer\",\"stage\":\"design\",\"run\":1,\"asker\":\"specify\"},\"returns\":{\"asked\":1,\"bound\":6},\"starts\":[1]}"));
+    test.assert(board_is(heap, "ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tdesign\nanswer\tspecify\t1\tdesign\tyes\n", 6, "", "{\"board\":1,\"stages\":[{\"name\":\"design\",\"needs\":[],\"state\":\"handed-on\",\"runs\":1,\"silent\":0},{\"name\":\"cut\",\"needs\":[\"design\"],\"state\":\"must-run-again\",\"runs\":1,\"silent\":0},{\"name\":\"specify\",\"needs\":[\"design\",\"cut\"],\"state\":\"asked\",\"runs\":1,\"silent\":0}],\"events\":[{\"kind\":\"ran\",\"stage\":\"design\",\"run\":1},{\"kind\":\"ran\",\"stage\":\"cut\",\"run\":1},{\"kind\":\"ask\",\"stage\":\"specify\",\"run\":1,\"to\":\"design\"},{\"kind\":\"answer\",\"stage\":\"specify\",\"run\":1,\"to\":\"design\",\"changed\":true}],\"next\":{\"what\":\"run\",\"stage\":\"cut\",\"run\":2},\"returns\":{\"asked\":1,\"bound\":6},\"starts\":null}"));
+    return 0;
+}
+
+fn test_the_ends_finished_and_the_two_refusals[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(board_is(heap, "ran\tdesign\t1\nran\tcut\t1\nask\tspecify\t1\tcut\nanswer\tspecify\t1\tcut\tno\nran\tspecify\t2\n", 6, "", "{\"board\":1,\"stages\":[{\"name\":\"design\",\"needs\":[],\"state\":\"handed-on\",\"runs\":1,\"silent\":0},{\"name\":\"cut\",\"needs\":[\"design\"],\"state\":\"handed-on\",\"runs\":1,\"silent\":0},{\"name\":\"specify\",\"needs\":[\"design\",\"cut\"],\"state\":\"handed-on\",\"runs\":2,\"silent\":0}],\"events\":[{\"kind\":\"ran\",\"stage\":\"design\",\"run\":1},{\"kind\":\"ran\",\"stage\":\"cut\",\"run\":1},{\"kind\":\"ask\",\"stage\":\"specify\",\"run\":1,\"to\":\"cut\"},{\"kind\":\"answer\",\"stage\":\"specify\",\"run\":1,\"to\":\"cut\",\"changed\":false},{\"kind\":\"ran\",\"stage\":\"specify\",\"run\":2}],\"next\":{\"what\":\"finished\"},\"returns\":{\"asked\":1,\"bound\":6},\"starts\":null}"));
+    test.assert(board_is(heap, "none\tdesign\t1\nnone\tdesign\t2\n", 6, "", "{\"board\":1,\"stages\":[{\"name\":\"design\",\"needs\":[],\"state\":\"not-run\",\"runs\":2,\"silent\":2},{\"name\":\"cut\",\"needs\":[\"design\"],\"state\":\"not-run\",\"runs\":0,\"silent\":0},{\"name\":\"specify\",\"needs\":[\"design\",\"cut\"],\"state\":\"not-run\",\"runs\":0,\"silent\":0}],\"events\":[{\"kind\":\"none\",\"stage\":\"design\",\"run\":1},{\"kind\":\"none\",\"stage\":\"design\",\"run\":2}],\"next\":{\"what\":\"refused\",\"rule\":\"stage-silent\",\"stage\":\"design\"},\"returns\":{\"asked\":0,\"bound\":6},\"starts\":null}"));
+    test.assert(board_is(heap, "ran\tdesign\t1\nask\tcut\t1\tdesign\n", 0, "", "{\"board\":1,\"stages\":[{\"name\":\"design\",\"needs\":[],\"state\":\"handed-on\",\"runs\":1,\"silent\":0},{\"name\":\"cut\",\"needs\":[\"design\"],\"state\":\"asked\",\"runs\":1,\"silent\":0},{\"name\":\"specify\",\"needs\":[\"design\",\"cut\"],\"state\":\"not-run\",\"runs\":0,\"silent\":0}],\"events\":[{\"kind\":\"ran\",\"stage\":\"design\",\"run\":1},{\"kind\":\"ask\",\"stage\":\"cut\",\"run\":1,\"to\":\"design\"}],\"next\":{\"what\":\"refused\",\"rule\":\"returns-exhausted\"},\"returns\":{\"asked\":1,\"bound\":0},\"starts\":null}"));
+    return 0;
+}
+
+fn test_arrays_that_are_not_a_read_flow_give_an_empty_board[&h](heap: &!h Heap) -> [heap] int {
+    var same = false;
+    region g {
+        let small = alloc_slice[g](2, 0);
+        let need = alloc_slice[g](4096, 0);
+        let w = alloc_slice[g](feature_steer.work(), 0);
+        let act = alloc_slice[g](4, 0);
+        let a = feature_board.render(heap, flow(), small, 3, need, "", w, 0, 6, 0, act, "");
+        let b = feature_board.render(heap, flow(), small, 0, need, "", w, 0, 6, 0, act, "");
+        let c = feature_board.render(heap, flow(), small, 17, need, "", w, 0, 6, 0, act, "");
+        borrow a as &ab in {
+            borrow b as &bb in {
+                borrow c as &cb in {
+                    same = bytes.equal(buffer.bytes(ab), "{\"board\":1,\"stages\":[]}") && bytes.equal(buffer.bytes(bb), buffer.bytes(ab)) && bytes.equal(buffer.bytes(cb), buffer.bytes(ab));
+                }
+            }
+        }
+        buffer.drop(heap, a);
+        buffer.drop(heap, b);
+        buffer.drop(heap, c);
+    }
+    test.assert(same);
+    return 0;
+}
