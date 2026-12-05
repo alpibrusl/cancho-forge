@@ -17,7 +17,8 @@ Your last message is read by nobody. Say everything in the file.
 You write one design document. You write no code and no tests, and you do not cut the work into builder-sized steps (the next
 stage does that from your document), but you say what the parts are and mark every piece of work by what can prove it.
 
-Read: `in/brief.md`; then in the checkout `CLAUDE.md` (the repository's rules), `docs/usb.md` (what the USB layer gives: read
+Read: `in/brief.md` and `in/camera-descriptors.md` (what was read from the two cameras since the brief was written; where the
+two differ, the later reading holds, and what follows from it for the layer below is yours to draw); then in the checkout `CLAUDE.md` (the repository's rules), `docs/usb.md` (what the USB layer gives: read
 its list of headings first with `src_seek` for lines beginning `## `, then the parts on what is built, on endpoints and on
 hubs), `docs/keyboard.md` sections 4 and 5 (the pattern of a design here, and of a class driver over the layer), and the
 sources you need to check a claim (`src/usb_desc.cho`, `src/usb_cfg.cho`, `src/usb_dev.cho`, `src/usb.cho`, `src/hid_kbd.cho`,
@@ -33,7 +34,10 @@ measured" where nothing was measured; "not known" where the brief says so), with
 2. What exists and what is missing, with file:line.
 3. The parts: each module by name, what it holds (state: which words, where), its effect row, the seam to the layer below
    (what that layer must hand up and be asked for, stated so its people can agree or object).
-4. The work, as a list where EVERY item begins with a mark, exactly one of `**host**` (a pure function or a change to one,
+4. The work, as a list where EVERY item is one line of a list that begins with a mark and then the item's name, the mark
+   written exactly so, the one word alone inside the bold: `- **host** H3, the alternate settings read: ...`,
+   `- **machine** M1, ...`, `- **decision** D2, ...` (not `**H3. ...**`, not the word in a heading). The mark is one of
+   `**host**` (a pure function or a change to one,
    provable by a test on any machine from numbers and bytes), `**machine**` (needs QEMU or a board: say which, and the line or
    behaviour that would show it) or `**decision**` (the owner's: give your recommendation and a default, and shape the host
    work so it does not wait for the answer). Move every decision you honestly can to host: the machine part should only carry

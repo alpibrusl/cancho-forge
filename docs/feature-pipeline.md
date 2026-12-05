@@ -1661,3 +1661,43 @@ stage in the middle of its run is drawn as "next". A line written when a start b
 is a change to `forge feature ran`'s contract, not made here. The build after the stages (which steps
 built, at which attempt) is cancho-code's board, one directory further on; the two are not joined. Time:
 the journal has no clock.
+
+## 38. The cameras' feature through three stages on cancho's agent: Design again, Cut, Specify *(designed 2026-12-05; the rule fixed here, before the run)*
+
+**What is run.** The same case (`spike/feature/webcam/`), now with a flow of three lines: Design, Cut,
+Specify, each on `agent-cancho.sh` and the small model, thinking off, in a new run directory. Three things
+changed since section 36, all before this run:
+
+* *The cameras' descriptors are in hand* (`in/camera-descriptors.md`, read on the bench's Linux host) and
+  the Design role names that file. The brief carries a dated note and is otherwise as it was.
+* *The mark's form.* Section 36 failed on it. The mend is in the role, not in the checker: the role now
+  shows one item of each kind as it must be written. The checker counts as it did.
+* *Cut and Specify have roles for this agent* (`roles/cut.md`, `roles/specify.md`): the roles of section
+  29 with the places changed to what this agent can reach. The patterns (a cut and three requests of the
+  keyboard driver) are copied into the run directory as `in/patterns/`.
+
+**What a stage on this agent cannot do, known beforehand.** It cannot start a program. So Specify writes
+its stubs without a compiler, where the role of section 29 had it compile them. Whether they compile is
+found by the session after the run, with the pinned compiler, and is a line of the rule. This is the line
+most likely to fail, and a failure there is the measure of what the missing `run` tool costs.
+
+**The rule.** The run passes when all of these hold:
+1. The loop is `stages.sh` and the agent command is `agent-cancho.sh` for every start. The session starts
+   the script once, relays nothing, and changes no file under the run directory after the start.
+2. Forge ends `finished`, with a design, a cut and a specify output handed on, inside the default bound
+   on returns. Questions sent back and answered are Forge's rule and pass.
+3. `spike/feature/webcam/check_design.py` says `ok` on every line: section 35's eight, and one more, that
+   the document says the cameras' configuration is 1,155 bytes against the layer's 1,024.
+4. `spike/feature/webcam/check_set.py` says `ok` on every line but the last: the cut is well formed, 4 to
+   20 steps in order, each needing only earlier ones, modules named for the class; a request a step, each
+   at most 8,000 bytes, with no test part and at least one function named; a stub a module holding every
+   function a request names.
+5. The checker's last line: the stubs are accepted by the pinned compiler, as the stage left them.
+6. The session reads three requests whole (the first step's, the middle one's, the last one's) against
+   the design. None states a rule the design contradicts, and none leaves an input without an answer
+   where the design gives one. The reading is the session's and is labelled so.
+7. Spending as the program counts it: at most 1.00 USD for this run, and no start made that could pass
+   it. (The case had spent 0.24 USD before; this bound is this run's own.)
+
+What the rule does not ask: that the requests can be built. No Judge and no builder runs here; whether a
+small model builds these steps is the next measure and needs the `run` tool wired for the Judge.

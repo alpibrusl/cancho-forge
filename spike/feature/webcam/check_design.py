@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A test ORACLE for section 35's rule: what of a design document can be judged without reading it. Not product logic.
+# A test ORACLE for section 35's rule (and 38's, which added the last line): what of a design document can be judged without reading it. Not product logic.
 # Usage: check_design.py <design.md> <checkout>
 # Prints one line a check, `ok` or `NO`, and ends 0 only when all hold.
 import re, sys, os
@@ -27,4 +27,5 @@ check("every place named is a file of the checkout with that many lines", not wr
 check("says what is not known", "not known" in doc.lower())
 check("marks what is from memory", "from memory" in doc.lower())
 check("speaks of isochronous transfers", "isochronous" in doc.lower())
+check("says the cameras' configuration is 1,155 bytes (over the layer's 1,024)", ("1,155" in doc or "1155" in doc) and ("1,024" in doc or "1024" in doc))
 sys.exit(1 if bad else 0)
