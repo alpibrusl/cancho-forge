@@ -1105,3 +1105,72 @@ session's own (a large model), as in sections 16 and 24.
 stand-in only). Anything about the machine part: no kernel is built and nothing runs in QEMU or on a
 board. Whether the roles' files are good: they were written by the session from the briefs of sections 16
 and 24, once.
+
+## 28. The unplugged keyboard, read against section 27's rule *(run 2026-12-05; evidence `spike/feature/unplug/`; the reading is the session's)*
+
+**The rule's three parts pass.** One run, one feature, and the stages asked nothing: so the part of section
+26 that carries a question back was **not exercised by a real stage**. It stands on its tests and the
+stand-in run only.
+
+| part of the rule | result |
+|---|---|
+| 1. the stages | `finished` after four starts, one a stage; 0 returns of 6; 0 interventions. The journal is four lines (`run1/steer.tsv`) |
+| 2. the set | `forge feature check` accepted it at the first try: `valid: 7 steps` (`run1/check.out`) |
+| 3. the build | 7 of 7 done, each accepted at the first attempt and its held-out test passed; none wrong; 0.048 USD of a 1.00 ceiling (`run1/results.tsv`) |
+
+**What the session did.** For each of the four orders: started one agent told only to read the order file
+and do what it says, then ran `forge feature ran` for the stage the script named, and started the script
+again. Before the first `next` it made the run's directory from the committed files, filled in
+`in/places.md`, and made the directory a git repository to keep a snapshot after each stage. It read each
+agent's last message (the roles say nobody does; it changed nothing).
+
+**One fault, the session's, outside the rule's three parts.** The first start of the build gave the compiler's
+path with `..` in it. The build tool refuses such a path, so every step was refused or skipped before anything
+was paid. It was started again with the path written plainly, on a new directory; the table above is that
+run. No file of a stage was touched.
+
+**The stages, as the harness counted them.**
+
+| stage | tokens | minutes | asked |
+|---|---|---|---|
+| Design | 186,178 | 5.8 | nothing |
+| Cut | 92,861 | 1.9 | nothing |
+| Specify | 113,388 | 3.5 | nothing |
+| Judge | 152,079 | 10.1 | nothing |
+
+About 545,000 tokens and 21 minutes before the build (the keyboard's driver, section 25: 878,000 and 44, with
+two returns). The build about six minutes.
+
+**What the stages left** (their words, not checked by the session beyond the three parts above).
+
+* Design: `kbd_drive.cho` is not changed; two new pure modules, `kbd_watch` (when to look again, and what a
+  look found) and `usb_port` (what a port's status word says, offered to the layer below). 14 host items, 10
+  machine, 5 decisions each with a default. It marks two facts "from memory" (two bits of a status word) and
+  one reading it did not check to the end. It says the Pi 4's keyboard sits behind a hub, so on that board the
+  feature depends on a decision about hub ports that is the owner's.
+* Cut: 7 steps, no item split or left out; six readings taken and written down in place of asking.
+* Specify: 7 requests of 3,376 to 5,351 bytes; one private helper added.
+* Judge: every check its role lists held for 7 of 7; it added a reference module in cancho of its own
+  accord, and reports 37 of 37 hand-made faults caught by the held-out tests. It notes that step 05's
+  held-out test calls functions of steps 02 and 04, which the cut does not name beside 05: the check
+  accepted that, as its rules say (the cut's needs are the step's own code's, not the test's).
+
+Built: `kbd_watch.cho` 164 lines, `usb_port.cho` 98.
+
+**What this shows, and what it does not.**
+
+* The four stages can be run from files alone. No stage needed anything said to it beyond its role's file
+  and Forge's lines, and what each left was enough for the next. That is new: in sections 16 and 24 the
+  session wrote each brief by hand, with what the stage before had reported.
+* It does not show a return decided by Forge on real work, because none happened. Whether none was needed,
+  or the roles' "take a default where it is safe" made the stages choose where they should have asked, is
+  not known: Cut took six readings and Specify took Cut's as written. A reader of the design would have to
+  say whether any of the six mattered.
+* It does not show a script as the loop with a real agent. The agents were the session's.
+* Nothing of the machine part exists. The feature does not work anywhere: two pure modules are built and
+  judged, and nothing calls them.
+
+**What comes next, in the order that needs least.** (1) An agent a script can start, so `stages.sh` runs
+whole: an operator's decision (which agent, at whose cost). (2) A return on real work: a feature whose
+design is known to leave a gap, to see the ask carried and counted. (3) The way back from the check and
+from the build to a stage. (4) The machine part as steps with a judge that is a run in QEMU.
