@@ -2227,3 +2227,30 @@ the models are run 10's; `agent-ask.sh` and `ask` are section 47's.
 
 Reported either way: section 45's points 3 to 5 for every run again (the copying loop runs beside it), and each
 fault Vet names.
+
+## 49. Section 48's run: the second ask was refused by the provider *(run 2026-12-05; evidence `spike/feature/webcam/run11`; the reading is the session's)*
+
+**The run fails the rule at point 2, in four minutes, and says nothing of the camera.** Two starts of Vet. In each
+the first answer had no text (16,000 tokens, all thinking); `agent-ask.sh` asked again with `--thinking disabled`,
+as section 47 built it; and the provider did not answer 200. Forge: `stage-silent`. Counted: 0.76 USD of the 3.00
+(at the 3 and 15 USD a million the operator's settings state; the second asks cost nothing, being refused).
+
+**The cause is the item section 47 listed as not checked**: whether the model named takes `disabled`. It does
+not. The larger model the run names refuses that word (the session read the provider's guide after the run: for
+this model the word that turns thinking off is `between_tools`, taken at effort `high` or below and with no other
+field beside it). `ask` printed only "the provider did not answer 200", so the run's own files do not say why.
+
+**Mended.**
+- `ask --thinking` takes `between_tools` too, and on an answer that is not 200 it prints the first 400 bytes of what
+  the provider said in place.
+- The second ask's word is the operator's: `STAGE_ASK_RETRY` (default `disabled`), because which word a model
+  takes is the model's. No second ask when the first already used that word.
+- `scripts/check_agent_ask.sh`: 8 checks (one new: the operator's word reaches the second ask).
+
+**A stand-in cannot find this.** The seven checks of section 47 passed because the stand-in takes any word. What
+would have found it for a few cents is one real ask with the word before the run. That is the next run's first
+start in any case.
+
+**The run again.** Section 48's rule as it stands, with `STAGE_ASK_RETRY=between_tools`, seeded as section 48
+says (run 11 changed no file of the set). Its bound is what is left of the owner's 3.00 USD after this run's
+0.76: **2.20 USD**. Fixed here before the start.

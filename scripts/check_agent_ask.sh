@@ -15,7 +15,7 @@ cat > "$scratch/ask.sh" <<'ASK'
 out=; usage=; thinking=none
 while [ $# -gt 1 ]; do case $1 in --out) out=$2 ;; --usage) usage=$2 ;; --thinking) thinking=$2 ;; esac; shift; done
 echo "thinking=$thinking" >> "$CALLS"
-if [ "$MODE" = empty-first ] && [ "$thinking" != disabled ]; then : > "$out"; echo "input_tokens=1000 output_tokens=16000 cache_creation_input_tokens=0 cache_read_input_tokens=0" >> "$usage"; exit 0; fi
+if [ "$MODE" = empty-first ] && [ "$thinking" = none ]; then : > "$out"; echo "input_tokens=1000 output_tokens=16000 cache_creation_input_tokens=0 cache_read_input_tokens=0" >> "$usage"; exit 0; fi
 if [ "$MODE" = always-empty ]; then : > "$out"; echo "input_tokens=1000 output_tokens=16000 cache_creation_input_tokens=0 cache_read_input_tokens=0" >> "$usage"; exit 0; fi
 printf 'HAND ON\nthe report\nEND\n' > "$out"; echo "input_tokens=1000 output_tokens=200 cache_creation_input_tokens=0 cache_read_input_tokens=0" >> "$usage"
 ASK
@@ -39,4 +39,6 @@ mk e; rc=$(go e empty-first STAGE_TOTAL=0.60)
 if [ "$rc" = 0 ] && [ "$(wc -l < "$scratch/e/calls.txt" | tr -d ' ')" = 2 ]; then ok "a second ask when what is left allows it"; else bad "the second ask under a bound (exit $rc)"; cat "$scratch/e/logs/1.log"; fi
 mk f; rc=$(go f always-empty STAGE_ASK_THINKING=disabled)
 if [ "$rc" = 1 ] && [ "$(cat "$scratch/f/calls.txt")" = "thinking=disabled" ]; then ok "with the thinking off by the operator's word there is no second ask"; else bad "thinking off from the start (exit $rc)"; fi
+mk g; rc=$(go g always-empty STAGE_ASK_RETRY=between_tools)
+if [ "$(tr '\n' ' ' < "$scratch/g/calls.txt")" = "thinking=none thinking=between_tools " ]; then ok "the second ask's word is the operator's"; else bad "the operator's word for the second ask"; fi
 exit $fail

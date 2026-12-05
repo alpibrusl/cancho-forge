@@ -10,6 +10,8 @@
 #   STAGE_ASK_MODEL   the model's name
 #   STAGE_ASK_TOKENS  the most tokens of one answer, the model's thinking counted in it (default 16000)
 #   STAGE_ASK_THINKING, STAGE_ASK_EFFORT  said to the model as given (ask's --thinking and --effort); unset says nothing
+#   STAGE_ASK_RETRY   the thinking word of the second ask (default disabled). Which word turns a model's thinking off is the
+#                     model's: one that refuses `disabled` may take `between_tools` (section 49)
 #   STAGE_ASK_IN, STAGE_ASK_OUT  what the operator says a million tokens in and out cost, USD (not read from anywhere)
 #   STAGE_TOTAL       the most all the starts of this run may spend, USD (as agent-claude.sh): a start whose worst cost (a
 #                     token every 2 bytes of the question, a whole answer) is over what is left is not made
@@ -60,10 +62,10 @@ set --
 [ -n "${STAGE_ASK_THINKING:-}" ] && set -- "$@" --thinking "$STAGE_ASK_THINKING"
 [ -n "${STAGE_ASK_EFFORT:-}" ] && set -- "$@" --effort "$STAGE_ASK_EFFORT"
 ask "$@"; rc=$?
-if [ "$rc" = 0 ] && ! grep -q '[^[:space:]]' "$w/reply" 2> /dev/null && [ "${STAGE_ASK_THINKING:-}" != disabled ]; then
+if [ "$rc" = 0 ] && ! grep -q '[^[:space:]]' "$w/reply" 2> /dev/null && [ "${STAGE_ASK_THINKING:-}" != "${STAGE_ASK_RETRY:-disabled}" ]; then
   if left; then
     echo "the answer had no text in it: asked again once with the thinking off"
-    ask --thinking disabled; rc=$?
+    ask --thinking "${STAGE_ASK_RETRY:-disabled}"; rc=$?
   else
     echo "the answer had no text in it, and what is left of the run's $STAGE_TOTAL does not allow asking again"
   fi
