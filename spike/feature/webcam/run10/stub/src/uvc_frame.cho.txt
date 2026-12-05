@@ -1,0 +1,73 @@
+edition 12;
+
+module uvc_frame;
+
+// uvc_frame.cho -- the payload of a video stream: its header, the pieces of one picture, the whole-picture test
+// and the decision over one payload. Pure: the picture's state is a block of six numbers in a slice the caller owns,
+// beginning at the place `at` the caller names: word 0 the FID held, 1 begun (0 or 1), 2 ended (EOF seen, 0 or 1),
+// 3 damaged (0 or 1), 4 the picture's bytes so far, 5 DELIVERED (0 or 1: the whole picture has been handed up).
+// The picture's bytes are a slice the caller owns; its length is the room.
+
+// Step 11: one payload: n bytes of p. Byte 0 is the header's length (at least 2, at most n); byte 1 the flags
+// (FID 0x01, EOF 0x02, PTS 0x04, SCR 0x08, ERR 0x40, EOH 0x80); PTS adds 4 bytes to the header, SCR 6; the header's
+// length is the offset of the data. Writes m[0] the FID, m[1] the EOF bit, m[2] the ERR bit (each 0 or 1). Answers
+// the offset of the data, or -1 when n is not within 0..len(p), -2 when n is under 1 or byte 0 is under 2 or over n,
+// -3 when the header is too short for its flags (PTS needs 2+4 bytes, SCR 2+6, counted with them), -4 when m is
+// shorter than 3. Nothing is written when it answers a refusal. (The minimum 2, and the PTS and SCR sizes, are from
+// memory: labelled, to be checked in M0.)
+pub fn header[&p, &m](p: &p [byte], n: int, m: &!m [int]) -> [] int {
+    return 0;
+}
+
+// Step 12, part A: starts the picture. `begin` sets FID held to fid and begun to 1 (the block as in the file's
+// header). Answers 0, or -1 when the six words of the block at `at` are not inside s (at < 0 or at > len(s) - 6).
+pub fn begin[&s](s: &!s [int], at: int, fid: int) -> [] int {
+    return 0;
+}
+
+// Step 12, part A: appends a payload's data: the n bytes of src beginning at offset `from` are copied to pic at the
+// picture's bytes so far (word 4), when they fit the room (len(pic)). Answers 0 when appended (word 4 grows by n), or
+// -1 when the block is not inside s, -2 when from or n is not within src (from < 0, n < 0, from + n > len(src)),
+// -4 when they do not fit: then the picture is marked damaged (word 3 becomes 1), nothing is copied, and the
+// caller drops the payload (the answer -4 is "no room"). Words 1, 2 and 5 are not written.
+pub fn append[&s, &p, &q](s: &!s [int], at: int, pic: &!p [byte], src: &q [byte], from: int, n: int) -> [] int {
+    return 0;
+}
+
+// Step 13: the whole-picture test (rule 7 of H8), with no change of state. `expected` is the whole picture's size in
+// bytes (the caller's: the uncompressed size, or 0 for MJPEG, which tests the count only). Answers 1 (whole) when word 3
+// is 0 and (expected is 0 or word 4 equals expected); 6 when word 3 is 1 (damaged earlier); 5 when the size is
+// wrong. Refusals: -1 when the block is not inside s, -2 when expected is under 0. Words 0, 1, 2 and 5 are not read.
+pub fn whole[&s](s: &s [int], at: int, expected: int) -> [] int {
+    return 0;
+}
+
+// Step 14: the picture's decision over one payload, H8's rules 1 to 8 in this order, first match wins, on the state
+// at the block `at` in s, the picture bytes pic, and the payload: fid, eof and err (each 0 or 1) and n bytes of src
+// from `from`. `expected` as in step 13. Refusals, checked first: -1 when the block is not inside s; -2 when from or
+// n is not within src (from < 0, n < 0, from + n > len(src)); -3 when expected is under 0.
+// Rules:
+// (1) err is 1: the picture is marked damaged and the payload is dropped. Answer -11.
+// (2) not begun and no FID held (word 1 is 0 and word 0 is 0): the payload starts the picture (word 0 = fid, begun 1)
+//     and its data is appended, as in step 12. Then rule (8) applies when eof is 1.
+// (3) a different FID (fid differs from word 0, the picture begun or a FID held): the OLD picture's fate is the
+//     answer. If it is not ended: it is dropped, answer -17 (the one reading not in the design's text; a number of
+//     its own so a caller can tell it). If it is ended and damaged: dropped, -16. If it is ended and its size is
+//     wrong (step 13 answers 5): dropped, -15. If it is ended and whole: it is delivered, word 5 becomes 1, and the
+//     answer is its byte count (word 4 before the clear). In all cases the state is then cleared (words 1 to 5 zero),
+//     word 0 becomes fid, and this payload starts the new picture as in rule (2) (with rule (8) if eof is 1; the
+//     new picture's own answer is then not given: the call answers the old picture's fate, the payload's data is kept
+//     in the new picture as the state says).
+// (4) same FID and (ended, word 2 is 1, or delivered, word 5 is 1): contradicts the FID after the end: damaged, dropped.
+//     Answer -12.
+// (5) same FID and not begun (word 1 is 0): contradicts the FID before the begin: damaged, dropped. Answer -13.
+// (6) same FID, begun, not ended, eof 0: if damaged already, dropped (answer -16 with the picture's damage); else
+//     append (answer -10, "not yet"); when the append does not fit it is marked damaged and dropped: answer -14.
+// (7) same FID, begun, not ended, eof 1: append (answer -14 when it does not fit, as (6)); mark ended; judge with step
+//     13: whole marks word 5 DELIVERED and answers the byte count; size wrong answers -15; damaged answers -16.
+// (8) a payload that starts a picture with eof 1 (rule (2), or rule (3)'s new picture): its data is taken, the picture
+//     is marked ended, and it is judged as (7). Its answer is the picture's fate, never -10.
+// Never writes past the room. The JPEG end marker is not checked here (D6). Pure: state is the caller's.
+pub fn decide[&s, &p, &q](s: &!s [int], at: int, pic: &!p [byte], expected: int, fid: int, eof: int, err: int, src: &q [byte], from: int, n: int) -> [] int {
+    return 0;
+}
