@@ -1421,3 +1421,61 @@ answer leaves the fault, review asks again until the bound, and that is recorded
 What it cannot show: that the reviewer finds every fault (one planted fault found is one); and anything
 about the 891 sums it cannot work out. If the report says the sums are unread, the next step is the
 judge's role, not the reviewer's: tests a reader can check.
+
+## 34. The review stage, read against section 33's rule *(run 2026-12-05; evidence `spike/feature/hubwatch/review/`; the reading is the session's)*
+
+**It passes, on all five points.** One feature, one reviewer, one planted fault.
+
+| | B, the control | A, the real one |
+|---|---|---|
+| started by | the loop script | the loop script |
+| review's starts | 1 | 1 |
+| what it left | an ask to the judge | a report |
+| Forge's end | `returns-exhausted` (2, bound 1) | `finished` |
+| tokens in / out | 74,437 / 11,317 | 74,437 / 14,923 |
+| cost by the script | 0.39 USD | 0.45 USD |
+| time | 1.5 min | 2 min |
+
+With the start lost before (section 33's correction, 0.34 USD): 1.18 USD of the 2.00.
+
+1. *The script was the loop.* The session started the script twice and nothing else; it changed no file
+   under either directory after its start.
+2. *B.* Review asked the judge. Its one question names `set/proofs/hub_ports_proof04_test.cho`,
+   `test_refusals_write_nothing`, the assert as planted and as it must be, the two sentences of the
+   requests that demand -1, and that the shown example of the same step expects -1 for the same call. It
+   quotes the requests and not the design, as its role says. Forge counted a second return against a bound
+   of one and refused.
+3. *A.* `finished`; review asked nothing.
+4. *A's report* has a line for each of the six steps, all `sound`, three faults it did not ask about, and
+   `verdict: the tests can be trusted`.
+5. *Spending* under the bounds.
+
+**What the report is worth.** More than a verdict line: it says what it did. It worked out the returned
+values from the design (about 130 asserts by its own count), and it solved where the tests' pseudo-random
+fill leaves an entry free (for the fill `(37 i + s) mod 201 - 100` with s = 2 it finds i = 95, the key of
+entry 31; the session checked this one: 37 * 95 = 3515 = 17 * 201 + 98). It says plainly that it did
+**not** recompute the sums over the slice, and what it did instead: the same state has the same sum
+wherever it recurs in the six files. So the returned values have been read by a second model against the
+design; the 891 sums have been checked for agreeing with each other, not for being right. A wrong sum
+would refuse a right implementation, not take a wrong one, and the build of section 32 passed all six
+tests, so the sums agree with one built module too. That is three witnesses that agree (the judge's
+Python, the builder's cancho, the reviewer's reading of the values), two of them the small model.
+
+Its three lesser faults are real and small: three functions' edge of the block's place is tested only
+through the shared private check; a count at the largest integer traps where the request says no trap
+(the judge had said so); one redundant line in a test.
+
+**What it does not show.** That the reviewer finds faults in general: it found one, of the easiest kind,
+and one finding is one. That a return from review mends anything: in A it asked nothing, and in B Forge
+was told to stop at the ask, so the judge answering a reviewer has not been seen. And the report's own
+counts ("about 30 asserts") are its word.
+
+**The agent.** This stage ran on Forge's own caller: a cancho program, one question, one answer, no tools.
+It was enough here because everything to read fits one question (153,237 bytes). It cost about as much
+in two minutes as the four stages on the small model with tools cost in twenty-seven: the price is the
+larger model reading 74,000 tokens, not the harness.
+
+**What comes next.** (1) The way back from the check and the build, which a review that asks after a
+build would also need. (2) The four other stages off the command-line agent: a loop of Forge's own, or
+roles cut to one question each where no compiler is needed (Design, Cut and Specify read; only the Judge
+runs things). (3) The machine part.
