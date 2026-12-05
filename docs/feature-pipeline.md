@@ -1479,3 +1479,53 @@ larger model reading 74,000 tokens, not the harness.
 build would also need. (2) The four other stages off the command-line agent: a loop of Forge's own, or
 roles cut to one question each where no compiler is needed (Design, Cut and Specify read; only the Judge
 runs things). (3) The machine part.
+
+## 35. The stages on cancho's own agent, and a new feature: the robot's two cameras *(designed 2026-12-05; the rule fixed here, before the run)*
+
+**The owner's direction (2026-12-05).** Forge runs on cancho's resources: its agents are cancho programs, they
+use tools, and they speak to more than one provider. And the cases it is measured on come from cancho-os.
+
+**What was there, unlooked at.** Section 33 said neither Forge nor cancho-code has a loop in which a model
+reads files and runs commands for work that is not a build. That is true of those two repositories and was
+the wrong place to stop looking. `cancho-agent` has the loop's decisions, pure (`agent.decide`), adapters
+with tool calls for Anthropic and for the OpenAI-compatible servers (Ollama, llama.cpp, vLLM, Mistral), an
+MCP client, and a scripted model for tests. `cancho-tools` has the tools (search, list, read a range, write
+and replace guarded by a hash, each beneath a root it cannot leave) and an MCP server that offers them.
+What was missing was the loop run as a program, a way to keep the provider from billing the whole
+conversation again at every step, and money counted from the four token counts. Those are now
+`cancho-agent`'s `bin/stage` (its docs/design.md section 9; cancho-agent PR 2): 5 unit tests, 26 checks of
+the built program with the scripted model against the real tool server, one three-step task on the small
+model by hand (the cache read on step 2; 0.0008 USD).
+
+**How a stage is started on it.** `spike/feature/agent-cancho.sh`, an agent command for `stages.sh` like
+the other two. The tool server twice: `src_` over the checkout, only its read-only tools offered (search,
+list, read a range), and `run_` over the run directory (the same and write, replace). No shell and no
+`run` tool: a stage on this agent cannot start a program. That is enough for Design, Cut and Specify as
+their roles stand and not for the Judge, who runs the compiler; cancho-tools' `run` (a fixed programs
+directory, baked at build) is the way, and is not wired here yet.
+
+**The case.** "cancho-os gives the robot pictures from its two USB cameras" (`spike/feature/webcam/`).
+It is harder than the two rounds before in one way that matters: nothing of it exists (no video class, no
+isochronous endpoint in the layer), and the cameras' descriptors are not in hand, so the brief says what
+is not known and forbids resting on it. This section measures the first stage only: Design, on the small
+model, on cancho's agent. The flow has that one line.
+
+**The rule.** The stage passes when all of these hold:
+1. The loop is `stages.sh` and the agent command is `agent-cancho.sh`: no other vendor's agent runs. The
+   session starts the script, relays nothing, and changes no file under the run directory after the start.
+2. Forge ends `finished`, with `out/design.<n>.md` handed on. A start that left nothing and was run again
+   is Forge's rule and passes.
+3. `spike/feature/webcam/check_design.py` says `ok` on every line: five numbered headings; at most 400
+   lines; at least 6 host items, 2 machine items and 1 decision, each marked; at least 8 places named as
+   file:line, every one a file of the checkout with that many lines; it says what is not known, marks what
+   is from memory, and speaks of isochronous transfers.
+4. Of the places named, the session opens ten (the first ten in the checker's order) and at least nine
+   say what the document says they say.
+5. Spending as the program counts it: at most 1.00 USD for the run (the small model at 0.10 and 0.50 USD
+   a million tokens in and out, 0.125 written to the cache and 0.01 read: worked out from section 32's
+   logs), and no start made that could pass it.
+
+What the rule does not ask: that the design be right about the video class. Nobody here has a camera's
+descriptor, and what the small model holds of UVC from memory is what the document must mark as such; a
+reviewer (section 33) and the board are what settle it. For comparison only, not a rule: section 32's
+Design start on the other agent cost 0.09 USD.
