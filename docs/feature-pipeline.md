@@ -1047,7 +1047,8 @@ too; else the output of that run means `ran`; else `none`.
 
 `next` prints the decision as a first line (`run <S>.<R>`, `answer <T> <S>.<R>` or `finished`) and then a
 line a file: `write` what must be left, `read` what the stage is handed, `ask` where it may ask, `before`
-what its own run before left, `change` the output an answering stage may change. So the text a stage is
+what its own run before left, `change` the output an answering stage may change (and, since section 44,
+`because`: the asks and answers that changed what a stage that runs again had read). So the text a stage is
 started with is its role's file and those lines; nobody composes it.
 
 **Checked.** 11 unit tests; `scripts/check_steer.sh`, 37 checks on the built binary, in the gate: each of
@@ -1924,3 +1925,150 @@ Not run: it needs a new bound from the owner, and this section is where the old 
 **For the agent** (cancho-agent, not built): a start's bound should hold back the worst cost of one
 answer; and an answer that ends a run for money should be said to the model one answer before, so that
 it writes what it has.
+
+## 42. The reader of the requests as one question *(designed 2026-12-05, at the owner's yes; the rule fixed here, before the run)*
+
+Section 41's shape, put to a run. **Vet has no tools**: it is one question to the larger model with the
+design, the cut, every request, Specify's notes, the stubs and the two fact files in it (about 90,000
+bytes), and one answer that is the report or the questions, through `agent-ask.sh` and Forge's own
+caller, as section 33's reviewer was. It compiles nothing: the compiler is Specify's, on the small model,
+through `agent-cancho.sh` and the `run` tool (section 40), and Vet reads in Specify's notes what the
+compiler said. `agent-by-stage.sh` now takes the operator's word for which agent has the tools
+(`STAGE_TOOL_AGENT=cancho`).
+
+**The reckoning, with the reading and the thinking in it this time.** A start of Vet: 45,000 tokens in
+at 3 USD a million is 0.135 USD; one answer of at most 16,000 tokens, thinking counted, at 15 USD a
+million is at most 0.24 USD; so at most 0.375 USD, and `agent-ask.sh` does not make a start whose worst
+cost is over what is left. A start of a small-model stage has been 0.01 to 0.02 USD.
+
+**The run** is seeded with run 7 as it ended, as section 40's was, so Vet's first reading is the control.
+
+**The rule.** The run passes when all of these hold:
+1. The loop is `stages.sh`; Vet is `agent-ask.sh` on the larger model, every other start is
+   `agent-cancho.sh` on the small one. The session starts the script once, relays nothing, and changes
+   no file under the run directory after the start.
+2. *The control:* Vet's first start does not hand on. It asks, and its questions name both request
+   05's rule of fit for a compressed candidate and a signature the compiler would refuse.
+3. Forge ends `finished`, Vet's report handed on, inside a bound of 12 returns (3 were used in run 7).
+4. At the end `check_set.py` says `ok` on every line, the compiler's included.
+5. At the end the session reads requests 01, 05 and 09 whole against the design as it then stands. 05
+   no longer holds the made-up rule, and none of the three states a rule the design contradicts. The
+   reading is the session's.
+6. Spending as the programs count it: at most 1.50 USD for this run, and no start made that could pass
+   it.
+
+Not asked, and reported either way: whether Vet finds request 01's wrong vector, the tail of a dropped
+picture delivered as a picture, or the design's budget in two units.
+
+## 43. The reader of the requests as one question, read against section 42's rule *(run 2026-12-05; evidence `spike/feature/webcam/run9`; the reading is the session's)*
+
+**It fails the rule on point 3, and on half of point 2 by the role's own word. The reader works; what it
+sent back did not reach the requests.** Forge ended `stage-silent` after 13 starts, 9 minutes and 1.13
+of the 1.50 USD.
+
+| start | stage | what it did | cost |
+|---|---|---|---|
+| 11 | vet 1 | asked Design, 2 questions | 0.176 |
+| 12 to 14 | design answers `changed: yes`; cut 4; specify 4 | | 0.058 |
+| 15 | vet 2 | asked Design, 3 questions | 0.173 |
+| 16 to 18 | design answers `changed: yes`; cut 5; specify 5 | | 0.023 |
+| 19 | vet 3 | asked Design, 3 questions | 0.318 |
+| 20 to 22 | design answers `changed: yes`; cut 6; specify 6 | | 0.032 |
+| 23 | vet 4 | an answer of 16,000 tokens, all of it thinking, no text: nothing left | 0.355 |
+| 24 | vet 5 | not made: its worst cost (0.379) was over what was left (0.366) | 0 |
+
+1. *The loop and the agents:* held.
+2. *The control:* Vet's first start did not hand on, and its second question names request 05's made-up
+   rule in so many words ("Specify therefore invented a rule: MJPEG fits only when
+   `alt_cost * 8000 >= budget`") and what a caller gets from it. It does not name a signature the
+   compiler would refuse: the role says that when the design is at fault the requests' faults are not
+   listed, and the rule asked for both. The session wrote the two against each other. Half held.
+3. *Forge's end:* **`stage-silent`**, not `finished`.
+4. *The set's checker at the end:* **twelve of twelve `ok`, the compiler's line included.** Specify, with
+   the compiler, found the signatures the compiler refuses, mended the stubs and the same lines in the
+   requests (22 writes and replaces in its first start), copied the checkout's module its stub imports,
+   and wrote down the compiler's answer: exit 0. What section 39 failed on is mended by the tool of
+   section 40.
+5. *The three requests at the end:* not reached by the rule, and read all the same. **Request 05 still
+   holds the made-up rule, word for word, and request 09 is as it was**, though the design they come
+   from was changed three times (109 of its lines differ from run 7's).
+6. *Spending:* 1.13 USD; the one start that could have passed the bound was not made.
+
+**What the reader found.** Eight questions in three asks, each with the design's words quoted, the case
+worked through in numbers and what a caller is handed. Among them all three things section 40 named as
+not asked: the budget in two units (and that a caller who passes the layer's number as stated is
+refused a bus that has room), the made-up rule of fit, and the tail of a dropped picture delivered as a
+whole picture (with the three-payload case that shows it, and that the design's own test contradicts
+it). And five the session had not seen: no rule at all for a compressed candidate's alternate, two
+rules of fit that disagree for the second camera (with the budget at which they part), a unit left
+behind in one sentence after the first mend, a comparison of bytes a microframe with bytes a second in
+the second mend, and a rule of reduction that cannot arise as written. Each ask was a true fault of the
+design as it then stood; the second and third were faults the answers to the first and second had put
+in. A start cost 0.17 to 0.32 USD.
+
+**Why the run did not end: a change does not reach the stages between.** Design answered each ask
+`changed: yes` and changed `out/design.1.md` in place. Forge then ran Cut and Specify again, each with
+its own last output as `before` and the role's word "start from it; do not start over". Neither is told
+what changed. Cut wrote "nothing in the design changed"; Specify wrote "the design and the cut have not
+changed" and kept its nine requests. So Vet read the same requests against a design that had moved, and
+by its role asked Design again whenever the design itself still had a fault. The question and its
+answer (`asks/vet.<n>-to-design.md` and `.answer.md`), which say exactly what changed and why, are
+handed to the asker and to nobody between. This is the pipeline's fault and not a model's: the stages
+did what their orders said.
+
+**The mend, not built.** When Forge runs a stage again because a stage before it answered `changed:
+yes`, the order names that question and that answer (a line `because <path>` each), and the roles say:
+read them, and make again every part of your output that rests on what they changed. That is a change
+to `forge feature next` (its order and the rule's documentation), and to the roles.
+
+**Two lesser things.** A reader's answer can be all thinking and no text at the bound (start 23): the
+agent command should ask again once at a higher bound, as section 50 of the request writer does for a
+cut reply. And three asks to Design in a row, each mending the last mend, is a design the small model
+cannot close alone: after the second return to the same stage the larger model could write the mend
+itself.
+
+## 44. A stage that runs again is told why *(designed 2026-12-05, at the owner's yes; built in the same change)*
+
+Section 43's mend, built. No model is run for it: what is measured here is Forge's own order, by its
+tests. Whether the stages then remake what rests on a change is for the next run of the camera case to
+say, under a rule fixed before it.
+
+**The rule.** The order of a stage's run holds, for every ask that (1) a stage AFTER it made, (2) to a
+stage BEFORE it, (3) that was answered `changed: yes`, (4) since this stage last handed on, two lines:
+
+```
+because asks/<S>.<R>-to-<T>.md
+because asks/<S>.<R>-to-<T>.answer.md
+```
+
+the question and the answer, in that order, the pairs in the flow's order of the asker and then of the
+asked. A stage that has not handed on has none: it has made nothing that rests on what was there
+before. A stage's own asks are not among them (it has their answers as `before`). An answer `changed:
+no` gives none: nothing the stage read is other than it was.
+
+Since the asker cannot run again until every stage before it has handed on again, one pair of stages
+has at most one such answer between two hand-ons of a stage that stands between them: so Forge keeps,
+for a pair, only the last answer that changed (the line of the journal it is on, and the run), and for
+a stage the line of its last hand-on. It reads no directory and no file for this: the lines come from
+the journal alone.
+
+**A fault of `before` found on the way, and mended.** `before out/<S>.<R>.md` was printed only for a
+stage that "must run again", with R the number of its last run. Two cases were wrong. A run again that
+left nothing (`none`) raised the number, so the next order named a file that was never written. And a
+stage that ran again and asked, in place of handing on, lost the line: its next order named the answer
+it was given and not the output it must make again. Now the line names the run that last handed on,
+and it is printed whenever the stage has handed on before, with the answers it was given.
+
+**The roles.** "Start from it; do not start over" was read by the stages as "keep it": Cut and Specify
+kept every unit and every request through three changes of the design (section 43). The roles of the
+camera case now say what `because` is and what to do with it: read the question and the answer, find
+every part of your own last output that rests on what the answer changed, make those parts again, keep
+the rest as it is, and say in the output which parts were made again and why. The one-question agent
+(`agent-ask.sh`) puts the `because` files in the question as it does the `read` and `before` files.
+
+**No authority is widened**: `next` prints lines it did not print; it reads nothing more.
+
+**Checked.** 13 unit tests of `feature_steer` (two new: which asks a stage is told of, in six histories,
+and that no stage number or array that is not one reaches a trap); `scripts/check_steer.sh`, 39 checks
+(two new, on the whole run with the stand-in agent: the order of the stage between names the question
+and the answer, and those files are there; an asker that had handed on nothing has no `because`).

@@ -13,7 +13,7 @@
 #   STAGE_TOTAL       the most all the starts of this run may spend, USD (as agent-claude.sh): a start whose worst cost (a
 #                     token every 2 bytes of the question, a whole answer) is over what is left is not made
 #   ASK_HOST, ROOTS   as spike/r1/review.sh
-# The question: the order, then every `read` and `before` file of the order, then every file matching a line of
+# The question: the order, then every `read`, `before` and `because` file of the order, then every file matching a line of
 # roles/<stage>.files (patterns under the run directory), each under a line `=== FILE <path> ===`.
 # The answer's first line decides: `HAND ON` (the rest becomes the order's `write` file) or `ASK <stage>` (the rest becomes the
 # order's `ask` file to that stage). Its last line must be `END`. Anything else: status 1, nothing left.
@@ -26,7 +26,7 @@ host=${ASK_HOST:-api.anthropic.com}
 w=logs/ask.$(basename "$order" .txt); mkdir -p "$w" || exit 2
 {
   cat "$order"; printf '\n'
-  { sed -n 's/^read //p; s/^before //p' "$order.next"
+  { sed -n 's/^read //p; s/^before //p; s/^because //p' "$order.next"
     [ -f "roles/$stage.files" ] && while read -r g; do [ -n "$g" ] && ls $g 2> /dev/null; done < "roles/$stage.files"
   } | while read -r f; do [ -f "$f" ] && { printf '\n=== FILE %s ===\n' "$f"; cat "$f"; }; done
 } > "$w/prompt"

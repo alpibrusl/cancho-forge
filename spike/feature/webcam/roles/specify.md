@@ -11,8 +11,15 @@ After this text comes "What Forge asks of this run": a first line and then lines
   two readings that change what you would write), write your questions to this path INSTEAD of handing on: then do not write the
   `write` file. Ask only what blocks you; where a default is safe, take it and say so in your output. Every ask is counted, and
   the feature has a bound on them.
-- `before <path>`: what your own stage left the last time it ran: an answer you were given, or the output you must now make again
-  because what you read has changed. Start from it; do not start over.
+- `before <path>`: what your own stage left before: an answer you were given, or the output you last handed on, which you must
+  now make again because what you read has changed.
+- `because <path>`: why you run again. They come in pairs: a question a LATER stage asked an EARLIER stage, and that stage's
+  answer, which begins `changed: yes`. The earlier stage's output (your `read` file) is no longer what you read when you made
+  your `before` output. Read every question and every answer. Then go through your `before` output part by part: every part
+  that rests on something the answer changed, corrected or took back, you make again from the `read` files as they are now;
+  every other part you keep as it is. A part that repeats a rule, a number or a name the answer says was wrong is wrong too,
+  even if nobody asked about that part. End your output with a section `## Made again` that lists each part you made again and
+  the question that caused it, or says that no part rested on the change and why.
 - If the first line is `answer <you> <asker>`: you are run only to answer. `read` is the question, `write` is where your answer
   goes, `change` is your own earlier output. The FIRST LINE of your answer must be exactly `changed: yes` or `changed: no`
   (yes when you changed your output, or anything else you made, to answer: a request under `spec/`, a stub; then change them
