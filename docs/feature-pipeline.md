@@ -1728,3 +1728,27 @@ Two mends before a third run, the rule as it is:
   web, or the document in the checkout, would not need it.
 
 Of this run's 1.00 USD, 0.065 is spent; the third run may spend what is left.
+
+**A third run, refused: `returns-exhausted`, and the cause is the run directory (2026-12-05;
+`spike/feature/webcam/run6`; 14 starts, 6 minutes, 0.14 USD).** What worked: Design handed on and passes
+its checker on all nine lines (11 host items, 5 machine, 4 decisions, marked as the role now shows; 13
+places, all real; the 1,155 bytes against the 1,024 drawn). Cut asked Design a true question (a module
+the design described and gave no host rule for), Design answered `changed: yes` and added the item in
+place, and Cut ran again and handed on a cut of nine steps in six modules: a return, asked and answered
+and acted on, on cancho's agent.
+
+What stopped it: the tools' `write` makes a file and never a directory, a stage cannot make one, and the
+run directory had no `set/`, `spec/` or `stub/src/`. Cut could not write `set/cut.tsv` and said so in its
+output; Specify could not write a request or a stub, and asked Cut four times to make the directories;
+Cut answered each time, rightly, that it cannot; then Cut asked Design. Six questions went back, the
+bound, and Forge stopped. Specify had by then written all nine requests into its one output file
+(19,599 bytes), to be split by whoever could. The set-up was the session's: `stages.sh` makes the four
+directories Forge names and no other. Mended in the case (`start.sh` makes a run directory with the
+three), nothing in Forge.
+
+What it showed beyond the slip: a stage has nobody to tell that the fault is the operator's. The only
+way back is a question to an earlier stage, so a fault no stage can mend is asked of each in turn until
+the bound stops it. The bound did its work (0.14 USD, not more). A word a stage can leave that means
+"this is not a question for a stage" would stop at the first start; it is not designed here.
+
+Of this run's 1.00 USD, 0.21 is spent; a fourth run, the rule as it is, may spend what is left.
