@@ -2254,3 +2254,43 @@ start in any case.
 **The run again.** Section 48's rule as it stands, with `STAGE_ASK_RETRY=between_tools`, seeded as section 48
 says (run 11 changed no file of the set). Its bound is what is left of the owner's 3.00 USD after this run's
 0.76: **2.20 USD**. Fixed here before the start.
+
+## 50. Section 48's run again: one more round, and the bound spent *(run 2026-12-05; evidence `spike/feature/webcam/run12`; the reading is the session's)*
+
+**The run fails the rule at points 2, 3 and 4. The requests are not accepted, and the owner's 3.00 USD is spent**
+(1.96 counted here, 0.76 in section 49: 2.72; what is left does not hold a start of Vet).
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 the loop, nothing relayed or changed | yes | one start of `stages.sh` |
+| 2 no start of Vet left nothing for lack of text | **no** | start 16: first answer no text, second (`between_tools`) had: it asked Design. Start 20: both answers 16,000 tokens and no text. Start 21: first answer no text, no money for a second |
+| 3 `finished` | **no** | `stage-silent` |
+| 4 `check_set.py` all `ok` | **no** | 10 of 12: request 14 is 8,675 bytes; a request holds a heading "The test" |
+| 5 at most 2.20 USD | yes | 1.96; no ask made that could pass the bound |
+
+**What the round was.** Vet asked Design four points (`run12/asks/vet.4-to-design.md`): the two cameras' capacity
+test lets both take alternate 6, which the design's own example forbids (H5); and three on rule 3 of the picture's
+rules (H8): what the held picture is after rule 3 answered, a delivered old picture and a new FID, and a branch
+that cannot occur. Design answered `changed: yes`; Cut 5 and Specify 5 ran again with `because`. They were not
+read against section 45's points by the session: Vet did not get to read them either.
+
+**What it says.**
+1. *Every first answer of Vet is now all thinking* (three of three; two of five in run 10). The question is
+   about 125,000 bytes and has grown with every round. The first ask is money thrown away each time: about
+   0.39 USD as counted, half of each start. And `between_tools` did not give text every time (start 20), for a
+   reason the files do not hold: `ask` keeps the answer's text and not its body.
+2. *Vet's faults have narrowed to two places.* Rounds 3 and 4 name only the picture's rules (H8, step 14) and
+   the choice for two cameras (H5, steps 06 and 07), and D3 once. Nothing in the last two rounds names the
+   descriptor reading (steps 01 to 04), the microframe arithmetic (05), the negotiation's bytes and steps (08,
+   10) or the payload header (11).
+3. *The loop does not close on H8.* Four rounds, each mending the last mend of the same rule (section 43 said
+   it of three). The small model writes a state machine's rules in prose and the reader finds the next hole.
+
+**What to do in place of another round**, for the owner to choose:
+- Build what is settled. Steps 01 to 05, 08, 10 and 11 go to the judge and the builder now: real code in
+  `uvc_desc`, `uvc_budget`, `uvc_probe` and `uvc_frame` (`header`), tried against the bench camera's own 1,155
+  bytes. Steps 06, 07, 09 and 12 to 14 wait.
+- Settle H8 and H5 once, not in rounds: the picture's rules as a table of (state, payload) to (answer, next
+  state), written by the larger model or by hand, which a request can copy and a test can walk.
+- Before Vet is run again: its first ask without thinking (the operator's word, at low effort), `ask` keeping
+  the answer's body, and one real ask to see text come back before a run is started.
