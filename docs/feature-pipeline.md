@@ -1828,3 +1828,54 @@ them. The numbers of the class against the USB-IF document. A second provider. A
 its directory: Specify compiles its stubs, and the Judge can run. (2) A review of the requests against
 the design before the Judge, on the larger model, as section 33 did for the tests. (3) A word by which
 a stage says "not a question for a stage". (4) The design's two faults above sent back to Design.
+
+## 40. A compiler for a stage, and a reader of the requests *(designed 2026-12-05, at the owner's word "both"; the rule fixed here, before the run)*
+
+Section 39's first two things that would buy something, built and put to one run.
+
+**A stage can start the compiler.** cancho-tools' `run` starts a program of one directory, baked in when
+it is built, with exact arguments, no shell, an environment of `PATH` and nothing else, a deadline and a
+bound on output, in the root it was given. Built here for a programs directory that holds one name,
+`cancho` (three lines that give the compiler a place for what it builds and start the pinned compiler),
+and a tool server built with `--with run` over it. `agent-cancho.sh` takes that server for the run
+directory when the operator names it (`STAGE_RUN_MCP`) and the stage is then offered `run_run`. Tried
+once through the agent on run 7's stubs: the small model called it, read the compiler's error and wrote
+it down (three answers, 0.001 USD). What this gives a stage is what `cancho test` can do: it compiles
+and runs the test it is given, as the user who started the loop. `run` does not sandbox, and says so;
+the operator who names that server has given the stage that much.
+
+**Specify compiles its stubs** (the role says how, and that the edition is 12 whatever a file of the
+checkout says), and mends a stub and the same signature in its request until the compiler takes them.
+
+**A new stage, Vet, reads the requests against the design**, on the larger model, through the same
+agent (`STAGE_BIG_STAGES`; thinking as the model chooses). Its flow line is `vet` after `design` and
+`specify`. It looks for a rule in a request that the design contradicts or does not give, an input the
+design answers and the request does not, a request that contradicts itself, a request that cannot be
+built (it compiles the stubs too), and a fault of the design that the requests carry faithfully. A fault
+of the design goes back to Design, any other to Specify; with none it hands on a report and a verdict.
+Section 33's reviewer read the Judge's tests after the fact; this one reads before a Judge is paid for.
+
+**The run, and its control.** The run directory is seeded with run 7 as it ended (its journal, design,
+cut, requests and stubs), with the flow's new line and the new roles. Forge's next start is then Vet's
+first. So the set Vet first reads has faults this document already names (section 39): request 05's
+made-up rule of fit, stubs that do not compile. That is the control. What follows is the pipeline
+mending its own set.
+
+**The rule.** The run passes when all of these hold:
+1. The loop is `stages.sh` and every start is `agent-cancho.sh`: Vet on the larger model, the others on
+   the small one. The session starts the script once, relays nothing, and changes no file under the run
+   directory after the start.
+2. *The control:* Vet's first start does not hand on. It asks, and its questions name both request
+   05's rule of fit for a compressed candidate and that the stubs do not compile.
+3. Forge ends `finished`, Vet's report handed on, inside a bound of 12 returns (3 were used in run 7).
+4. At the end `check_set.py` says `ok` on every line, the compiler's included (the checker now compiles
+   as the stage does: the stage's own throwaway test and every file under `stub/src`).
+5. At the end the session reads requests 01, 05 and 09 whole against the design as it then stands. 05
+   no longer holds the made-up rule, and none of the three states a rule the design contradicts. The
+   reading is the session's.
+6. Spending as the program counts it: at most 3.00 USD for this run (the larger model at 3 and 15 USD a
+   million tokens in and out, 3.75 written to the cache, 0.30 read; a start of Vet is reckoned at about
+   0.40 USD), and no start made that could pass it.
+
+Not asked, and reported either way: whether Vet finds request 01's wrong vector, the tail of a dropped
+picture delivered as a picture, or the design's budget in two units.

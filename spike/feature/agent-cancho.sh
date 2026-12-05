@@ -13,11 +13,18 @@
 #   STAGE_STEPS      the most answers of one start (default 60);  STAGE_ANSWER  the most tokens of one answer (default 32000)
 #   STAGE_THINKING   default|disabled|adaptive: the model's thinking, which counts in an answer's tokens (default disabled: section 35)
 #   STAGE_BUDGET     the most one start may spend, USD;  STAGE_TOTAL  the most all the starts of this run may spend, USD
+#   STAGE_RUN_MCP    a tool server built with `run` (cancho-tools, `dev/mcp build --with run`), for the run directory: the stage is then offered `run_run`, which
+#                    starts a program of that build's programs directory (the operator's choice: here the compiler) in the run directory. Without it no program can be started.
+#   STAGE_BIG_STAGES stages (apart by blanks) that are asked of another model: STAGE_BIG_MODEL, STAGE_BIG_PRICES, STAGE_BIG_THINKING (default adaptive)
 #   ROOTS            a PEM bundle (default the system's)
 # Standard output: the program's line a step, then one JSON object with total_cost_usd, as the other agent commands print.
 set -u
 stage=$1; kind=$2; order=$3
 budget=${STAGE_BUDGET:-1}
+model=$STAGE_MODEL; prices=$STAGE_PRICES; thinking=${STAGE_THINKING:-disabled}
+case " ${STAGE_BIG_STAGES:-} " in *" $stage "*) model=$STAGE_BIG_MODEL; prices=$STAGE_BIG_PRICES; thinking=${STAGE_BIG_THINKING:-adaptive} ;; esac
+runmcp=${STAGE_RUN_MCP:-$STAGE_TOOLS_MCP}; runtools=seek,list,peek,write,replace; runword=""
+if [ -n "${STAGE_RUN_MCP:-}" ]; then runtools=$runtools,run; runword=' run_run starts a program in the run directory: give program (a name; the compiler is cancho) and args (a list of words, each its own string; no shell, no pipes), and read exit, stdout and stderr in its answer.'; fi
 if [ -n "${STAGE_TOTAL:-}" ]; then
   spent=$(cat logs/*.log 2> /dev/null | grep '^{' | jq -s '[.[].total_cost_usd // 0] | add // 0')
   budget=$(awk -v t="$STAGE_TOTAL" -v s="${spent:-0}" -v b="$budget" 'BEGIN { l = t - s; if (l < b) b = l; printf "%.2f", b }')
@@ -34,8 +41,9 @@ here=$(pwd); w=$here/logs/stage.$(basename "$order" .txt); mkdir -p "$w" || exit
 cat > "$w/system" <<'EOT'
 You work only through the tools you are given; you have no other way to read or write anything. Tools whose names begin with src_ read the checkout (a source repository; paths are relative to its top, as in docs/usb.md). Tools whose names begin with run_ read and write your run directory (paths relative to it, as in in/brief.md or out/design.1.md); every path your instructions give that is not said to be in the checkout is in the run directory. Read a long file in parts (peek takes a range of lines). Write a file with run_write: its whole text goes in the argument named stdin, with path and create: true for a new file (content-file is NOT for this; to change a file you wrote, give if-sha256 of what it holds, which the write's answer told you, or use run_replace). Do not compose a file before the call: write it as the call's stdin. Nobody reads your messages: what counts is the files you leave. When your work is complete, answer with one short line and no tool call.
 EOT
-"$STAGE_BIN" "${STAGE_KIND:-anthropic}" "$STAGE_KEY" "$roots" "$host" "$ip" 443 tls "$STAGE_MODEL" "$w/system" "$order" "$w" "${STAGE_STEPS:-60}" "$micro" "${STAGE_ANSWER:-32000}" "${STAGE_THINKING:-disabled}" "$STAGE_PRICES" \
-  "src_=ro=seek,list,peek=$STAGE_TOOLS_MCP --root $STAGE_CHECKOUT" "run_=rw=seek,list,peek,write,replace=$STAGE_TOOLS_MCP --root $here"; rc=$?
+[ -z "$runword" ] || printf '%s\n' "$runword" >> "$w/system"
+"$STAGE_BIN" "${STAGE_KIND:-anthropic}" "$STAGE_KEY" "$roots" "$host" "$ip" 443 tls "$model" "$w/system" "$order" "$w" "${STAGE_STEPS:-60}" "$micro" "${STAGE_ANSWER:-32000}" "$thinking" "$prices" \
+  "src_=ro=seek,list,peek=$STAGE_TOOLS_MCP --root $STAGE_CHECKOUT" "run_=rw=$runtools=$runmcp --root $here"; rc=$?
 awk -F '\t' 'END { printf "{\"total_cost_usd\": %.6f, \"steps\": %d}\n", $6 / 1000000, $1 }' "$w/usage.tsv" 2> /dev/null
 [ "$rc" = 0 ] || echo "stage ended: $(cat "$w/end.txt" 2> /dev/null)"
 exit $rc

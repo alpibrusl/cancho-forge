@@ -2,7 +2,7 @@
 # A test ORACLE for section 38's rule: what of a Cut and a Specify can be judged without reading them. Not product logic.
 # Usage: check_set.py <run dir> [<cancho compiler>]
 # Prints one line a check, `ok` or `NO`, and ends 0 only when all hold. With a compiler, every stub is checked with it
-# (`cancho check <the stub files> --std`); without, that line is `NO`.
+# (`cancho test --std stub/tests/x_test.cho` and every file under stub/src, in the run directory); without, that line is `NO`.
 import re, sys, os, subprocess
 run = sys.argv[1]; cc = sys.argv[2] if len(sys.argv) > 2 else None; bad = 0
 def check(name, cond, detail=""):
@@ -42,7 +42,11 @@ missing = [f for f in sorted(fns) if not re.search(r"^(?:pub )?fn %s\b" % re.esc
 check("every function a request names is in a stub", not missing and len(fns) > 0, "%d functions; missing: %s" % (len(fns), " ".join(missing[:8])))
 ok = False; why = "no compiler given"
 if cc and stubs and all(v is not None for v in stubs.values()):
-    r = subprocess.run([cc, "check"] + [os.path.join(run, "stub/src/%s.cho" % m) for m in mods] + ["--std"], capture_output=True, text=True)
-    ok = r.returncode == 0; why = (r.stdout + r.stderr).strip().split("\n")[0][:160] if not ok else "%d files" % len(mods)
+    # as the stage is told to: a throwaway test that imports every module, with every file under stub/src (a copied module of the checkout among them)
+    if text("stub/tests/x_test.cho") is None: why = "no stub/tests/x_test.cho"
+    else:
+        files = sorted("stub/src/" + f for f in os.listdir(os.path.join(run, "stub/src")) if f.endswith(".cho"))
+        r = subprocess.run([cc, "test", "--std", "stub/tests/x_test.cho"] + files, capture_output=True, text=True, cwd=run)
+        ok = r.returncode == 0; why = (r.stdout + r.stderr).strip().split("\n")[0][:160] if not ok else "%d files" % len(files)
 check("the stubs are accepted by the compiler", ok, why)
 sys.exit(1 if bad else 0)
