@@ -1553,3 +1553,67 @@ reading above ("writing the whole document as the argument of one call") was a g
 left as written. Mended in cancho-agent (the thinking is the operator's word; this command says
 `disabled`), and the agent command's system text now says where a file's text goes in a write. A third
 run, new directory, same rule; 0.22 USD of the case's 1.00 is spent.
+
+## 36. The cameras' Design on cancho's agent, read against section 35's rule *(run 2026-12-05; evidence `spike/feature/webcam/run1` to `run3`; the reading is the session's)*
+
+**It fails the rule on one line of point 3, by the form of a mark, and holds on the rest.** Third run,
+after two that Forge refused (section 35).
+
+| | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| answer's bound, thinking | 16,000, the model's default | 32,000, default | 32,000, off |
+| Forge's end | `stage-silent` | `stage-silent` | `finished` |
+| starts | 2 | 2 | 1 |
+| answers of the model | 9 + 18 | 15 + 23 | 8 |
+| tool calls | 21 + about 40 | about 75 | 15 (13 reads of the checkout, 1 of the brief, 1 write) |
+| cost by the program | 0.07 USD | 0.15 USD | 0.019 USD |
+| time | 5 min | 17 min | 1 min |
+
+All three: 0.24 of the 1.00 USD.
+
+1. *The loop and the agent:* held. `stages.sh`, `agent-cancho.sh`; the model was reached by a cancho
+   program and every tool was a cancho program. The session changed nothing under a run's directory
+   after its start. (Between runs it changed the agent and the agent command, and said so in section 35.)
+2. *Forge's end:* `finished`, `out/design.1.md` handed on, 332 lines.
+3. *The checker:* seven of eight lines `ok`; **one `NO`**. It counts items marked `**host**`,
+   `**machine**`, `**decision**` and found one of each. The document has 11 host items, 4 machine items
+   and 5 decisions, but marks them `**H1. ...**` under a heading "Host items", `**machine M0. ...**`,
+   `**decision D-cam-1. ...**`: the word inside the bold with a name, or in the heading. The role said
+   "begins with a mark, exactly one of" the three; the document did not do that to the letter. The rule
+   was written before the run and is not bent after it: this point fails. What the checker was for (every
+   item of work marked by what can prove it) is there, and a Cut stage would have what it needs; a checker
+   that takes the three forms, or a role that shows one item as a pattern, is the mend, for the next run.
+4. *Ten places opened:* ten of ten say what the document says they say (`docs/keyboard.md:97`, `:126`,
+   `:133`, `:138`; `docs/usb.md:63`, `:87`, `:853`; `src/usb.cho:12`, `:452`; `src/usb_cfg.cho:14`). One
+   of them the session did not know: `docs/usb.md:853` records that on the board a camera asked for a
+   ping was refused because its configuration is longer than 1,024 bytes. The design found that line
+   and cites it for the layer's bound, and then does **not** draw what follows from it: its board
+   reading (M1) says "under 1024 bytes or refused as no room", though the one camera this system has met
+   was over. That is a fault of the design a reader with the same page open catches, and the checker
+   cannot.
+5. *Spending:* 0.24 USD, no start made that could pass the bound.
+
+**What the document is.** Five pure modules named for the class (`uvc_desc`, `uvc_pick`, `uvc_iso`,
+`uvc_probe`, `uvc_frame`) and a driver for later (`uvc_cam`, machine);
+eleven host items with inputs, refusals in order and where their vectors come from; the board reading
+that replaces "not known" listed first among the machine items; what it holds from memory of the video
+class marked so (the probe block's 34 bytes, the bits of an endpoint's packet size). Whether those
+remembered numbers are right nobody here has checked: that is a reviewer's work (section 33) with the
+specification in hand, and it is not done.
+
+**What the three runs showed about the agent.**
+* *It works, and it is cheap.* One start, one minute, two cents, against 0.09 USD and six and a half
+  minutes for section 32's Design on the other vendor's agent (another feature: not a like-for-like
+  measure). The provider kept the conversation between steps: of 82,000 tokens read in the run, 65,540
+  were read back from its cache.
+* *The two failures were the agent's settings, not the model's reach.* A model that thinks by default
+  spends an answer thinking, the agent drops thinking, and nothing was left to act on. Nothing in the
+  agent's output said so: the cause was found only because the agent keeps the conversation it had. An
+  answer that spends its whole bound and holds neither text nor a call should be named as that, in
+  `end.txt`, and is not yet.
+* *Forge's rule did its work twice.* A stage that leaves nothing is run once more and then refused; it
+  cost 0.22 USD to learn the cause, and without the bound on a start and on the run it would have gone on.
+
+**What is not shown.** A stage that must run a program (the Judge): this agent has no such tool wired.
+A return between two stages on this agent. A second provider: the OpenAI-compatible adapter is in the
+agent and was not run here. The other three stages of this feature.
