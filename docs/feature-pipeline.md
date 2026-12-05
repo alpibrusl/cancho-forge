@@ -2294,3 +2294,34 @@ read against section 45's points by the session: Vet did not get to read them ei
   state), written by the larger model or by hand, which a request can copy and a test can walk.
 - Before Vet is run again: its first ask without thinking (the operator's word, at low effort), `ask` keeping
   the answer's body, and one real ask to see text come back before a run is started.
+
+## 51. The cameras' settled steps put to the builder *(designed 2026-12-05, at the owner's word; the rule fixed here, before the judge's tests are seen and before the run)*
+
+Section 50's first choice, taken. Eight of the fourteen steps go to the builder now: 01 (`packet_split`), 02
+(`video_alternates`), 03 (`formats`), 04 (`rate`), 05 (`microframe_bytes`), 08 (`probe_write`), 10
+(`next_step`) and 11 (`header`). They are the ones no round of Vet named in its last two rounds. Steps 06, 07,
+09 and 12 to 14 wait for H5 and H8 to be settled. The requests are run 12's, as Specify 5 left them, unchanged
+(`run12/spec`). The cut is the eight lines of run 12's cut; none of the eight needs a step left out.
+
+**The judge** is an agent of the session (as in sections 11 to 25; the judge on cancho's agent is not built):
+it writes a held-out test a step from the requests, with the expected numbers from its own Python and, for
+steps 01 to 03, from the bench camera's 1,155 bytes; a reference in cancho to show the tests pass; and changed
+references to show they fail. It lists where a request and the design disagree. It costs the session's tokens
+and none of the key's money.
+
+**The builder** is `spike/feature/run.sh` as section 25 ran it: the operator's builder on the small model, the
+seed `usb_desc.cho` alone, `FRESH=1`, the bound of 12,000 bytes a request, `forge feature check` first.
+
+**The rule.** The run passes when all of these hold:
+1. The set is `valid` by `forge feature check` before the first build. The requests are not changed to make it
+   so: a step whose request the judge or the check finds at fault is left out, named, and counted against 2.
+2. All eight steps end `accepted` with the held-out test passed, in one run. A step that is wrong (accepted,
+   held-out test failed) fails the run. A step stuck, skipped or left out is not wrong, and the run then does
+   not pass either: it is reported as so many of eight.
+3. The builder's ceiling is 0.50 USD (section 25's seven steps cost 0.06), and it is not passed.
+4. Every case of the judge's list where a request and the design disagree is written in the reading, with what
+   the built code does there.
+
+What a pass does not say: that the code runs a camera. These are the pure parts; the machine part
+(isochronous transfers, the control requests on the wire) is not cut yet, and nothing here was tried on the
+board.
