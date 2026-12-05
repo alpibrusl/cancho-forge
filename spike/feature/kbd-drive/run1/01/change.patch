@@ -1,0 +1,142 @@
+diff -ruN base/src/kbd_drive.cho tree/src/kbd_drive.cho
+--- base/src/kbd_drive.cho	1970-01-01 01:00:00
++++ tree/src/kbd_drive.cho	2026-12-05 01:05:56
+@@ -0,0 +1,54 @@
++edition 12;
++
++module kbd_drive;
++
++// kbd_drive.cho -- the deciding half of a USB keyboard's driver (keyboard driver step 01).
++//
++// The module keeps its state in a block of 16 words of a slice of numbers `d` the caller owns, beginning at `at`
++// (word i is d[at + i]). It never touches a device. Nothing here traps on any input: every function asks `inside`
++// first and touches no word when the block is not inside the slice.
++//
++// words: 0 the state; 1 to 6 the keyboard; 7 flags; 8 errors in a row; 9 the millisecond of the last poll;
++// 10 why; 11 reports taken; 12 to 15 settings (layout, mode, delay, period).
++
++// The one judge of the block's place: true exactly when at >= 0 and at <= len(d) - 16.
++fn inside[&d](d: &d [int], at: int) -> [] bool {
++    return at >= 0 && at <= len(d) - 16;
++}
++
++// The words of the block together with the 102 words that stand straight after it in the kernel.
++pub fn room() -> [] int {
++    return 118;
++}
++
++// How many receives one poll may make.
++pub fn most() -> [] int {
++    return 4;
++}
++
++// begin(d, at): starts the block. Answers -1 when the block is not inside d (nothing written), otherwise 0,
++// with words 0 to 11 set to 0 and words 12, 13, 14, 15 set to 1, 0, 500, 50.
++pub fn begin[&d](d: &!d [int], at: int) -> [] int {
++    if !inside(d, at) {
++        return 0 - 1;
++    }
++    var i = 0;
++    while i < 12 {
++        d[at + i] = 0;
++        i = i + 1;
++    }
++    d[at + 12] = 1;
++    d[at + 13] = 0;
++    d[at + 14] = 500;
++    d[at + 15] = 50;
++    return 0;
++}
++
++// word(d, at, i): the word i of the block at `at`. Answers 0 when the block is not inside d, or i is not 0 to 15.
++// It writes nothing.
++pub fn word[&d](d: &d [int], at: int, i: int) -> [] int {
++    if !inside(d, at) || i < 0 || i > 15 {
++        return 0;
++    }
++    return d[at + i];
++}
+diff -ruN base/tests/kbd_drive_step01_test.cho tree/tests/kbd_drive_step01_test.cho
+--- base/tests/kbd_drive_step01_test.cho	1970-01-01 01:00:00
++++ tree/tests/kbd_drive_step01_test.cho	2026-12-05 01:05:56
+@@ -0,0 +1,80 @@
++edition 12;
++
++import std.test;
++import kbd_drive;
++
++// True when the two arrays hold the same numbers: every word is read after a call, not only the answer.
++fn same[&a, &b](a: &a [int], b: &b [int]) -> [] bool {
++    if len(a) != len(b) {
++        return false;
++    }
++    var i = 0;
++    while i < len(a) {
++        if a[i] != b[i] {
++            return false;
++        }
++        i = i + 1;
++    }
++    return true;
++}
++
++fn test_the_two_numbers() -> [] int {
++    test.assert(kbd_drive.room() == 118);
++    test.assert(kbd_drive.most() == 4);
++    return 0;
++}
++
++fn test_begin_writes_its_sixteen_words_and_no_other() -> [] int {
++    region r {
++        let d = alloc_slice[r](22, 7);
++        let e = alloc_slice[r](22, 7);
++        test.assert(kbd_drive.begin(d, 3) == 0);
++        var i = 3;
++        while i < 15 {
++            e[i] = 0;
++            i = i + 1;
++        }
++        e[15] = 1;
++        e[16] = 0;
++        e[17] = 500;
++        e[18] = 50;
++        test.assert(same(d, e));
++        test.assert(kbd_drive.word(d, 3, 0) == 0);
++        test.assert(kbd_drive.word(d, 3, 12) == 1);
++        test.assert(kbd_drive.word(d, 3, 14) == 500);
++        test.assert(kbd_drive.word(d, 3, 15) == 50);
++        test.assert(kbd_drive.word(d, 3, 16) == 0);
++        test.assert(kbd_drive.word(d, 3, 0 - 1) == 0);
++        test.assert(kbd_drive.word(d, 2, 0) == 7);
++        test.assert(kbd_drive.word(d, 6, 15) == 7);
++        test.assert(kbd_drive.begin(d, 6) == 0);
++        test.assert(kbd_drive.word(d, 6, 15) == 50);
++        test.assert(kbd_drive.begin(d, 0) == 0);
++        test.assert(kbd_drive.word(d, 0, 14) == 500);
++    }
++    return 0;
++}
++
++fn test_a_block_not_inside_the_slice() -> [] int {
++    region r {
++        let d = alloc_slice[r](22, 7);
++        let e = alloc_slice[r](22, 7);
++        let s = alloc_slice[r](15, 7);
++        let t = alloc_slice[r](15, 7);
++        let big = 9223372036854775807;
++        test.assert(kbd_drive.begin(d, 7) == 0 - 1);
++        test.assert(kbd_drive.begin(d, 0 - 1) == 0 - 1);
++        test.assert(kbd_drive.begin(d, big) == 0 - 1);
++        test.assert(kbd_drive.begin(d, 0 - big) == 0 - 1);
++        test.assert(kbd_drive.begin(s, 0) == 0 - 1);
++        test.assert(same(d, e));
++        test.assert(same(s, t));
++        test.assert(kbd_drive.word(d, 7, 0) == 0);
++        test.assert(kbd_drive.word(d, 0 - 1, 1) == 0);
++        test.assert(kbd_drive.word(d, big, 0) == 0);
++        test.assert(kbd_drive.word(s, 0, 0) == 0);
++        test.assert(kbd_drive.word(d, 3, big) == 0);
++        test.assert(kbd_drive.word(d, 3, 0 - big) == 0);
++    }
++    return 0;
++}

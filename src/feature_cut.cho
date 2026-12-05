@@ -1,0 +1,461 @@
+edition 9;
+module forge.feature_cut;
+
+import std.bytes;
+
+// What Forge decides about the steps of a feature before a build is paid for (docs/feature-pipeline.md section 22). Until this module
+// the decisions were a shell script's (spike/feature/run.sh, sections 13 and 21); they are Forge's to make, so they are here, pure, with
+// a rule tag each. Nothing calls this module yet: section 22 says what is and is not joined.
+//
+// A cut is the text a Cut role leaves: one line a step, in the order the steps are built, `name<TAB>need,need` or `name<TAB>-`. A name is
+// 1 to 16 letters, digits, `.`, `_` or `-`. A need is the name of an earlier line: a step's own code uses that step's. From it:
+//
+//   * a request over the bound is not built                                       request-too-large
+//   * a cut that is not that text is not used                                     cut-malformed, cut-step-duplicate, cut-need-unknown
+//   * a step with a need that is not done is not built                            step-need-missing
+//   * a held-out test that calls a function of a step that is not done is not run: the step is unjudged, which is neither done
+//     nor wrong                                                                   proof-need-missing
+//
+// No function here traps on any bytes or numbers: every index is judged before it is used.
+
+pub fn ok() -> [] int {
+    return 0;
+}
+
+pub fn request_too_large() -> [] int {
+    return 1;
+}
+
+pub fn cut_malformed() -> [] int {
+    return 2;
+}
+
+pub fn cut_step_duplicate() -> [] int {
+    return 3;
+}
+
+pub fn cut_need_unknown() -> [] int {
+    return 4;
+}
+
+pub fn step_need_missing() -> [] int {
+    return 5;
+}
+
+pub fn proof_need_missing() -> [] int {
+    return 6;
+}
+
+// What the command that reads a set from files refuses (src/feature_cmd.cho, section 23): a set with no cut that can be read, a step
+// with no request or no held-out test that can be read, a held-out test that calls a function of one of the cut's modules that no
+// request shows, and one that calls a function first shown by a later step (it could not be run when its own step is built).
+pub fn cut_missing() -> [] int {
+    return 7;
+}
+
+pub fn request_missing() -> [] int {
+    return 8;
+}
+
+pub fn proof_missing() -> [] int {
+    return 9;
+}
+
+pub fn proof_call_unknown() -> [] int {
+    return 10;
+}
+
+pub fn proof_need_later() -> [] int {
+    return 11;
+}
+
+// Codes 12 to 17 are the refusals of what runs before a build (src/feature_steer.cho, section 26): flow-missing, flow-invalid,
+// steer-journal-invalid, returns-exhausted, stage-silent, stage-not-next. Their numbers are named there.
+
+// The rule tag of a code; "" for 0 and for a number that is no code.
+pub fn rule_name(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "request-too-large";
+    }
+    if code == 2 {
+        return "cut-malformed";
+    }
+    if code == 3 {
+        return "cut-step-duplicate";
+    }
+    if code == 4 {
+        return "cut-need-unknown";
+    }
+    if code == 5 {
+        return "step-need-missing";
+    }
+    if code == 6 {
+        return "proof-need-missing";
+    }
+    if code == 7 {
+        return "cut-missing";
+    }
+    if code == 8 {
+        return "request-missing";
+    }
+    if code == 9 {
+        return "proof-missing";
+    }
+    if code == 10 {
+        return "proof-call-unknown";
+    }
+    if code == 11 {
+        return "proof-need-later";
+    }
+    if code == 12 {
+        return "flow-missing";
+    }
+    if code == 13 {
+        return "flow-invalid";
+    }
+    if code == 14 {
+        return "steer-journal-invalid";
+    }
+    if code == 15 {
+        return "returns-exhausted";
+    }
+    if code == 16 {
+        return "stage-silent";
+    }
+    if code == 17 {
+        return "stage-not-next";
+    }
+    return "";
+}
+
+// The most steps a cut may have, and the longest name. A module's name is at most 32 bytes.
+pub fn max_steps() -> [] int {
+    return 64;
+}
+
+pub fn max_name() -> [] int {
+    return 16;
+}
+
+// The bound on a request's bytes when the operator gives none (section 13: a third above the largest request that was built when it
+// was set; a guess that every run corrects).
+pub fn request_bound() -> [] int {
+    return 12000;
+}
+
+// A request of `size` bytes under the bound `bound`: 0, or request-too-large. A size or a bound under 0 is refused as too large.
+pub fn request(size: int, bound: int) -> [] int {
+    if size < 0 || bound < 0 || size > bound {
+        return 1;
+    }
+    return 0;
+}
+
+// What became of a step, as the caller keeps it: one number a step, in the cut's order.
+pub fn not_tried() -> [] int {
+    return 0;
+}
+
+pub fn done() -> [] int {
+    return 1;
+}
+
+pub fn not_built() -> [] int {
+    return 2;
+}
+
+pub fn wrong() -> [] int {
+    return 3;
+}
+
+pub fn skipped() -> [] int {
+    return 4;
+}
+
+pub fn unjudged() -> [] int {
+    return 5;
+}
+
+fn name_byte(c: int) -> [] bool {
+    return c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 46 || c == 95 || c == 45;
+}
+
+fn ident_byte(c: int) -> [] bool {
+    return c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95;
+}
+
+// The end of the name that begins at `i` of `t` (the first byte that is not a name's), or -1 when there is no name there or it is
+// longer than max_name.
+fn name_end[&t](t: &t [byte], i: int, end: int) -> [] int {
+    var k = i;
+    while k < end && name_byte(int_of(t[k])) {
+        k = k + 1;
+    }
+    if k == i || k - i > 16 {
+        return 0 - 1;
+    }
+    return k;
+}
+
+// The step whose name is `t[a..b]` among the first `n` steps of `spans`, or -1.
+fn step_named[&t, &s](t: &t [byte], spans: &s [int], n: int, a: int, b: int) -> [] int {
+    var i = 0;
+    while i < n {
+        if bytes.equal(t[spans[2 * i]..spans[2 * i + 1]], t[a..b]) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Is t[a..b] a module's name: 1 to 32 letters, digits and `_`, the first not a digit?
+fn module_text[&t](t: &t [byte], a: int, b: int) -> [] bool {
+    if b <= a || b - a > 32 || int_of(t[a]) >= 48 && int_of(t[a]) <= 57 {
+        return false;
+    }
+    var k = a;
+    while k < b {
+        if !ident_byte(int_of(t[k])) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Where the module's name of the line whose step's name ends at `e` begins and ends in a cut that `read` accepted; (0, 0) when the
+// line names none.
+fn module_span[&t](t: &t [byte], e: int) -> [] (int, int) {
+    var k = e + 1;
+    while k < len(t) && int_of(t[k]) != 9 && int_of(t[k]) != 10 {
+        k = k + 1;
+    }
+    if k >= len(t) || int_of(t[k]) != 9 {
+        return (0, 0);
+    }
+    var b = k + 1;
+    while b < len(t) && int_of(t[b]) != 10 {
+        b = b + 1;
+    }
+    return (k + 1, b);
+}
+
+// Read a cut. The answer is the number of steps (1 to max_steps), or a refusal as the code negated: -2 cut-malformed (no step, a line of
+// another shape, a name too long, too many steps, a byte 13, an array too short), -3 cut-step-duplicate, -4 cut-need-unknown (a need
+// that names no earlier step: itself, a later step, or nothing). The first fault in the text is the one answered.
+//
+// `spans` takes two numbers a step: where its name begins and ends in `text`. `need` is max_steps numbers a step: need[64 * i + j] is 1
+// when step i needs step j, else 0. Both must hold max_steps steps (128 and 4096 numbers); what they hold after a refusal means nothing.
+// The last line may end without a line feed; an empty line is a line of another shape.
+//
+// A line may have a third part, `name<TAB>needs<TAB>module`: the module the step's code is in, by whose name its held-out test is
+// found (1 to 32 letters, digits and `_`, the first not a digit; anything else there is cut-malformed). `module_of` answers it.
+pub fn read[&t, &s, &n](text: &t [byte], spans: &!s [int], need: &!n [int]) -> [] int {
+    if len(spans) < 128 || len(need) < 4096 {
+        return 0 - 2;
+    }
+    var z = 0;
+    while z < 4096 {
+        need[z] = 0;
+        z = z + 1;
+    }
+    var steps = 0;
+    var i = 0;
+    while i < len(text) {
+        var end = i;
+        while end < len(text) && int_of(text[end]) != 10 {
+            end = end + 1;
+        }
+        if steps >= 64 {
+            return 0 - 2;
+        }
+        let e = name_end(text, i, end);
+        if e < 0 || e >= end || int_of(text[e]) != 9 {
+            return 0 - 2;
+        }
+        if step_named(text, spans, steps, i, e) >= 0 {
+            return 0 - 3;
+        }
+        var k = e + 1;
+        var nend = k;
+        while nend < end && int_of(text[nend]) != 9 {
+            nend = nend + 1;
+        }
+        if nend < end && !module_text(text, nend + 1, end) {
+            return 0 - 2;
+        }
+        if k + 1 == nend && int_of(text[k]) == 45 {
+            k = nend;
+        } else {
+            var more = true;
+            while more {
+                let ne = name_end(text, k, nend);
+                if ne < 0 {
+                    return 0 - 2;
+                }
+                if ne < nend && int_of(text[ne]) != 44 {
+                    return 0 - 2;
+                }
+                let j = step_named(text, spans, steps, k, ne);
+                if j < 0 {
+                    return 0 - 4;
+                }
+                need[64 * steps + j] = 1;
+                k = ne;
+                if k == nend {
+                    more = false;
+                } else if int_of(text[k]) == 44 {
+                    k = k + 1;
+                } else {
+                    return 0 - 2;
+                }
+            }
+        }
+        spans[2 * steps] = i;
+        spans[2 * steps + 1] = e;
+        steps = steps + 1;
+        i = end + 1;
+    }
+    if steps == 0 {
+        return 0 - 2;
+    }
+    return steps;
+}
+
+// May step `step` be built? -1: yes, every step it needs is done. Otherwise the lowest step it needs that is not done: the step is not
+// built, and the refusal is step-need-missing with that step's name. `outcome` is one number a step (the six above); a number that is
+// none of them is not done. -2 when `n`, `step` or an array is not what `read` left (n outside 1..64, step outside 0..n-1, `need` under
+// 4096 numbers, `outcome` under n).
+pub fn missing[&n, &o](n: int, need: &n [int], outcome: &o [int], step: int) -> [] int {
+    if n < 1 || n > 64 || step < 0 || step >= n || len(need) < 4096 || len(outcome) < n {
+        return 0 - 2;
+    }
+    var j = 0;
+    while j < step {
+        if need[64 * step + j] == 1 && outcome[j] != 1 {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// Does a request show the function `name`? It does when a line of it begins `fn name` or `pub fn name` and the next byte is not a
+// letter, a digit or `_` (so `fn put` is not shown by `fn put_all`). An empty name is shown by nothing.
+pub fn shows[&r, &m](request: &r [byte], name: &m [byte]) -> [] bool {
+    if len(name) == 0 {
+        return false;
+    }
+    var i = 0;
+    while i < len(request) {
+        var end = i;
+        while end < len(request) && int_of(request[end]) != 10 {
+            end = end + 1;
+        }
+        var k = i;
+        if end - k >= 4 && bytes.equal(request[k..k + 4], "pub ") {
+            k = k + 4;
+        }
+        if end - k >= 3 + len(name) && bytes.equal(request[k..k + 3], "fn ") && bytes.equal(request[k + 3..k + 3 + len(name)], name) {
+            let after = k + 3 + len(name);
+            if after == end || !ident_byte(int_of(request[after])) {
+                return true;
+            }
+        }
+        i = end + 1;
+    }
+    return false;
+}
+
+// The next call `module.name(` in a test's text at or after the place `at`: a run of letters, digits and `_` that does not begin with
+// a digit, a dot, another such run, and `(` at once after it. `m` takes four numbers: where the module's name begins and ends, where the
+// function's begins and ends. The answer is the place after the `(`, to ask again from; -1 when there is no further call; -2 when `m`
+// is under four numbers or `at` is under 0. A call through another name is not seen: this reads text, not the program.
+pub fn next_call[&t, &m](test: &t [byte], at: int, m: &!m [int]) -> [] int {
+    if len(m) < 4 || at < 0 {
+        return 0 - 2;
+    }
+    var i = at;
+    while i < len(test) {
+        let c = int_of(test[i]);
+        if ident_byte(c) && !(c >= 48 && c <= 57) && (i == 0 || !ident_byte(int_of(test[i - 1])) && int_of(test[i - 1]) != 46) {
+            var a = i;
+            while a < len(test) && ident_byte(int_of(test[a])) {
+                a = a + 1;
+            }
+            if a < len(test) && int_of(test[a]) == 46 {
+                var b = a + 1;
+                while b < len(test) && ident_byte(int_of(test[b])) {
+                    b = b + 1;
+                }
+                if b > a + 1 && b < len(test) && int_of(test[b]) == 40 && !(int_of(test[a + 1]) >= 48 && int_of(test[a + 1]) <= 57) {
+                    m[0] = i;
+                    m[1] = a;
+                    m[2] = a + 1;
+                    m[3] = b;
+                    return b + 1;
+                }
+            }
+            i = a;
+        } else {
+            i = i + 1;
+        }
+    }
+    return 0 - 1;
+}
+
+// The module step `step` is in, by the cut `text` as `read` left it in `spans` (n steps): m[0] and m[1] take where its name begins and
+// ends in `text`, and the answer is 0. -1 when the step's line names no module. -2 when `n`, `step` or an array is not what `read`
+// left (n outside 1..64, step outside 0..n-1, `spans` under 2 * n numbers or with a place outside the text, `m` under two numbers).
+pub fn module_of[&t, &s, &m](text: &t [byte], spans: &s [int], n: int, step: int, m: &!m [int]) -> [] int {
+    if n < 1 || n > 64 || step < 0 || step >= n || len(spans) < 2 * n || len(m) < 2 {
+        return 0 - 2;
+    }
+    let e = spans[2 * step + 1];
+    if e < 0 || e >= len(text) {
+        return 0 - 2;
+    }
+    let (a, b) = module_span(text, e);
+    if b == 0 {
+        return 0 - 1;
+    }
+    m[0] = a;
+    m[1] = b;
+    return 0;
+}
+
+// Whose is the function `name` of the module `modname`? The first step of the cut, in its order, whose module is `modname` and whose
+// request shows the function. `reqs` holds the requests one after another and `roff` where each begins: step i's is
+// reqs[roff[i]..roff[i + 1]], so `roff` is n + 1 numbers. -1 when `modname` is no module of the cut (a call the cut does not judge: the
+// standard library's, the test's own). -2 when it is a module of the cut and no request shows the function: proof-call-unknown.
+// -3 when `n` or an array is not that (n outside 1..64, `spans` under 2 * n numbers or with a place outside the text, `roff` under
+// n + 1 numbers, not rising, or past the end of `reqs`).
+pub fn owner[&t, &s, &r, &o, &m, &f](text: &t [byte], spans: &s [int], n: int, reqs: &r [byte], roff: &o [int], modname: &m [byte], name: &f [byte]) -> [] int {
+    if n < 1 || n > 64 || len(spans) < 2 * n || len(roff) < n + 1 || roff[0] < 0 {
+        return 0 - 3;
+    }
+    var i = 0;
+    while i < n {
+        if roff[i + 1] < roff[i] || roff[i + 1] > len(reqs) || spans[2 * i + 1] < 0 || spans[2 * i + 1] >= len(text) {
+            return 0 - 3;
+        }
+        i = i + 1;
+    }
+    var of_cut = false;
+    i = 0;
+    while i < n {
+        let (a, b) = module_span(text, spans[2 * i + 1]);
+        if b > a && bytes.equal(text[a..b], modname) {
+            of_cut = true;
+            if shows(reqs[roff[i]..roff[i + 1]], name) {
+                return i;
+            }
+        }
+        i = i + 1;
+    }
+    if of_cut {
+        return 0 - 2;
+    }
+    return 0 - 1;
+}

@@ -1,0 +1,95 @@
+diff -ruN base/src/kbd_watch.cho tree/src/kbd_watch.cho
+--- base/src/kbd_watch.cho	2026-12-05 06:26:21
++++ tree/src/kbd_watch.cho	2026-12-05 06:26:37
+@@ -70,3 +70,33 @@
+     w[at + 1] = ms;
+     return 0;
+ }
++
++pub fn tick[&w](w: &!w [int], at: int, state: int, now: int) -> [] int {
++    if !inside(w, at) {
++        return 0 - 1;
++    }
++    if state < 1 || state > 6 {
++        return 0;
++    }
++    if now < 0 || now > 4611686018427387904 {
++        return 0;
++    }
++    var p = w[at + 1];
++    if p < 10 || p > 60000 {
++        p = 250;
++    }
++    let last = w[at];
++    var fire = false;
++    if last < 0 {
++        fire = true;
++    } else if last > now {
++        fire = true;
++    } else if now - last >= p {
++        fire = true;
++    }
++    if fire {
++        w[at] = now;
++        return 1;
++    }
++    return 0;
++}
+diff -ruN base/tests/kbd_watch_step03_test.cho tree/tests/kbd_watch_step03_test.cho
+--- base/tests/kbd_watch_step03_test.cho	1970-01-01 01:00:00
++++ tree/tests/kbd_watch_step03_test.cho	2026-12-05 06:26:37
+@@ -0,0 +1,54 @@
++edition 12;
++
++import std.test;
++import kbd_watch;
++
++// True when the block at `at` holds these eight words and every other word of w is as it was made (7).
++fn holds[&w](w: &w [int], at: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> [] bool {
++    var i = 0;
++    while i < len(w) {
++        if (i < at || i > at + 7) && w[i] != 7 {
++            return false;
++        }
++        i = i + 1;
++    }
++    if w[at] != a || w[at + 1] != b || w[at + 2] != c || w[at + 3] != d {
++        return false;
++    }
++    return w[at + 4] == e && w[at + 5] == f && w[at + 6] == g && w[at + 7] == h;
++}
++
++fn test_tick() -> [] int {
++    region r {
++        let w = alloc_slice[r](14, 7);
++        test.assert(kbd_watch.begin(w, 3) == 0 && holds(w, 3, 0 - 1, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 1000) == 1 && holds(w, 3, 1000, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 1249) == 0 && holds(w, 3, 1000, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 1, 1250) == 1 && holds(w, 3, 1250, 250, 0, 0, 0, 0, 0, 0));
++        // the clock went back
++        test.assert(kbd_watch.tick(w, 3, 6, 1249) == 1 && holds(w, 3, 1249, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 0, 5000) == 0 && holds(w, 3, 1249, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 7, 5000) == 0 && holds(w, 3, 1249, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 0 - 1) == 0 && holds(w, 3, 1249, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 4611686018427387905) == 0 && holds(w, 3, 1249, 250, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 4611686018427387904) == 1 && holds(w, 3, 4611686018427387904, 250, 0, 0, 0, 0, 0, 0));
++        // no subtraction on a word 0 below 0 or above now
++        w[3] = 0 - 9223372036854775807;
++        test.assert(kbd_watch.tick(w, 3, 5, 4611686018427387904) == 1 && holds(w, 3, 4611686018427387904, 250, 0, 0, 0, 0, 0, 0));
++        w[3] = 9223372036854775807;
++        test.assert(kbd_watch.tick(w, 3, 5, 0) == 1 && holds(w, 3, 0, 250, 0, 0, 0, 0, 0, 0));
++        // word 1 is the period; read as 250 when below 10 or above 60000, never written
++        w[3] = 1000;
++        w[4] = 10;
++        test.assert(kbd_watch.tick(w, 3, 5, 1009) == 0 && holds(w, 3, 1000, 10, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 1010) == 1 && holds(w, 3, 1010, 10, 0, 0, 0, 0, 0, 0));
++        w[4] = 9;
++        test.assert(kbd_watch.tick(w, 3, 5, 1259) == 0 && holds(w, 3, 1010, 9, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 3, 5, 1260) == 1 && holds(w, 3, 1260, 9, 0, 0, 0, 0, 0, 0));
++        w[4] = 60000;
++        test.assert(kbd_watch.tick(w, 3, 2, 61259) == 0 && holds(w, 3, 1260, 60000, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 7, 0, 0 - 1) == 0 - 1 && holds(w, 3, 1260, 60000, 0, 0, 0, 0, 0, 0));
++        test.assert(kbd_watch.tick(w, 0 - 1, 0, 0 - 1) == 0 - 1 && holds(w, 3, 1260, 60000, 0, 0, 0, 0, 0, 0));
++    }
++    return 0;
++}

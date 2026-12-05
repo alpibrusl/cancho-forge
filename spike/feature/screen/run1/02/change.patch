@@ -1,0 +1,296 @@
+diff -ruN base/src/term.cho tree/src/term.cho
+--- base/src/term.cho	1970-01-01 01:00:00
++++ tree/src/term.cho	2026-12-04 18:22:37
+@@ -0,0 +1,105 @@
++edition 12;
++
++module term;
++
++// term.cho -- where one byte of output goes on a grid of text: the size and the place are held in an [int] array the
++// caller owns, and each byte says whether the grid goes up one line, which cell changes and to what.
++// t[0] is cols, t[1] is rows, t[2] is row and t[3] is col (cols itself means past the last column). Elements of t
++// after the fourth are never read or written. Nothing here imports anything or holds a capability, and no function
++// traps on any input.
++
++// Is the state good: the size in range, and the place on the grid, past the last column allowed?
++fn state_ok(cols: int, rows: int, row: int, col: int) -> [] bool {
++    return cols >= 1 && cols <= 255 && rows >= 1 && rows <= 255 && row >= 0 && row < rows && col >= 0 && col <= cols;
++}
++
++// Sets the size to cols by rows with the place at the top left. Answers cols * rows, or -1 if t holds fewer than four
++// numbers, or -2 if the size is out of range. Nothing is written when it answers -1 or -2.
++pub fn begin[&t](t: &!t [int], cols: int, rows: int) -> [] int {
++    if len(t) < 4 {
++        return 0 - 1;
++    }
++    if cols < 1 || cols > 255 || rows < 1 || rows > 255 {
++        return 0 - 2;
++    }
++    t[0] = cols;
++    t[1] = rows;
++    t[2] = 0;
++    t[3] = 0;
++    return cols * rows;
++}
++
++// Applies the byte b to the state in t. Answers 0, or -1 if the state is not good, -2 if m holds fewer than three
++// numbers, -3 if b is not a byte. m[0] is 1 when the grid must go up one line, m[1] is the number of the cell that
++// changes (or -1), and m[2] is the byte that cell becomes (or 0).
++pub fn apply[&t, &m](t: &!t [int], b: int, m: &!m [int]) -> [] int {
++    if len(t) < 4 {
++        return 0 - 1;
++    }
++    if !state_ok(t[0], t[1], t[2], t[3]) {
++        return 0 - 1;
++    }
++    if len(m) < 3 {
++        return 0 - 2;
++    }
++    if b < 0 || b > 255 {
++        return 0 - 3;
++    }
++    let cols = t[0];
++    let rows = t[1];
++    var row = t[2];
++    var col = t[3];
++    var down = 0;
++    var written = 0;
++    var v = 127;
++    if b == 10 {
++        down = 1;
++    }
++    if b == 13 {
++        col = 0;
++    }
++    if b == 8 && col > 0 {
++        col = col - 1;
++    }
++    if b == 9 {
++        let n = (col / 8 + 1) * 8;
++        if n <= cols - 1 {
++            col = n;
++        } else {
++            col = cols - 1;
++        }
++    }
++    if b != 8 && b != 9 && b != 10 && b != 13 {
++        written = 1;
++        if b >= 32 && b <= 126 {
++            v = b;
++        }
++        if col == cols {
++            col = 0;
++            down = 1;
++        }
++    }
++    var up = 0;
++    if down == 1 {
++        if row == rows - 1 {
++            up = 1;
++        } else {
++            row = row + 1;
++        }
++    }
++    var cell = 0 - 1;
++    if written == 1 {
++        cell = row * cols + col;
++        col = col + 1;
++    }
++    t[2] = row;
++    t[3] = col;
++    m[0] = up;
++    m[1] = cell;
++    if written == 1 {
++        m[2] = v;
++    } else {
++        m[2] = 0;
++    }
++    return 0;
++}
+diff -ruN base/tests/term_step2_test.cho tree/tests/term_step2_test.cho
+--- base/tests/term_step2_test.cho	1970-01-01 01:00:00
++++ tree/tests/term_step2_test.cho	2026-12-04 18:22:37
+@@ -0,0 +1,183 @@
++edition 12;
++
++import std.test;
++import term;
++
++// how many numbers the text "3,-1,20" spells; "" spells none
++fn how_many[&w](text: &w [byte]) -> [] int {
++    if len(text) == 0 {
++        return 0;
++    }
++    var n = 1;
++    var i = 0;
++    while i < len(text) {
++        if int_of(text[i]) == ',' {
++            n = n + 1;
++        }
++        i = i + 1;
++    }
++    return n;
++}
++
++// the number at place k (the first is place 0) of the text "3,-1,20"
++fn num_at[&w](text: &w [byte], k: int) -> [] int {
++    var i = 0;
++    var at = 0;
++    while i < len(text) && at < k {
++        if int_of(text[i]) == ',' {
++            at = at + 1;
++        }
++        i = i + 1;
++    }
++    var neg = false;
++    if i < len(text) && int_of(text[i]) == '-' {
++        neg = true;
++        i = i + 1;
++    }
++    var v = 0;
++    while i < len(text) && int_of(text[i]) != ',' {
++        v = v * 10 + (int_of(text[i]) - '0');
++        i = i + 1;
++    }
++    if neg {
++        return 0 - v;
++    }
++    return v;
++}
++
++// buf's first elements become the numbers the text spells
++fn fill[&b, &w](buf: &!b [int], text: &w [byte]) -> [] int {
++    let n = how_many(text);
++    var i = 0;
++    while i < n {
++        buf[i] = num_at(text, i);
++        i = i + 1;
++    }
++    return n;
++}
++
++// buf is, in whole, the numbers the text spells
++fn same[&b, &w](buf: &b [int], text: &w [byte]) -> [] bool {
++    if len(buf) != how_many(text) {
++        return false;
++    }
++    var i = 0;
++    while i < len(buf) {
++        if buf[i] != num_at(text, i) {
++            return false;
++        }
++        i = i + 1;
++    }
++    return true;
++}
++
++// `begin(t, cols, rows)` on an array that holds `before`: the answer must be `want`
++// and the array, after the call, `after`.
++fn begin_is[&a, &c](before: &a [byte], cols: int, rows: int, want: int, after: &c [byte]) -> [] bool {
++    var ok = false;
++    region r {
++        let t = alloc_slice[r](how_many(before), 0);
++        fill(t, before);
++        let got = term.begin(t, cols, rows);
++        ok = got == want && same(t, after);
++    }
++    return ok;
++}
++
++// `apply(t, b, m)` with t holding `before` and m an array of `mlen` elements, each 555:
++// the answer must be `want`, t after the call `after`, and m after the call `m_after`.
++fn apply_is[&a, &c, &d](before: &a [byte], b: int, mlen: int, want: int, after: &c [byte], m_after: &d [byte]) -> [] bool {
++    var ok = false;
++    region r {
++        let t = alloc_slice[r](how_many(before), 0);
++        let m = alloc_slice[r](mlen, 555);
++        fill(t, before);
++        let got = term.apply(t, b, m);
++        ok = got == want && same(t, after) && same(m, m_after);
++    }
++    return ok;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    test.assert(begin_is("9,9,9,9", 80, 25, 2000, "80,25,0,0"));
++    test.assert(begin_is("0,0,0,0", 1, 1, 1, "1,1,0,0"));
++    test.assert(begin_is("9,9,9", 80, 25, 0 - 1, "9,9,9"));
++    test.assert(begin_is("9,9,9,9", 0, 25, 0 - 2, "9,9,9,9"));
++    test.assert(begin_is("9,9,9,9", 80, 256, 0 - 2, "9,9,9,9"));
++    test.assert(apply_is("80,25,0,0", 65, 3, 0, "80,25,0,1", "0,0,65"));
++    test.assert(apply_is("80,25,3,79", 126, 3, 0, "80,25,3,80", "0,319,126"));
++    test.assert(apply_is("80,25,3,80", 66, 3, 0, "80,25,4,1", "0,320,66"));
++    test.assert(apply_is("80,25,24,80", 67, 3, 0, "80,25,24,1", "1,1920,67"));
++    test.assert(apply_is("80,25,5,5", 127, 3, 0, "80,25,5,6", "0,405,127"));
++    test.assert(apply_is("80,25,5,5", 0, 3, 0, "80,25,5,6", "0,405,127"));
++    test.assert(apply_is("80,25,5,5", 31, 3, 0, "80,25,5,6", "0,405,127"));
++    test.assert(apply_is("80,25,7,33", 13, 3, 0, "80,25,7,0", "0,-1,0"));
++    test.assert(apply_is("80,25,7,33", 10, 3, 0, "80,25,8,33", "0,-1,0"));
++    test.assert(apply_is("80,25,24,33", 10, 3, 0, "80,25,24,33", "1,-1,0"));
++    test.assert(apply_is("80,25,2,80", 10, 3, 0, "80,25,3,80", "0,-1,0"));
++    test.assert(apply_is("80,25,7,33", 8, 3, 0, "80,25,7,32", "0,-1,0"));
++    test.assert(apply_is("80,25,7,0", 8, 3, 0, "80,25,7,0", "0,-1,0"));
++    test.assert(apply_is("80,25,1,0", 9, 3, 0, "80,25,1,8", "0,-1,0"));
++    test.assert(apply_is("80,25,1,8", 9, 3, 0, "80,25,1,16", "0,-1,0"));
++    test.assert(apply_is("80,25,1,72", 9, 3, 0, "80,25,1,79", "0,-1,0"));
++    test.assert(apply_is("80,25,1,79", 9, 3, 0, "80,25,1,79", "0,-1,0"));
++    test.assert(apply_is("80,25,25,0", 65, 3, 0 - 1, "80,25,25,0", "555,555,555"));
++    test.assert(apply_is("80,25,0,81", 65, 3, 0 - 1, "80,25,0,81", "555,555,555"));
++    test.assert(apply_is("80,25,0,0", 65, 2, 0 - 2, "80,25,0,0", "555,555"));
++    test.assert(apply_is("80,25,0,0", 0 - 1, 3, 0 - 3, "80,25,0,0", "555,555,555"));
++    test.assert(apply_is("80,25,0,0", 256, 3, 0 - 3, "80,25,0,0", "555,555,555"));
++    return 0;
++}
++
++fn test_the_cases_beyond_the_examples() -> [] int {
++    // a write in the last column leaves the place past it, and the next write goes to the line below
++    test.assert(apply_is("80,25,0,79", 65, 3, 0, "80,25,0,80", "0,79,65"));
++    test.assert(apply_is("80,25,0,80", 66, 3, 0, "80,25,1,1", "0,80,66"));
++    test.assert(apply_is("80,25,24,79", 65, 3, 0, "80,25,24,80", "0,1999,65"));
++    test.assert(apply_is("80,25,24,80", 65, 3, 0, "80,25,24,1", "1,1920,65"));
++    // other bytes that are written, and a backspace from past the last column
++    test.assert(apply_is("80,25,0,0", 255, 3, 0, "80,25,0,1", "0,0,127"));
++    test.assert(apply_is("80,25,0,0", 32, 3, 0, "80,25,0,1", "0,0,32"));
++    test.assert(apply_is("80,25,2,80", 8, 3, 0, "80,25,2,79", "0,-1,0"));
++    // a tab on a narrow grid stops at its last column
++    test.assert(apply_is("10,5,0,8", 9, 3, 0, "10,5,0,9", "0,-1,0"));
++    // only the first four numbers are the state
++    test.assert(apply_is("80,25,0,0,9,9", 65, 3, 0, "80,25,0,1,9,9", "0,0,65"));
++    // a line feed on the top row moves no cell
++    test.assert(apply_is("80,25,0,0", 10, 3, 0, "80,25,1,0", "0,-1,0"));
++    return 0;
++}
++
++fn test_refusals_are_judged_in_the_order_written() -> [] int {
++    test.assert(begin_is("9,9", 80, 25, 0 - 1, "9,9"));
++    test.assert(begin_is("9,9,9,9", 255, 255, 65025, "255,255,0,0"));
++    test.assert(begin_is("9,9,9,9", 80, 0, 0 - 2, "9,9,9,9"));
++    test.assert(begin_is("9,9,9,9", 256, 25, 0 - 2, "9,9,9,9"));
++    // the state is judged before the byte, and the byte before the length of m
++    test.assert(apply_is("80,25,25,0", 0 - 1, 2, 0 - 1, "80,25,25,0", "555,555"));
++    test.assert(apply_is("80,25,0,0", 256, 2, 0 - 2, "80,25,0,0", "555,555"));
++    test.assert(apply_is("0,25,0,0", 65, 3, 0 - 1, "0,25,0,0", "555,555,555"));
++    test.assert(apply_is("80,25,0", 65, 3, 0 - 1, "80,25,0", "555,555,555"));
++    return 0;
++}
++
++fn test_every_byte_leaves_a_place_on_the_grid() -> [] int {
++    region r {
++        let t = alloc_slice[r](4, 0);
++        let m = alloc_slice[r](3, 0);
++        var b = 0;
++        while b < 256 {
++            t[0] = 3;
++            t[1] = 2;
++            t[2] = 1;
++            t[3] = 3;
++            test.assert_eq(term.apply(t, b, m), 0);
++            test.assert(t[2] >= 0 && t[2] <= 1);
++            test.assert(t[3] >= 0 && t[3] <= 3);
++            test.assert(m[0] == 0 || m[0] == 1);
++            test.assert(m[1] == 0 - 1 || m[1] >= 0 && m[1] < 6);
++            b = b + 1;
++        }
++    }
++    return 0;
++}

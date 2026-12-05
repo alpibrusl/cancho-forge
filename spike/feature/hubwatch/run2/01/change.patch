@@ -1,0 +1,116 @@
+diff -ruN base/src/hub_ports.cho tree/src/hub_ports.cho
+--- base/src/hub_ports.cho	1970-01-01 01:00:00
++++ tree/src/hub_ports.cho	2026-12-05 10:11:23
+@@ -0,0 +1,57 @@
++edition 12;
++
++module hub_ports;
++
++// hub_ports.cho -- the block of a hub's ports judged, begun, and its room (hub ports step 01).
++//
++// The module keeps its state in a block of 98 words of a slice of numbers `h` the caller owns, beginning at `at`
++// (word i is h[at + i]). Word 0 is the cursor, word 1 the number of entries in use, and entry e (0 to 31) is three
++// words at 2 + 3e: its key (the hub's slot, 1 to 63; 0 when the entry is free), its port (1 to 15) and what the
++// port said last (-1 never asked, else 0 to 7). An entry is in use when its key is not 0.
++//
++// It never touches anything but the block, calls no other module and takes no capability. Nothing here traps on
++// any input: every function asks `inside` first and writes no word when the block is not inside the slice.
++
++// The one judge of the block's place: true exactly when at >= 0 and at <= len(h) - 98.
++fn inside[&h](h: &h [int], at: int) -> [] bool {
++    return at >= 0 && at <= len(h) - 98;
++}
++
++// How many entries the table holds.
++fn entries() -> [] int {
++    return 32;
++}
++
++// The highest port number of a hub.
++fn max_port() -> [] int {
++    return 15;
++}
++
++// The highest hub key (the layer's slot of a hub).
++fn max_hub() -> [] int {
++    return 63;
++}
++
++// The number of words in the block.
++pub fn room() -> [] int {
++    return 98;
++}
++
++// begin(h, at): starts the block. Answers -1 when the block is not inside h (nothing written), otherwise 0, with
++// words 0 and 1 set to 0 and every entry's key and port set to 0 and its said set to -1.
++pub fn begin[&h](h: &!h [int], at: int) -> [] int {
++    if !inside(h, at) {
++        return 0 - 1;
++    }
++    h[at] = 0;
++    h[at + 1] = 0;
++    var e = 0;
++    while e < entries() {
++        let base = at + 2 + 3 * e;
++        h[base] = 0;
++        h[base + 1] = 0;
++        h[base + 2] = 0 - 1;
++        e = e + 1;
++    }
++    return 0;
++}
+diff -ruN base/tests/hub_ports_step01_test.cho tree/tests/hub_ports_step01_test.cho
+--- base/tests/hub_ports_step01_test.cho	1970-01-01 01:00:00
++++ tree/tests/hub_ports_step01_test.cho	2026-12-05 10:11:23
+@@ -0,0 +1,51 @@
++edition 12;
++
++import std.test;
++import hub_ports;
++
++// Shown examples of Hub ports step 01: room, begin, made by the judge's oracle.
++
++fn mix[&a](a: &a [int]) -> [] int {
++    var h = 7;
++    var i = 0;
++    while i < len(a) {
++        var x = a[i];
++        var neg = 0;
++        if x < 0 {
++            x = 0 - (x + 1);
++            neg = 1000003;
++        }
++        h = (h * 131 + x % 1000003 + 1 + neg) % 1000000007;
++        i = i + 1;
++    }
++    return h;
++}
++
++fn noise[&h](h: &!h [int], at: int, s: int) -> [] int {
++    var i = 0;
++    while i < 98 {
++        h[at + i] = (i * 37 + s) % 201 - 100;
++        i = i + 1;
++    }
++    return 0;
++}
++
++fn test_room_and_begin() -> [] int {
++    region r {
++        let d = alloc_slice[r](105, 0);
++        let s = alloc_slice[r](97, 2);
++        test.assert(hub_ports.room() == 98);
++        noise(d, 0, 4);
++        test.assert(hub_ports.begin(d, 3) == 0 && mix(d) == 90461180);
++        test.assert(d[3] == 0);
++        test.assert(d[4] == 0);
++        test.assert(d[5] == 0);
++        test.assert(d[7] == 0 - 1);
++        test.assert(d[100] == 0 - 1);
++        test.assert(hub_ports.begin(d, 8) == 0 - 1 && mix(d) == 90461180);
++        test.assert(hub_ports.begin(d, 0 - 1) == 0 - 1 && mix(d) == 90461180);
++        test.assert(hub_ports.begin(s, 0) == 0 - 1 && mix(s) == 993535272);
++        test.assert(mix(d) == 90461180);
++    }
++    return 0;
++}

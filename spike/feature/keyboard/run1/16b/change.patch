@@ -1,0 +1,207 @@
+diff -ruN base/src/typed.cho tree/src/typed.cho
+--- base/src/typed.cho	2026-12-04 21:50:39
++++ tree/src/typed.cho	2026-12-04 21:57:48
+@@ -1,6 +1,8 @@
+ edition 12;
+ 
+ module typed;
++import hid_kbd;
++import keymap;
+ 
+ // typed.cho -- the queue of bytes a keyboard typed, held in 66 words of a slice the caller owns (keyboard step 14).
+ //
+@@ -166,4 +168,52 @@
+     r[at] = 0;
+     r[at + 1] = 0;
+     return 0;
++}
++
++// judged(blk, at, now): 0 when the block's 102 words are inside blk and now is 0 to 2^62; -1 when the block is not
++// inside blk; -2 when the clock is outside 0 to 2^62.
++fn judged[&k](blk: &!k [int], at: int, now: int) -> [] int {
++    if at < 0 || at > len(blk) - 102 {
++        return 0 - 1;
++    }
++    if now < 0 || now > 4611686018427387904 {
++        return 0 - 2;
++    }
++    return 0;
++}
++
++// key_typed(blk, at, usage): types one key as it is pressed now, with the block's modifiers, locks, layout and mode,
++// and puts the bytes in the queue. Answers the number of bytes the key gave (0 to 4), -1 when the block is not inside blk.
++pub fn key_typed[&k](blk: &!k [int], at: int, usage: int) -> [] int {
++    if judged(blk, at, 0) != 0 {
++        return 0 - 1;
++    }
++    var answer = 0;
++    region g {
++        let out = alloc_slice[g](4, byte_of(0));
++        let n = keymap.key_bytes(usage, blk[at], blk[at + 9], blk[at + 78], blk[at + 79], out);
++        if n > 0 {
++            put(blk, at + 12, out, n);
++        }
++        answer = n;
++    }
++    return answer;
++}
++
++// ticked(blk, at, now): types the key that repeats when its time has come, with the modifiers and locks as they are now.
++// Answers -1 or -2 when the block or the clock is refused, -3 when the block's settings are not ones begun wrote, 0 when
++// no repeat is due, and otherwise what key_typed answers for the repeating key.
++pub fn ticked[&k](blk: &!k [int], at: int, now: int) -> [] int {
++    let j = judged(blk, at, now);
++    if j != 0 {
++        return j;
++    }
++    let u = due(blk, at + 10, now, blk[at + 80], blk[at + 81]);
++    if u < 0 {
++        return 0 - 3;
++    }
++    if u == 0 {
++        return 0;
++    }
++    return key_typed(blk, at, u);
+ }
+diff -ruN base/tests/typed_step16b_test.cho tree/tests/typed_step16b_test.cho
+--- base/tests/typed_step16b_test.cho	1970-01-01 01:00:00
++++ tree/tests/typed_step16b_test.cho	2026-12-04 21:57:48
+@@ -0,0 +1,138 @@
++edition 12;
++
++import std.test;
++import typed;
++
++// Sets the block's layout, mode, delay and period, and clears what a keyboard keeps between presses, as `begun`
++// does. (The other implementation's `begun` and `settings` are not in this repository; these two helpers stand in.)
++fn begun_at[&k](blk: &!k [int], at: int, layout: int, mode: int, delay: int, period: int) -> [] int {
++    blk[at] = 0;
++    blk[at + 9] = 0;
++    typed.forget(blk, at + 10);
++    typed.empty(blk, at + 12);
++    blk[at + 13] = 0;
++    blk[at + 78] = layout;
++    blk[at + 79] = mode;
++    blk[at + 80] = delay;
++    blk[at + 81] = period;
++    return 0;
++}
++
++// Sets the layout, mode, delay and period, and keeps the queue and the modifiers and locks.
++fn settings_at[&k](blk: &!k [int], at: int, layout: int, mode: int, delay: int, period: int) -> [] int {
++    blk[at + 78] = layout;
++    blk[at + 79] = mode;
++    blk[at + 80] = delay;
++    blk[at + 81] = period;
++    return 0;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let blk = alloc_slice[r](103, 0);
++        begun_at(blk, 0, 1, 0, 500, 50);
++        test.assert(typed.key_typed(blk, 0, 4) == 1 && blk[12] == 1 && blk[13] == 0 && blk[14] == 97);
++        blk[0] = 2;
++        test.assert(typed.key_typed(blk, 0, 4) == 1 && blk[12] == 2 && blk[13] == 0 && blk[14] == 97 && blk[15] == 65);
++        test.assert(typed.key_typed(blk, 0, 82) == 0 && blk[12] == 2);
++        settings_at(blk, 0, 1, 1, 500, 50);
++        test.assert(typed.key_typed(blk, 0, 82) == 3 && blk[12] == 5 && blk[16] == 27 && blk[17] == 91 && blk[18] == 65);
++        blk[0] = 1;
++        blk[9] = 2;
++        test.assert(typed.key_typed(blk, 0, 6) == 1 && blk[12] == 6 && blk[19] == 3);
++        blk[0] = 0;
++        test.assert(typed.key_typed(blk, 0, 6) == 1 && blk[12] == 7 && blk[20] == 67);
++        test.assert(typed.key_typed(blk, 0, 89) == 4 && blk[12] == 11);
++        blk[9] = 1;
++        test.assert(typed.key_typed(blk, 0, 89) == 1 && blk[12] == 12 && blk[24] == 126 && blk[25] == 49);
++        test.assert(typed.key_typed(blk, 0, 58) == 0 && blk[12] == 12);
++        test.assert(typed.key_typed(blk, 2, 4) == 0 - 1);
++        test.assert(typed.key_typed(blk, 0 - 1, 4) == 0 - 1);
++        blk[12] = 62;
++        test.assert(typed.key_typed(blk, 0, 76) == 4 && blk[12] == 62 && blk[13] == 4);
++        test.assert(typed.key_typed(blk, 0, 4) == 1 && blk[12] == 63 && blk[13] == 4 && blk[76] == 97);
++        // the key 4 repeats: pressed at clock 1000
++        typed.pressed(blk, 10, 4, 1000, 500, 50);
++        typed.empty(blk, 12);
++        test.assert(typed.ticked(blk, 0, 1499) == 0 && blk[11] == 1500 && blk[12] == 0);
++        test.assert(typed.ticked(blk, 0, 1500) == 1 && blk[11] == 1550 && blk[12] == 1);
++        test.assert(typed.ticked(blk, 0, 1549) == 0 && blk[11] == 1550 && blk[12] == 1);
++        test.assert(typed.ticked(blk, 0, 1550) == 1 && blk[11] == 1600 && blk[12] == 2);
++        test.assert(typed.ticked(blk, 0, 5000) == 1 && blk[11] == 5050 && blk[12] == 3);
++        test.assert(typed.ticked(blk, 0, 5049) == 0 && blk[11] == 5050 && blk[12] == 3);
++        blk[0] = 2;
++        test.assert(typed.ticked(blk, 0, 5050) == 1 && blk[11] == 5100 && blk[12] == 4 && blk[17] == 65);
++        test.assert(typed.ticked(blk, 0, 0 - 1) == 0 - 2);
++        test.assert(typed.ticked(blk, 2, 9000) == 0 - 1);
++        blk[81] = 0;
++        test.assert(typed.ticked(blk, 0, 9000) == 0 - 3 && blk[11] == 5100 && blk[12] == 4);
++    }
++    return 0;
++}
++
++fn test_my_own_cases_of_a_key_and_a_repeat() -> [] int {
++    region r {
++        let blk = alloc_slice[r](102, 0);
++        begun_at(blk, 0, 1, 0, 500, 50);
++        // a usage that types nothing answers 0 and writes nothing
++        test.assert_eq(typed.key_typed(blk, 0, 0), 0);
++        test.assert_eq(blk[12], 0);
++        test.assert_eq(typed.key_typed(blk, 0, 4), 1);
++        test.assert_eq(blk[12], 1);
++        // a block one word too short for the 102 words is -1, and nothing changes
++        test.assert_eq(typed.key_typed(blk, 1, 4), 0 - 1);
++        test.assert_eq(blk[12], 1);
++        // a clock out of range is refused for ticked
++        test.assert_eq(typed.ticked(blk, 0, 0 - 5), 0 - 2);
++        // a repeat of a key that types nothing goes on, and does not type
++        typed.pressed(blk, 10, 58, 0, 500, 50);
++        test.assert_eq(typed.ticked(blk, 0, 500), 0);
++        test.assert_eq(blk[11], 550);
++        test.assert_eq(typed.ticked(blk, 0, 549), 0);
++        test.assert_eq(typed.ticked(blk, 0, 550), 0);
++        test.assert_eq(blk[11], 600);
++        // stop that repeat, then a shifted key repeats with its shifted place
++        test.assert_eq(typed.released(blk, 10, 58, 600), 1);
++        typed.pressed(blk, 10, 4, 1000, 500, 50);
++        blk[0] = 2;
++        test.assert_eq(typed.ticked(blk, 0, 1500), 1);
++        test.assert_eq(blk[15], 65);
++        // a full queue: the key's bytes are lost and counted, and the answer is still the count
++        blk[0] = 0;
++        blk[12] = 64;
++        blk[13] = 0;
++        test.assert_eq(typed.key_typed(blk, 0, 4), 1);
++        test.assert_eq(blk[12], 64);
++        test.assert_eq(blk[13], 1);
++    }
++    return 0;
++}
++
++fn test_no_input_makes_a_trap() -> [] int {
++    region r {
++        let short = alloc_slice[r](0, 0);
++        test.assert(typed.key_typed(short, 0, 4) == 0 - 1);
++        test.assert(typed.ticked(short, 0, 0) == 0 - 1);
++        let blk = alloc_slice[r](102, 0);
++        var i = 0;
++        while i < 102 {
++            blk[i] = (i * 37 + 9) % 300 - 20;
++            i = i + 1;
++        }
++        var at = 0 - 2;
++        while at < 3 {
++            var usage = 0 - 2;
++            while usage < 260 {
++                let a = typed.key_typed(blk, at, usage);
++                test.assert(a == 0 - 1 || a >= 0 && a <= 4);
++                usage = usage + 1;
++            }
++            let t = typed.ticked(blk, at, 0 - 3);
++            test.assert(t == 0 - 1 || t == 0 - 2);
++            let u = typed.ticked(blk, at, 100);
++            test.assert(u == 0 - 1 || u == 0 - 3 || u >= 0 && u <= 4);
++            at = at + 1;
++        }
++    }
++    return 0;
++}

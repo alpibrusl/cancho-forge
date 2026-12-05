@@ -1,0 +1,427 @@
+diff -ruN base/src/wl_join.cho tree/src/wl_join.cho
+--- base/src/wl_join.cho	1970-01-01 01:00:00
++++ tree/src/wl_join.cho	2026-12-03 22:31:15
+@@ -0,0 +1,188 @@
++edition 7;
++
++module wl_join;
++
++// wl_join.cho -- the ten commands that join a WPA2 network with a passphrase when the chip's firmware does the key
++// exchange itself. Numbers in, bytes out: no capability, no import. No function traps on any input. A name or
++// passphrase that is out of range is -2; a command number that is out of range is -1; an output, or a slice of
++// names or passphrases, or a number array, too short for the answer is -3 and nothing is written to m.
++
++// The command number of the i-th command, for i from 0 to 9.
++fn number_of(i: int) -> [] int {
++    if i == 0 {
++        return 134;
++    }
++    if i == 4 {
++        return 268;
++    }
++    if i == 5 {
++        return 20;
++    }
++    if i == 6 {
++        return 22;
++    }
++    if i == 8 {
++        return 165;
++    }
++    if i == 9 {
++        return 26;
++    }
++    return 263;
++}
++
++// The length of the contents of the i-th command, for i from 0 to 9.
++fn size_of(i: int) -> [] int {
++    if i == 0 {
++        return 4;
++    }
++    if i == 1 {
++        return 23;
++    }
++    if i == 2 {
++        return 31;
++    }
++    if i == 3 {
++        return 27;
++    }
++    if i == 4 {
++        return 68;
++    }
++    if i == 7 {
++        return 8;
++    }
++    if i == 9 {
++        return 36;
++    }
++    return 4;
++}
++
++// The text that begins the commands 1, 2, 3 and 7.
++fn name_text(i: int) -> [] &static [byte] {
++    if i == 1 {
++        return "bsscfg:sup_wpa";
++    }
++    if i == 2 {
++        return "bsscfg:sup_wpa2_eapver";
++    }
++    if i == 3 {
++        return "bsscfg:sup_wpa_tmo";
++    }
++    return "mfp";
++}
++
++// The word after the zero byte that follows the text.
++fn text_word_a(i: int) -> [] int {
++    if i == 7 {
++        return 1;
++    }
++    return 0;
++}
++
++// The word after that (not used by command 7).
++fn text_word_b(i: int) -> [] int {
++    if i == 2 {
++        return 4294967295;
++    }
++    if i == 3 {
++        return 2500;
++    }
++    return 1;
++}
++
++// The one word of the commands 0, 5, 6 and 8.
++fn single_word(i: int) -> [] int {
++    if i == 0 {
++        return 4;
++    }
++    if i == 5 {
++        return 1;
++    }
++    if i == 8 {
++        return 128;
++    }
++    return 0;
++}
++
++// Byte k (from 0, low byte first) of v, for v from 0 up.
++fn byte_k(v: int, k: int) -> [] int {
++    var x = v;
++    var j = 0;
++    while j < k {
++        x = x / 256;
++        j = j + 1;
++    }
++    return x % 256;
++}
++
++// The contents of the i-th command, written at the start of out. Answers their length, and sets m[0] to the
++// command's number and m[1] to 1.
++pub fn join_command[&s, &p, &o, &m](i: int, ssid: &s [byte], ns: int, pass: &p [byte], np: int, out: &!o [byte], m: &!m [int]) -> [] int {
++    if ns < 1 || ns > 32 || np < 8 || np > 63 {
++        return 0 - 2;
++    }
++    if i < 0 || i > 9 {
++        return 0 - 1;
++    }
++    if ns > len(ssid) || np > len(pass) || size_of(i) > len(out) || len(m) < 2 {
++        return 0 - 3;
++    }
++    if i == 4 {
++        out[0] = byte_of(np % 256);
++        out[1] = byte_of(np / 256);
++        out[2] = byte_of(1);
++        out[3] = byte_of(0);
++        var j = 0;
++        while j < 64 {
++            if j < np {
++                out[4 + j] = pass[j];
++            } else {
++                out[4 + j] = byte_of(0);
++            }
++            j = j + 1;
++        }
++    } else if i == 9 {
++        var c = 0;
++        while c < 4 {
++            out[c] = byte_of(byte_k(ns, c));
++            c = c + 1;
++        }
++        var j = 0;
++        while j < 32 {
++            if j < ns {
++                out[4 + j] = ssid[j];
++            } else {
++                out[4 + j] = byte_of(0);
++            }
++            j = j + 1;
++        }
++    } else if i == 1 || i == 2 || i == 3 || i == 7 {
++        let t = name_text(i);
++        var j = 0;
++        while j < len(t) {
++            out[j] = t[j];
++            j = j + 1;
++        }
++        out[len(t)] = byte_of(0);
++        var c = 0;
++        while c < 4 {
++            out[len(t) + 1 + c] = byte_of(byte_k(text_word_a(i), c));
++            c = c + 1;
++        }
++        if i != 7 {
++            c = 0;
++            while c < 4 {
++                out[len(t) + 5 + c] = byte_of(byte_k(text_word_b(i), c));
++                c = c + 1;
++            }
++        }
++    } else {
++        var c = 0;
++        while c < 4 {
++            out[c] = byte_of(byte_k(single_word(i), c));
++            c = c + 1;
++        }
++    }
++    m[0] = number_of(i);
++    m[1] = 1;
++    return size_of(i);
++}
+diff -ruN base/tests/wl_join_step10_test.cho tree/tests/wl_join_step10_test.cho
+--- base/tests/wl_join_step10_test.cho	1970-01-01 01:00:00
++++ tree/tests/wl_join_step10_test.cho	2026-12-03 22:31:15
+@@ -0,0 +1,231 @@
++edition 7;
++
++import std.test;
++import wl_join;
++
++// `wl_join` with numbers and bytes only: the ten commands that join a passphrase-protected network, in order.
++
++fn nib(c: int) -> [] int {
++    if c >= 97 {
++        return c - 87;
++    }
++    return c - 48;
++}
++
++// the n bytes of buf from `at` are the bytes `want` spells in lower-case hex
++fn same[&b, &w](buf: &b [byte], at: int, n: int, want: &w [byte]) -> [] bool {
++    if len(want) != n * 2 {
++        return false;
++    }
++    var i = 0;
++    while i < n {
++        if int_of(buf[at + i]) != nib(int_of(want[2 * i])) * 16 + nib(int_of(want[2 * i + 1])) {
++            return false;
++        }
++        i = i + 1;
++    }
++    return true;
++}
++
++// buf's first bytes become the bytes `hex` spells; answers how many
++fn unhex[&b, &w](buf: &!b [byte], hex: &w [byte]) -> [] int {
++    var i = 0;
++    while i * 2 < len(hex) {
++        buf[i] = byte_of(nib(int_of(hex[2 * i])) * 16 + nib(int_of(hex[2 * i + 1])));
++        i = i + 1;
++    }
++    return i;
++}
++
++fn test_examples_from_the_request() -> [] int {
++    region r {
++        let b = alloc_slice[r](2048, byte_of(0));
++        let o = alloc_slice[r](2048, byte_of(0));
++        let m = alloc_slice[r](8, 0);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "686f6d65") == 4);
++        test.assert(unhex(pass, "636f727265637420686f727365") == 13);
++        test.assert(wl_join.join_command(1, ssid, 4, pass, 13, o, m) == 23);
++        test.assert(same(o, 0, 23, "6273736366673a7375705f777061000000000001000000"));
++        test.assert(m[0] == 263 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "686f6d65") == 4);
++        test.assert(unhex(pass, "636f727265637420686f727365") == 13);
++        test.assert(wl_join.join_command(3, ssid, 4, pass, 13, o, m) == 27);
++        test.assert(same(o, 0, 27, "6273736366673a7375705f7770615f746d6f0000000000c4090000"));
++        test.assert(m[0] == 263 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "686f6d65") == 4);
++        test.assert(unhex(pass, "636f727265637420686f727365") == 13);
++        test.assert(wl_join.join_command(7, ssid, 4, pass, 13, o, m) == 8);
++        test.assert(same(o, 0, 8, "6d66700001000000"));
++        test.assert(m[0] == 263 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "61") == 1);
++        test.assert(unhex(pass, "3132333435363738") == 8);
++        test.assert(wl_join.join_command(4, ssid, 1, pass, 8, o, m) == 68);
++        test.assert(same(o, 0, 68, "0800010031323334353637380000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"));
++        test.assert(m[0] == 268 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "61") == 1);
++        test.assert(unhex(pass, "3132333435363738") == 8);
++        test.assert(wl_join.join_command(7, ssid, 1, pass, 8, o, m) == 8);
++        test.assert(same(o, 0, 8, "6d66700001000000"));
++        test.assert(m[0] == 263 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "61") == 1);
++        test.assert(unhex(pass, "3132333435363738") == 8);
++        test.assert(wl_join.join_command(9, ssid, 1, pass, 8, o, m) == 36);
++        test.assert(same(o, 0, 36, "010000006100000000000000000000000000000000000000000000000000000000000000"));
++        test.assert(m[0] == 26 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "7878787878787878787878787878787878787878787878787878787878787878") == 32);
++        test.assert(unhex(pass, "707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070") == 63);
++        test.assert(wl_join.join_command(1, ssid, 32, pass, 63, o, m) == 23);
++        test.assert(same(o, 0, 23, "6273736366673a7375705f777061000000000001000000"));
++        test.assert(m[0] == 263 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "7878787878787878787878787878787878787878787878787878787878787878") == 32);
++        test.assert(unhex(pass, "707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070") == 63);
++        test.assert(wl_join.join_command(9, ssid, 32, pass, 63, o, m) == 36);
++        test.assert(same(o, 0, 36, "200000007878787878787878787878787878787878787878787878787878787878787878"));
++        test.assert(m[0] == 26 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "636166c3a92077696669") == 10);
++        test.assert(unhex(pass, "70617373207068726173652039") == 13);
++        test.assert(wl_join.join_command(9, ssid, 10, pass, 13, o, m) == 36);
++        test.assert(same(o, 0, 36, "0a000000636166c3a9207769666900000000000000000000000000000000000000000000"));
++        test.assert(m[0] == 26 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "636166c3a92077696669") == 10);
++        test.assert(unhex(pass, "70617373207068726173652039") == 13);
++        test.assert(wl_join.join_command(1, ssid, 10, pass, 13, o, m) == 23);
++        test.assert(same(o, 0, 23, "6273736366673a7375705f777061000000000001000000"));
++        test.assert(m[0] == 263 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "6e65742d3547") == 6);
++        test.assert(unhex(pass, "61626364656667683132") == 10);
++        test.assert(wl_join.join_command(0, ssid, 6, pass, 10, o, m) == 4);
++        test.assert(same(o, 0, 4, "04000000"));
++        test.assert(m[0] == 134 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(0));
++        test.assert(unhex(ssid, "6e65742d3547") == 6);
++        test.assert(unhex(pass, "61626364656667683132") == 10);
++        test.assert(wl_join.join_command(9, ssid, 6, pass, 10, o, m) == 36);
++        test.assert(same(o, 0, 36, "060000006e65742d35470000000000000000000000000000000000000000000000000000"));
++        test.assert(m[0] == 26 && m[1] == 1);
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(66));
++        test.assert(wl_join.join_command(3, ssid, 33, pass, 10, o, m) == 0 - 2);
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(66));
++        test.assert(wl_join.join_command(9, ssid, 4, pass, 7, o, m) == 0 - 2);
++    }
++    return 0;
++}
++
++fn test_bad_name_or_passphrase_length_is_refused_whatever_the_command() -> [] int {
++    region r {
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(66));
++        let o = alloc_slice[r](64, byte_of(0));
++        let m = alloc_slice[r](8, 0);
++        test.assert_eq(wl_join.join_command(0 - 7, ssid, 0, pass, 8, o, m), 0 - 2);
++        test.assert_eq(wl_join.join_command(1, ssid, 32, pass, 64, o, m), 0 - 2);
++        test.assert_eq(wl_join.join_command(9, ssid, 33, pass, 8, o, m), 0 - 2);
++        test.assert_eq(wl_join.join_command(4, ssid, 1, pass, 7, o, m), 0 - 2);
++    }
++    return 0;
++}
++
++fn test_a_command_number_out_of_range_is_refused_and_m_is_left_alone() -> [] int {
++    region r {
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(66));
++        let o = alloc_slice[r](64, byte_of(0));
++        let m = alloc_slice[r](8, 0);
++        m[0] = 77;
++        m[1] = 77;
++        test.assert_eq(wl_join.join_command(10, ssid, 4, pass, 8, o, m), 0 - 1);
++        test.assert_eq(wl_join.join_command(0 - 1, ssid, 4, pass, 8, o, m), 0 - 1);
++        test.assert_eq(m[0], 77);
++        test.assert_eq(m[1], 77);
++    }
++    return 0;
++}
++
++fn test_too_short_an_output_or_number_array_is_minus_three() -> [] int {
++    region r {
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(66));
++        let short = alloc_slice[r](22, byte_of(0));
++        let fits = alloc_slice[r](23, byte_of(0));
++        let m = alloc_slice[r](8, 0);
++        let tiny = alloc_slice[r](1, 0);
++        test.assert_eq(wl_join.join_command(1, ssid, 4, pass, 8, short, m), 0 - 3);
++        test.assert_eq(wl_join.join_command(1, ssid, 4, pass, 8, fits, m), 23);
++        test.assert_eq(wl_join.join_command(1, ssid, 4, pass, 8, fits, tiny), 0 - 3);
++    }
++    return 0;
++}
++
++fn test_the_passphrase_is_padded_with_zeros_and_nothing_past_the_command_is_written() -> [] int {
++    region r {
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(112));
++        let o = alloc_slice[r](80, byte_of(170));
++        let m = alloc_slice[r](8, 0);
++        test.assert_eq(wl_join.join_command(4, ssid, 1, pass, 8, o, m), 68);
++        test.assert_eq(int_of(o[11]), 112);
++        test.assert_eq(int_of(o[12]), 0);
++        test.assert_eq(int_of(o[67]), 0);
++        test.assert_eq(int_of(o[68]), 170);
++    }
++    return 0;
++}
++
++fn test_the_name_length_is_a_word_and_the_name_is_zero_padded() -> [] int {
++    region r {
++        let ssid = alloc_slice[r](40, byte_of(0));
++        let pass = alloc_slice[r](80, byte_of(66));
++        let o = alloc_slice[r](80, byte_of(170));
++        let m = alloc_slice[r](8, 0);
++        test.assert(unhex(ssid, "686f6d65") == 4);
++        test.assert_eq(wl_join.join_command(9, ssid, 4, pass, 8, o, m), 36);
++        test.assert_eq(int_of(o[0]), 4);
++        test.assert_eq(int_of(o[1]), 0);
++        test.assert_eq(int_of(o[4]), 104);
++        test.assert_eq(int_of(o[7]), 101);
++        test.assert_eq(int_of(o[8]), 0);
++        test.assert_eq(int_of(o[35]), 0);
++        test.assert_eq(int_of(o[36]), 170);
++    }
++    return 0;
++}
++
++fn test_the_second_word_of_the_wpa2_command_is_all_ones() -> [] int {
++    region r {
++        let ssid = alloc_slice[r](40, byte_of(65));
++        let pass = alloc_slice[r](80, byte_of(66));
++        let o = alloc_slice[r](40, byte_of(170));
++        let m = alloc_slice[r](8, 0);
++        test.assert_eq(wl_join.join_command(2, ssid, 4, pass, 8, o, m), 31);
++        // the text's zero byte, the word 0, then the word 0xffffffff
++        test.assert(same(o, 22, 9, "0000000000ffffffff"));
++        test.assert_eq(int_of(o[31]), 170);
++        test.assert(m[0] == 263 && m[1] == 1);
++    }
++    return 0;
++}

@@ -10,6 +10,9 @@
 #   forge gate           `forge gate` end to end against real git checkouts and a real runner (scripts/check_gate_run.sh)
 #   recover              `forge recover` on journals a crash left, one real crash included (scripts/check_recover.sh)
 #   company              `forge company check` / `status` end to end on the manifest fixtures (scripts/check_company.sh)
+#   feature              `forge feature check` end to end on sets made there and on the keyboard's (scripts/check_feature.sh)
+#   feature stages       `forge feature next` / `ran` end to end, a whole run with a stand-in agent (scripts/check_steer.sh)
+#   feature board        `forge feature board` end to end, and the page made from it (scripts/check_board.sh)
 #   company run          `forge company run` end to end, real workers, the lying-worker test (tests/conformance/company_run.sh)
 #   company kill         `forge company run` killed mid-step and run again: nothing left running, each step accepted once (tests/conformance/company_kill.sh)
 #   company change      `forge company run` of a repo.change step, the change worker real, a stand-in build tool (tests/conformance/company_change.sh)
@@ -187,6 +190,16 @@ CANCHO="$C" sh scripts/check_stub_llm.sh "$scratch/stub-llm" || fail=1
 echo "== forge company check and status (the manifest fixtures, company directories made here; read-only, no lock)"
 mkdir "$scratch/company" || exit 1
 CANCHO="$C" sh scripts/check_company.sh "$scratch/company" || fail=1
+
+echo "== forge feature check (sets made here and the keyboard's own; read-only; docs/feature-pipeline.md section 23)"
+mkdir "$scratch/feature" || exit 1
+CANCHO="$C" sh scripts/check_feature.sh "$scratch/feature" || fail=1
+echo "== forge feature next / ran (run directories made here, a whole run with a stand-in agent; docs/feature-pipeline.md section 26)"
+mkdir "$scratch/steer" || exit 1
+CANCHO="$C" sh scripts/check_steer.sh "$scratch/steer" || fail=1
+echo "== forge feature board (the stages as one JSON document, and the page made from it; docs/feature-pipeline.md section 37)"
+mkdir "$scratch/board" || exit 1
+CANCHO="$C" sh scripts/check_board.sh "$scratch/board" || fail=1
 
 echo "== forge company run (real workers and a stand-in build tool; the lying worker, gates, budget, resume: tests/conformance/company_run.sh)"
 mkdir "$scratch/company-run" || exit 1
@@ -461,6 +474,11 @@ for t in $company_tags; do
   done
 done
 echo "ok   docs: $(echo "$company_tags" | wc -l) company tags checked"
+feature_tags=$(grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/feature_cut.cho | tr -d '"' | sort -u)
+for t in $feature_tags; do
+  if grep -qF "\`$t\`" docs/architecture.md; then :; else echo "FAIL docs: tag $t is not in docs/architecture.md"; fail=1; fi
+done
+echo "ok   docs: $(echo "$feature_tags" | wc -l) feature tags checked"
 
 echo "== file budget (2000 lines)"
 for f in $(find src tests spike workers -name '*.cho'); do

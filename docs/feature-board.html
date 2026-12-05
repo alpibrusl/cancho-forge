@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--REFRESH-->
+<title>Forge: a feature's stages</title>
+<!--
+  Draws what `forge feature board <run-dir>` prints (docs/feature-pipeline.md section 37). It decides nothing: every state, the
+  next step and every refusal are Forge's words from the JSON. It is given the document in one of two ways:
+    * inlined by scripts/feature-board.sh, which replaces the line marked BOARD below (one file, opens from disk);
+    * or a file `board.json` beside this page, read again every five seconds (when the page is served over HTTP).
+-->
+<style>
+  :root {
+    --bg: #fbfaf8; --fg: #1d1c1a; --dim: #6b6862; --line: #d9d5cd; --card: #ffffff;
+    --not-run: #b9b5ad; --handed-on: #2f7d4f; --asked: #b7791f; --again: #2b6cb0; --refused: #c0392b; --next: #1d1c1a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171614; --fg: #ece9e3; --dim: #9a968e; --line: #3a3833; --card: #201f1c;
+      --not-run: #5d5a54; --handed-on: #58b47f; --asked: #e0a84a; --again: #6aa6e0; --refused: #e8705f; --next: #ece9e3; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px 18px 48px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 14px; margin: 28px 0 8px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .sub { color: var(--dim); font-size: 13px; }
+  .now { margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-left: 5px solid var(--next); border-radius: 8px; background: var(--card); font-size: 16px; }
+  .now.refused { border-left-color: var(--refused); }
+  .now.finished { border-left-color: var(--handed-on); }
+  .now b { font-weight: 650; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .tile { flex: 1 1 130px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .tile .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .k { font-size: 12px; color: var(--dim); }
+  .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  svg { display: block; }
+  svg text { fill: var(--fg); font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  svg .small { font-size: 11px; fill: var(--dim); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 12px; color: var(--dim); }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; font-size: 12px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; color: #fff; }
+  @media (prefers-color-scheme: dark) { .pill { color: #171614; } }
+  .err { padding: 14px; border: 1px solid var(--refused); border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A feature's stages</h1>
+  <div class="sub" id="sub"></div>
+  <div id="root"></div>
+</main>
+<script>
+/*BOARD*/
+</script>
+<script>
+(function () {
+  var COLORS = { "not-run": "var(--not-run)", "handed-on": "var(--handed-on)", "asked": "var(--asked)", "must-run-again": "var(--again)" };
+  var WORDS = { "not-run": "not run", "handed-on": "handed on", "asked": "asked, waiting", "must-run-again": "must run again" };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function usd(v) { return v == null ? "" : "$" + (v < 0.1 ? v.toFixed(3) : v.toFixed(2)); }
+  function dur(ms) { if (ms == null) return ""; var s = Math.round(ms / 1000); return s < 90 ? s + " s" : Math.round(s / 60) + " min"; }
+
+  function nowLine(b) {
+    var n = b.next || {};
+    if (n.what === "finished") return ['finished', "Every stage has handed on. <b>Finished.</b>"];
+    if (n.what === "refused") return ['refused', "Forge <b>refused</b> to go on: <b>" + esc(n.rule) + "</b>" + (n.stage ? " (stage " + esc(n.stage) + ")" : "") + "."];
+    if (n.what === "answer") return ['', "Next: <b>" + esc(n.stage) + "</b> answers what <b>" + esc(n.asker) + "</b> (run " + n.run + ") asked."];
+    if (n.what === "run") return ['', "Next: <b>" + esc(n.stage) + "</b>, run " + n.run + "."];
+    return ['', ""];
+  }
+
+  function diagram(b) {
+    var st = b.stages, n = st.length, bw = 156, bh = 62, gap = 46, left = 20;
+    var asks = b.events.filter(function (e) { return e.kind === "ask"; });
+    var top = 26 + asks.length * 22, w = left * 2 + n * bw + (n - 1) * gap, h = top + bh + 44;
+    var x = {}, i;
+    for (i = 0; i < n; i++) x[st[i].name] = left + i * (bw + gap);
+    var s = '<svg role="img" aria-label="The stages in order, each with its state, and the questions sent back" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">';
+    s += '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>';
+    for (i = 0; i + 1 < n; i++) {
+      var x1 = x[st[i].name] + bw, x2 = x[st[i + 1].name], y = top + bh / 2;
+      s += '<line x1="' + (x1 + 3) + '" y1="' + y + '" x2="' + (x2 - 4) + '" y2="' + y + '" stroke="var(--line)" stroke-width="2" marker-end="url(#ah)"/>';
+    }
+    var next = b.next || {};
+    for (i = 0; i < n; i++) {
+      var g = st[i], c = COLORS[g.state] || "var(--not-run)", isNext = (next.what === "run" || next.what === "answer") && next.stage === g.name, bad = next.what === "refused" && next.stage === g.name;
+      s += '<g><title>' + esc(g.name) + ": " + (WORDS[g.state] || g.state) + ", " + g.runs + " run(s)" + (g.needs.length ? "; reads " + esc(g.needs.join(", ")) : "") + '</title>';
+      s += '<rect x="' + x[g.name] + '" y="' + top + '" width="' + bw + '" height="' + bh + '" rx="8" fill="var(--card)" stroke="' + (bad ? "var(--refused)" : isNext ? "var(--next)" : "var(--line)") + '" stroke-width="' + (bad || isNext ? 2.5 : 1) + '"/>';
+      s += '<rect x="' + x[g.name] + '" y="' + top + '" width="7" height="' + bh + '" rx="3" fill="' + c + '"/>';
+      s += '<text x="' + (x[g.name] + 18) + '" y="' + (top + 24) + '" font-weight="650">' + esc(g.name) + '</text>';
+      s += '<text class="small" x="' + (x[g.name] + 18) + '" y="' + (top + 42) + '">' + (WORDS[g.state] || esc(g.state)) + '</text>';
+      s += '<text class="small" x="' + (x[g.name] + 18) + '" y="' + (top + 55) + '">' + (g.runs ? g.runs + (g.runs === 1 ? " run" : " runs") : "") + (g.silent ? " · left nothing ×" + g.silent : "") + '</text>';
+      if (isNext) s += '<text class="small" x="' + (x[g.name] + bw / 2) + '" y="' + (top + bh + 16) + '" text-anchor="middle" style="fill:var(--fg)">▲ next' + (next.what === "answer" ? ": answers" : "") + '</text>';
+      if (bad) s += '<text class="small" x="' + (x[g.name] + bw / 2) + '" y="' + (top + bh + 16) + '" text-anchor="middle" style="fill:var(--refused)">▲ ' + esc(next.rule) + '</text>';
+      s += '</g>';
+    }
+    asks.forEach(function (a, k) {
+      var xa = x[a.stage] + bw / 2 - 10, xt = x[a.to] + bw / 2 + 10, yy = 16 + k * 22;
+      var ans = b.events.filter(function (e) { return (e.kind === "answer" || e.kind === "silent") && e.stage === a.stage && e.run === a.run && e.to === a.to; })[0];
+      var col = !ans ? "var(--asked)" : ans.kind === "silent" ? "var(--refused)" : "var(--dim)";
+      var label = esc(a.stage) + " (run " + a.run + ") asked " + esc(a.to) + (!ans ? ": not answered yet" : ans.kind === "silent" ? ": no answer left" : ans.changed ? ": answered, and it changed its output" : ": answered, nothing changed");
+      s += '<path d="M' + xa + ' ' + top + ' V' + yy + ' H' + xt + ' V' + (top - 3) + '" fill="none" stroke="' + col + '" stroke-width="1.6" ' + (ans ? "" : 'stroke-dasharray="5 4" ') + 'marker-end="url(#ah)"><title>' + label + '</title></path>';
+      s += '<text class="small" x="' + ((xa + xt) / 2) + '" y="' + (yy - 4) + '" text-anchor="middle">' + label + '</text>';
+    });
+    return s + '</svg>';
+  }
+
+  function eventWords(e) {
+    if (e.kind === "ran") return ["handed on", "handed-on", "left its output"];
+    if (e.kind === "none") return ["left nothing", "not-run", "no output and no question"];
+    if (e.kind === "ask") return ["asked", "asked", "a question to " + esc(e.to) + ", in place of handing on"];
+    if (e.kind === "answer") return ["answered", e.changed ? "must-run-again" : "handed-on", esc(e.to) + " answered" + (e.changed ? " and changed its own output" : "; nothing changed")];
+    if (e.kind === "silent") return ["no answer", "not-run", esc(e.to) + " was run to answer and left none"];
+    return [esc(e.kind), "not-run", ""];
+  }
+
+  function render(b) {
+    var root = document.getElementById("root"), nl = nowLine(b), total = 0, known = 0, starts = b.starts || [];
+    starts.forEach(function (s) { if (s.log && typeof s.log.total_cost_usd === "number") { total += s.log.total_cost_usd; known++; } });
+    var done = b.stages.filter(function (s) { return s.state === "handed-on"; }).length;
+    var h = '<div class="now ' + nl[0] + '">' + nl[1] + '</div>';
+    h += '<div class="tiles">';
+    h += '<div class="tile"><div class="v">' + done + " / " + b.stages.length + '</div><div class="k">stages handed on</div></div>';
+    h += '<div class="tile"><div class="v">' + b.returns.asked + " / " + b.returns.bound + '</div><div class="k">questions sent back, of the bound</div></div>';
+    h += '<div class="tile"><div class="v">' + (b.starts ? starts.length : b.events.length) + '</div><div class="k">' + (b.starts ? "starts of an agent" : "events") + '</div></div>';
+    if (known) h += '<div class="tile"><div class="v">' + usd(total) + '</div><div class="k">spent, as the agents\' logs say</div></div>';
+    h += '</div>';
+    h += '<h2>The stages</h2><div class="wrap">' + diagram(b) + '</div>';
+    h += '<div class="legend">' + Object.keys(COLORS).map(function (k) { return '<span><i style="background:' + COLORS[k] + '"></i>' + WORDS[k] + '</span>'; }).join("") + '<span><i style="background:transparent;border:2px solid var(--next)"></i>next</span></div>';
+    h += '<h2>What happened, in order</h2><div class="wrap"><table><thead><tr><th class="n">#</th><th>stage</th><th class="n">run</th><th>what</th><th></th></tr></thead><tbody>';
+    if (!b.events.length) h += '<tr><td colspan="5" class="sub">Nothing yet.</td></tr>';
+    b.events.forEach(function (e, i) {
+      var w = eventWords(e);
+      h += '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(e.stage) + '</td><td class="n">' + e.run + '</td><td><span class="pill" style="background:' + (COLORS[w[1]] || "var(--not-run)") + '">' + w[0] + '</span></td><td>' + w[2] + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    if (b.starts) {
+      h += '<h2>Each start of an agent</h2><div class="wrap"><table><thead><tr><th class="n">start</th><th class="n">cost</th><th class="n">answers of the model</th><th class="n">time</th></tr></thead><tbody>';
+      starts.forEach(function (s) {
+        var l = s.log || {};
+        h += '<tr><td class="n">' + s.n + '</td><td class="n">' + (s.log ? usd(l.total_cost_usd) : '<span class="sub">no line of cost</span>') + '</td><td class="n">' + (l.steps != null ? l.steps : l.num_turns != null ? l.num_turns : "") + '</td><td class="n">' + dur(l.duration_ms) + '</td></tr>';
+      });
+      h += '</tbody></table></div><div class="sub" style="margin-top:6px">From the loop script\'s logs, which are the operator\'s and not Forge\'s: a start is one run of an agent, in the order they were made. Forge\'s journal does not say which event a start made.</div>';
+    }
+    root.innerHTML = h;
+  }
+
+  function fail(msg) { document.getElementById("root").innerHTML = '<div class="err">' + esc(msg) + '</div>'; }
+  if (window.BOARD) { document.getElementById("sub").textContent = window.BOARD_FROM || ""; render(window.BOARD); return; }
+  function load() {
+    fetch("board.json", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("board.json: " + r.status); return r.json(); })
+      .then(function (b) { document.getElementById("sub").textContent = "board.json, read again every 5 seconds"; render(b); })
+      .catch(function (e) { fail("No board to draw. Make one with: forge feature board <run-dir> > board.json  (" + e.message + ")"); });
+  }
+  load(); setInterval(load, 5000);
+})();
+</script>
+</body>
+</html>

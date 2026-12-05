@@ -959,6 +959,37 @@ Designed, not implemented (no test reaches them yet; they are not claims):
 | `evidence-ref-invalid` (the file half) | `forge.evidence_io` opens each `ref` beneath the execution directory following no link and recomputes size and SHA-256: reasons `evidence-missing`, `evidence-unreadable` (a link, a directory), `evidence-too-large` (past 64 MiB), `evidence-bytes-mismatch`, `evidence-sha-mismatch` (`docs/worker-contract.md` 4.1; `tests/conformance/evidence_files.cho`, 24 cases; spike S10) |
 | `journal-sync-failed` | `fsync` failed; contents unknown; Forge stops (the file layer returns the errno today; the stop is M2) |
 
+A feature's steps (`forge.feature_cut`, `src/feature_cut.cho`, pure; `forge feature check <set-dir>`,
+`src/feature_cmd.cho`; `docs/feature-pipeline.md` sections 22 and 23). The command prints the first nine and
+`path-invalid`; the last two are answered by pure functions that **no command calls yet**:
+
+| rule | meaning | Reached by (`tests/feature_cut_test.cho`; `scripts/check_feature.sh` for the command) |
+|---|---|---|
+| `request-too-large` | a step's request is over the bound on its bytes (12,000 when the operator gives none), or over the 65,536 that are kept; it is not built | `test_request_too_large_is_reached_at_one_byte_over`; script: "request-too-large at one byte over the bound", "a request past what is kept" |
+| `cut-malformed` | a cut (a line a step: `name<TAB>need,need` or `name<TAB>-`, and maybe `<TAB>module`) that is not that text: no step, a line of another shape, a name over 16 bytes or of other bytes, a module's name that is not one, more than 64 steps, a byte 13 | `test_cut_malformed_is_reached`, `test_sixty_four_steps_are_a_cut_and_sixty_five_are_not`, `test_arrays_too_short_are_refused_and_not_written`, `test_a_cut_may_name_a_module_and_what_is_not_a_modules_name_is_malformed`; script: "cut-malformed" |
+| `cut-step-duplicate` | a cut names a step twice | `test_cut_step_duplicate_is_reached`; script: "cut-step-duplicate" |
+| `cut-need-unknown` | a step needs what is not an earlier step of the cut: itself, a later one, or no step | `test_cut_need_unknown_is_reached`; script: "cut-need-unknown" |
+| `cut-missing` | the set has no `cut.tsv` that can be read, or it is over 8,192 bytes; nothing more is read | script: "cut-missing" (three cases) |
+| `request-missing` | a step's request, `issues/<step>.md`, cannot be read; the tests' calls are then not judged | script: "request-missing" |
+| `proof-missing` | a step has no held-out test: its line of the cut names no module, or `proofs/<module>_proof<step>_test.cho` cannot be read or is over 1 MiB | script: "proof-missing" (two cases) |
+| `proof-call-unknown` | a step's held-out test calls a function of one of the cut's modules that no request shows | `test_proof_call_unknown_and_proof_need_later_are_reached_from_owner`; script: "proof-call-unknown" |
+| `proof-need-later` | a step's held-out test calls a function first shown by a step later in the cut: it could not be run when its own step is built | the same test; script: "proof-need-later" |
+| `step-need-missing` | a step is not built because a step it needs is not done (not built, wrong, skipped, unjudged, or not tried); the refusal names the lowest such step. No command prints it yet | `test_step_need_missing_is_reached_as_in_the_keyboards_first_run` |
+| `proof-need-missing` | a step's held-out test calls a function of a step that is not done; the test is not run and the step is unjudged: neither done nor wrong. No command prints it yet | `test_proof_need_missing_is_reached_from_a_tests_calls` |
+
+The stages before a build (`forge.feature_steer`, `src/feature_steer.cho`, pure; `forge feature next <run-dir>`
+and `forge feature ran <run-dir> <stage>`, `src/feature_steer_cmd.cho`; `docs/feature-pipeline.md` section 26).
+Both commands print all six, and `path-invalid`:
+
+| rule | meaning | Reached by (`tests/feature_steer_test.cho`; `scripts/check_steer.sh` for the commands) |
+|---|---|---|
+| `flow-missing` | the run has no `flow.tsv` that can be read, or it is over 8,192 bytes | script: "flow-missing" |
+| `flow-invalid` | `flow.tsv` is not a flow: not a cut's text (the line before the refusal names which of the cut's rules), or more than 16 stages | script: "flow-invalid" (two cases) |
+| `steer-journal-invalid` | `steer.tsv` cannot be read, is over 65,536 bytes, or is not a journal the rules could have written for this flow: a line of another shape, a last line with no line feed, a stage run before a stage it follows, a run number that is not the next, an ask to a stage that is not a need, an answer to nothing asked | `test_a_journal_the_rules_could_not_have_written_is_refused`; script: "steer-journal-invalid" (two cases) |
+| `returns-exhausted` | the stages have asked more often than the bound on returns (`returns=<n>`; 6 when none is given); nothing more is started | `test_returns_exhausted_at_one_ask_over_the_bound`; script: "returns-exhausted at one ask over the bound", "a run stopped at its bound on returns" |
+| `stage-silent` | a stage twice in a row left nothing: no output and no ask, or, run to answer, no answer; it is not run a third time | `test_stage_silent_after_two_runs_in_a_row_that_left_nothing`; script: "stage-silent" |
+| `stage-not-next` | `forge feature ran` was told of a stage that is not the one `next` names (or the stages are finished); the journal is not written | script: "ran: a stage that is not next is refused and nothing is written" |
+
 The contract and the roadmap may add rules; none ships without its row
 here and a test.
 

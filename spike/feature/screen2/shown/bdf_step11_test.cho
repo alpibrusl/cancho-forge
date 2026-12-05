@@ -1,0 +1,106 @@
+edition 12;
+
+import std.test;
+import bdf;
+
+// the bytes of f from the place `at` become `text`; answers the place after them
+fn put[&f, &t](f: &!f [byte], at: int, text: &t [byte]) -> [] int {
+    var i = 0;
+    while i < len(text) {
+        f[at + i] = text[i];
+        i = i + 1;
+    }
+    return at + len(text);
+}
+
+// `table(file, out)`, out being `olen` bytes that are all 238, must answer `want`.
+// Then the first `want` bytes of out (none of them when want is under 0) must be 0,
+// but `va` at the place `a` and `vb` at the place `b`; every later byte still 238.
+fn tab_is[&f](file: &f [byte], olen: int, want: int, a: int, va: int, b: int, vb: int) -> [] bool {
+    var ok = false;
+    region r {
+        let out = alloc_slice[r](olen, byte_of(238));
+        ok = bdf.table(file, out) == want;
+        var i = 0;
+        while ok && i < olen {
+            var w = 238;
+            if i < want {
+                w = 0;
+                if i == a {
+                    w = va;
+                }
+                if i == b {
+                    w = vb;
+                }
+            }
+            ok = int_of(out[i]) == w;
+            i = i + 1;
+        }
+    }
+    return ok;
+}
+
+// `table(file, out)` must answer `want`, which is under 0, and leave out as it was
+fn refused[&f](file: &f [byte], want: int) -> [] bool {
+    return tab_is(file, 40, want, 0, 0, 0, 0);
+}
+
+fn test_examples_from_the_request() -> [] int {
+    region r {
+        let f = alloc_slice[r](400, byte_of(0));
+        var h = 0;
+        var c = 0;
+        var n = 0;
+        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 8 2 0 0\n");
+        test.assert(tab_is(f[0..h], 195, 192, 0 - 1, 0, 0 - 1, 0));
+        c = put(f, h, "STARTCHAR c\nENCODING 65\nBBX 8 2 0 0\nBITMAP\n");
+        n = put(f, c, "18\nff\nENDCHAR\n");
+        test.assert(tab_is(f[0..n], 195, 192, 66, 24, 67, 255));
+        test.assert(tab_is(f[0..n], 192, 192, 66, 24, 67, 255));
+        test.assert(tab_is(f[0..n], 191, 0 - 8, 0 - 1, 0, 0 - 1, 0));
+        n = put(f, c, "18\nff\nENDCHAR\nSTARTCHAR c\nENCODING 65\nBBX 8 2 0 0\nBITMAP\n00\n");
+        n = put(f, n, "3c junk\nENDCHAR\n");
+        test.assert(tab_is(f[0..n], 195, 192, 67, 60, 0 - 1, 0));
+        n = put(f, c, "18\nENDCHAR\n");
+        test.assert(refused(f[0..n], 0 - 7));
+        n = put(f, c, "18\nff\n00\nENDCHAR\n");
+        test.assert(refused(f[0..n], 0 - 7));
+        n = put(f, c, "18\nfg\nENDCHAR\n");
+        test.assert(refused(f[0..n], 0 - 7));
+        n = put(f, c, "18\nENDFONT\n");
+        test.assert(refused(f[0..n], 0 - 7));
+        n = put(f, c, "18\nff\n");
+        test.assert(refused(f[0..n], 0 - 6));
+        n = put(f, h, "STARTCHAR c\nENCODING 127\nBBX 8 2 0 0\nBITMAP\n01\n80\nENDCHAR\n");
+        n = put(f, n, "ENDFONT\nSTARTCHAR\n");
+        test.assert(tab_is(f[0..n], 195, 192, 190, 1, 191, 128));
+        n = put(f, h, "STARTCHAR c\nENCODING 128\nBITMAP\nzz\nENDCHAR\nSTARTCHAR c\n");
+        n = put(f, n, "ENCODING 65\nBBX 8 2 0 0 9\nBITMAP\n0A\n0b\nENDCHAR\n");
+        test.assert(tab_is(f[0..n], 195, 192, 66, 10, 67, 11));
+        n = put(f, h, "FONTBOUNDINGBOX 8 2 0 0\n");
+        test.assert(refused(f[0..n], 0 - 2));
+        n = put(f, h, "STARTCHAR c\nENCODING x\n");
+        test.assert(refused(f[0..n], 0 - 4));
+        n = put(f, h, "STARTCHAR c\nENCODING 200\nBBX 8 2 0\n");
+        test.assert(refused(f[0..n], 0 - 4));
+        n = put(f, h, "STARTCHAR c\nBBX 8 2 0 0\nBITMAP\n");
+        test.assert(refused(f[0..n], 0 - 4));
+        n = put(f, h, "STARTCHAR c\nENCODING 65\nBITMAP\n18\nff\nENDCHAR\n");
+        test.assert(refused(f[0..n], 0 - 5));
+        n = put(f, h, "STARTCHAR c\nENCODING 65\nBBX 8 3 0 0\nBITMAP\n18\nff\nENDCHAR\n");
+        test.assert(refused(f[0..n], 0 - 5));
+        n = put(f, h, "STARTCHAR c\nSTARTCHAR d\n");
+        test.assert(refused(f[0..n], 0 - 6));
+        n = put(f, h, "STARTCHAR c\nENCODING 200\nBITMAP\nENDFONT\n");
+        test.assert(refused(f[0..n], 0 - 6));
+        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 12 1 0 0\n");
+        n = put(f, h, "STARTCHAR c\nENCODING 33\nBBX 12 1 0 0\nBITMAP\nFACE\nENDCHAR\n");
+        test.assert(tab_is(f[0..n], 195, 192, 2, 250, 3, 206));
+        h = put(f, 0, "STARTFONT 2.1\nFONTBOUNDINGBOX 8 x 0 0\n");
+        n = put(f, h, "STARTCHAR c\nENCODING 65\nBBX 8 2 0 0\nBITMAP\n18\nff\nENDCHAR\n");
+        test.assert(refused(f[0..n], 0 - 2));
+        h = put(f, 0, "");
+        test.assert(refused(f[0..h], 0 - 1));
+    }
+    return 0;
+}
