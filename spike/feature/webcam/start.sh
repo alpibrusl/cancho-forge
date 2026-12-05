@@ -6,4 +6,4 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd); run=$1
 [ ! -e "$run" ] || { echo "$run is there already"; exit 2; }
 mkdir -p "$run/set" "$run/spec" "$run/stub/src" "$run/stub/tests"
-cp "$here/flow.tsv" "$run/"; cp -R "$here/roles" "$here/in" "$run/"
+cp "$here/flow.tsv" "$run/"; cp -R "$here/roles" "$here/in" "$run/"   # roles/<stage>.files, where there is one, names what a one-question stage is shown

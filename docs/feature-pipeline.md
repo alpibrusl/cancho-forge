@@ -1924,3 +1924,37 @@ Not run: it needs a new bound from the owner, and this section is where the old 
 **For the agent** (cancho-agent, not built): a start's bound should hold back the worst cost of one
 answer; and an answer that ends a run for money should be said to the model one answer before, so that
 it writes what it has.
+
+## 42. The reader of the requests as one question *(designed 2026-12-05, at the owner's yes; the rule fixed here, before the run)*
+
+Section 41's shape, put to a run. **Vet has no tools**: it is one question to the larger model with the
+design, the cut, every request, Specify's notes, the stubs and the two fact files in it (about 90,000
+bytes), and one answer that is the report or the questions, through `agent-ask.sh` and Forge's own
+caller, as section 33's reviewer was. It compiles nothing: the compiler is Specify's, on the small model,
+through `agent-cancho.sh` and the `run` tool (section 40), and Vet reads in Specify's notes what the
+compiler said. `agent-by-stage.sh` now takes the operator's word for which agent has the tools
+(`STAGE_TOOL_AGENT=cancho`).
+
+**The reckoning, with the reading and the thinking in it this time.** A start of Vet: 45,000 tokens in
+at 3 USD a million is 0.135 USD; one answer of at most 16,000 tokens, thinking counted, at 15 USD a
+million is at most 0.24 USD; so at most 0.375 USD, and `agent-ask.sh` does not make a start whose worst
+cost is over what is left. A start of a small-model stage has been 0.01 to 0.02 USD.
+
+**The run** is seeded with run 7 as it ended, as section 40's was, so Vet's first reading is the control.
+
+**The rule.** The run passes when all of these hold:
+1. The loop is `stages.sh`; Vet is `agent-ask.sh` on the larger model, every other start is
+   `agent-cancho.sh` on the small one. The session starts the script once, relays nothing, and changes
+   no file under the run directory after the start.
+2. *The control:* Vet's first start does not hand on. It asks, and its questions name both request
+   05's rule of fit for a compressed candidate and a signature the compiler would refuse.
+3. Forge ends `finished`, Vet's report handed on, inside a bound of 12 returns (3 were used in run 7).
+4. At the end `check_set.py` says `ok` on every line, the compiler's included.
+5. At the end the session reads requests 01, 05 and 09 whole against the design as it then stands. 05
+   no longer holds the made-up rule, and none of the three states a rule the design contradicts. The
+   reading is the session's.
+6. Spending as the programs count it: at most 1.50 USD for this run, and no start made that could pass
+   it.
+
+Not asked, and reported either way: whether Vet finds request 01's wrong vector, the tail of a dropped
+picture delivered as a picture, or the design's budget in two units.
