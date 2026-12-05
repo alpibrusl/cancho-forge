@@ -38,3 +38,9 @@ use of the pictures (the robot's programs). A board.
 or decision, the host items stated precisely enough to build and to test without a camera. And, listed first among
 the machine items, the one reading that would replace "not known" above: what to run on the board, and which lines
 of its answer the design then depends on.
+
+**Read since this brief was written (2026-12-05, after the first Design run).** The two cameras' descriptors, on
+another host: `in/camera-descriptors.md` and `in/camera.descriptors.hex`. What "What is not in hand" says is not
+known is now known as far as that file says, and no further. The rule above stands as it is: nothing may rest on a
+number of a camera that is not read from its descriptor at run time; these bytes are what the pure functions are
+tested on, not constants for them.
