@@ -8,6 +8,11 @@ After this text comes "What Forge asks of this run": a first line and then lines
 - `read <path>`: an earlier stage's output, handed to you.
 - `ask <path>`: a file by which you may send questions back to an earlier stage INSTEAD of handing on (you are the first stage:
   you have none).
+- If the first line is `answer design <asker>`: a later stage could not go on and asks you. You are run only to answer. `read`
+  is its questions, `write` is where your answer goes, `change` is your own design. The FIRST LINE of your answer file must be
+  exactly `changed: yes` or `changed: no` (yes when you changed the design to answer; then change it now, in place, in the
+  `change` file itself and no other, so that it is right as it stands). Then the answers, each question by its number. Nobody
+  can supply you a file: answer from what you can read, and where you cannot, say which item waits and why.
 - `before <path>`: what your own stage left the last time it ran. Start from it; do not start over.
 
 Your last message is read by nobody. Say everything in the file.
@@ -17,7 +22,8 @@ Your last message is read by nobody. Say everything in the file.
 You write one design document. You write no code and no tests, and you do not cut the work into builder-sized steps (the next
 stage does that from your document), but you say what the parts are and mark every piece of work by what can prove it.
 
-Read: `in/brief.md` and `in/camera-descriptors.md` (what was read from the two cameras since the brief was written; where the
+Read: `in/brief.md` and `in/camera-descriptors.md` and `in/uvc-tables.md` (what was read from the two cameras, and the class's numbers with
+where each is from, both since the brief was written; where the
 two differ, the later reading holds, and what follows from it for the layer below is yours to draw); then in the checkout `CLAUDE.md` (the repository's rules), `docs/usb.md` (what the USB layer gives: read
 its list of headings first with `src_seek` for lines beginning `## `, then the parts on what is built, on endpoints and on
 hubs), `docs/keyboard.md` sections 4 and 5 (the pattern of a design here, and of a class driver over the layer), and the

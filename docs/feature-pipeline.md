@@ -1701,3 +1701,30 @@ most likely to fail, and a failure there is the measure of what the missing `run
 
 What the rule does not ask: that the requests can be built. No Judge and no builder runs here; whether a
 small model builds these steps is the next measure and needs the `run` tool wired for the Judge.
+
+**A first start that reached no model (2026-12-05).** The session gave `stages.sh` the agent script without
+`sh` in front; the shell refused it twice (status 126) and Forge ended `stage-silent`. Nothing was spent
+and nothing was measured (`spike/feature/webcam/run4`). The session's slip.
+
+**A second run, refused, and what it showed (2026-12-05; `spike/feature/webcam/run5`; 0.065 USD, 4
+minutes).** Design handed on in one start (0.021 USD). Cut then asked Design, in place of handing on: four
+host items rest on bytes of the video class that the design itself marks "from memory" (the probe and
+commit block, the payload header's bits), and a request must state exact bytes. That is the question the
+stage exists to ask. Design was run to answer, twice, and Forge ended `stage-silent`: each time it wrote
+an answer file, but not one whose first line is `changed: yes` or `changed: no`. The cause is the role and
+is the session's: `roles/design.md` said "you are the first stage" and never said what a stage does when
+it is asked. (The first answering start also wrote a stray `out/design.2.md`; the second changed
+`out/design.1.md` in place.) The answer's substance was honest and no use: "supply the specification's
+table as a file", to a pipeline in which nobody can.
+
+Two mends before a third run, the rule as it is:
+* *The Design role says how to answer* (the paragraph the other two roles have), and that nobody can
+  supply it a file.
+* *The class's numbers are an input* (`in/uvc-tables.md`): the payload header's bits, the probe and commit
+  block's fields and offsets, the request codes and selectors, taken from the Linux kernel's public header
+  for the class, each group with the section of the class's document that header names, and what is the
+  session's memory marked as that. The USB-IF document was not opened. This is the session supplying a
+  fact the stages could not reach, as it did the cameras' descriptors: a stage with a tool that reads the
+  web, or the document in the checkout, would not need it.
+
+Of this run's 1.00 USD, 0.065 is spent; the third run may spend what is left.
