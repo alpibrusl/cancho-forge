@@ -2406,7 +2406,7 @@ round of the stages was not paid for one request). Three of the judge's cases ar
   design's H1 ("a length past the count when not cut").
 
 The judge's oracle and reference follow (`build/oracle.py`): no call of step 02's test accepts two outcomes
-now (19 did), six calls are added (252 assertions, 240 before), and the three readings that were open are
+now (14 did), six calls are added (252 assertions, 240 before), and the three readings that were open are
 named changes that must fail the test: 15 of 15 do. The other seven held-out tests are byte for byte the
 same. `forge feature check` answers `valid: 8 steps` on the changed set.
 
@@ -2419,3 +2419,36 @@ same. `forge feature check` answers `valid: 8 steps` on the changed set.
 What a pass would not say is what section 51 says, and this besides: step 02's request was written by the
 session with the held-out test's cases in view, so a pass shows the builder can follow this request, not that
 Specify would have written it.
+
+## 54. Section 53's run: eight of eight *(run 2026-12-05; evidence `spike/feature/webcam/build/run2`; the reading is the session's)*
+
+**The run passes section 53's rule.** All eight steps ended `accepted` with their held-out tests passed, in one
+run from the seed, for 0.069 USD of the 0.50 ceiling. The two runs together spent 0.156 of the owner's 1.00.
+
+| step | function | attempts | held-out test | USD |
+|---|---|---|---|---|
+| 01 | `packet_split` | 1 | pass | 0.0023 |
+| 02 | `video_alternates` | 1 | pass (18 of 18) | 0.0242 |
+| 03 | `formats` | 1 | pass | 0.0208 |
+| 04 | `rate` | 1 | pass | 0.0030 |
+| 05 | `microframe_bytes` | 1 | pass | 0.0024 |
+| 08 | `probe_write` | 3 | pass | 0.0099 |
+| 10 | `next_step` | 1 | pass | 0.0025 |
+| 11 | `header` | 1 | pass | 0.0039 |
+
+Step 02's built code on the three settled cases (`run2/src/uvc_desc.cho.txt`, `walk`):
+- **02-J.** The walk counts the alternates it takes and ends when the count reaches the room, answering it;
+  the counting walk and the writing walk are the same function with a flag, so they end at the same place.
+- **02-B.** Every refusal in the walk ends it with the refusal as the answer, whatever was counted; the
+  writing walk runs only when the counting walk answered 1 or more.
+- **02-A.** The end of the bytes, one byte left and a length past the count are -12 when cut. Without a cut
+  they are -11 or the count at the end of the bytes, and -9 otherwise. A length under 2 is -9 either way.
+
+Where the request is still open, the built code chose: an interface of 4 to 6 bytes is walked past without
+its class bytes being read (02-C); a streaming interface with no alternate is -11 (02-D, said in its comment).
+02-I is unchanged: the packet size alone is written, not the transactions a microframe.
+
+Section 51's caveats hold: nothing here ran on a camera, and the tests hold what the requests say. Step 02's
+request was written by the session with the test's cases in view (section 53). The six disputed steps (06,
+07, 09, 12 to 14) are not built. The bench changed after these runs (the owner, 2026-12-05): the Pi 5 now has
+one USB camera, plugged in directly, no hub. `in/camera.descriptors.hex` was taken before that change.
