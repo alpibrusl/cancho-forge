@@ -2597,3 +2597,42 @@ So section 57's miss was not certain: one draw of two left the rule out. With se
 13, every step of section 56's set has now passed its held-out test, across two runs, not in one (section 57's
 result stays four of five). The camera's pure path, apart from step 07, is built: $0.069 + $0.037 + $0.010 =
 $0.116 for thirteen steps.
+
+## 59. The camera's next pieces, written by the stages alone *(designed 2026-12-06, at the owner's word, bound 1.00 USD; the rule fixed here, before the run)*
+
+Sections 51 to 58 built thirteen steps from requests the session wrote or settled. This run asks the other half:
+**can the stages write the requests themselves**, with the session only fixing the rule and reading the result.
+The case (`spike/feature/webcam2`) is three pieces that need neither the board nor cancho-os issue 195's design
+of isochronous transfers: **A** the control requests as setup words, **B** a transfer's results payload by payload
+into the picture (through the built `header` and `decide`), **C** the picture checked (its markers, size and a
+checksum). The brief (`webcam2/in/brief.md`) is the session's: it is the owner's sentence and what is out.
+
+**What the stages are handed.** The flow and roles of the camera case (`design`, `cut`, `specify`, `vet`), two
+changes only: Design is pointed at the built functions' requests (`in/built/`, sections 51 to 58) and their
+modules, and Vet is shown the six built requests the pieces use instead of the two cameras' descriptors. The
+checkout the stages read is cancho-os at dd25abf with the five built modules added to `src/` (as cancho-os issue
+200 will) and `docs/keyboard.md` from the keyboard branch; it is read, never written.
+
+**The run.** `stages.sh` started once from an empty run directory (`start.sh`), Forge the binary of sections 51
+to 58, a bound of 6 returns. Design, Cut and Specify on the small model with tools (`agent-cancho.sh`, Specify
+with the compiler), at most 0.30 USD a start. Vet one question to the larger model (`agent-ask.sh`) with
+`--thinking adaptive --effort low` (section 50's third point: one real ask was made before this, and the answer
+had text; 0.0003 USD) and `between_tools` for a second ask. Then the session's judge writes held-out tests from
+the requests, and `run.sh` builds the set.
+
+**The rule.** The run passes when all hold:
+1. The session starts the loop once, relays nothing, and changes no file under the run directory after the
+   start; no request is written or changed by the session or the judge.
+2. Forge ends `finished` (Vet handed on) within the bound of returns.
+3. The set Specify left is `valid` by `forge feature check` (bound 12,000).
+4. The judge writes a held-out test for every step from the requests alone. A request the judge cannot write a
+   test from, or that contradicts itself, is listed and counted against point 5.
+5. Every step ends `accepted` with its held-out test passed, in one build run.
+6. Spending as the programs count it: the stages at most 0.88 USD (`STAGE_TOTAL`), the builder at most 0.10 USD
+   (its ceiling), so with the test ask at most 1.00 USD; no start made whose worst cost is over what is left.
+
+Reported either way: how many returns and to whom; whether a first answer of Vet was again all thinking; what
+the judge lists as unclear and what the built code does there; how many steps the stages cut.
+
+What a pass does not say: that the pieces are right for a real camera's stream, or that Forge can write the
+harder requests (the isochronous ones, from a specification).
