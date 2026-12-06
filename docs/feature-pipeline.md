@@ -2683,3 +2683,93 @@ about half a dollar.
 board's), that the stages can write the isochronous requests from a specification (cancho-os issue 195 first),
 or that the judge's reading of the open points is the owner's. The judge is still the session's agent, not a
 stage.
+
+## 61. The isochronous pieces, written by the stages from an accepted design *(designed 2026-12-06, at the owner's word, bound 1.00 USD; the rule fixed here, before the run)*
+
+Section 60 said what a pass there did not show: that the stages can write the harder requests, the isochronous ones.
+cancho-os issue 195's design is now written and accepted (cancho-os PR 207, `docs/usb-isoch.md` at 642b416, the
+owner's "yes" to its four decisions). Its section 9 has six host items, H1 to H6: an isochronous endpoint's context
+words, the Isoch TRB, the ring's geometry, a transfer event read as intervals, the Stop Endpoint TRB and an input
+context's flags. Unlike section 59's case, the design is not the stages' to make: Design restates it.
+
+**What the stages are handed** (`spike/feature/webcam3`): the flow and roles of section 59, three changes only.
+Design reads `in/usb-isoch.md` (the accepted design, copied) and restates H1 to H6 rule for rule, adding none. Vet is
+shown that file and told that where the stages' design differs from it, the stages' design is at fault. The brief
+(`in/brief.md`, the session's) puts the six items in ONE new module `xhci_iso`, edition 12, importing nothing of the
+checkout: the pinned compiler knows no edition after 12 and the checkout's `xhci_*` modules are edition 14 (the
+session saw it refuse them). The checkout is cancho-os at 642b416; it is read, never written.
+
+**The run.** As section 59: `stages.sh` started once from an empty run directory, Forge the binary of sections 51 to
+60, a bound of 6 returns, the same agents, prices and per-start bound, Vet with effort low. Then the session's judge
+(an agent of the session, as before) writes held-out tests from the requests alone with a second implementation of
+its own (Python, a test oracle), and `run.sh` builds the set on a seed with an empty `src/`.
+
+**The rule.** The run passes when all hold:
+1. The session starts the loop once, relays nothing, and changes no file under the run directory after the start;
+   no request is written or changed by the session or the judge.
+2. Forge ends `finished` within the bound of returns.
+3. The set Specify left is `valid` by `forge feature check` (bound 12,000).
+4. The judge writes a held-out test for every step from the requests alone. A request it cannot write a test from,
+   or that contradicts itself, is listed and counted against point 5.
+5. Every step ends `accepted` with its held-out test passed, in one build run.
+6. **New:** the built functions answer the worked values of `docs/usb-isoch.md` (sections 4 and 5: alternate 3's
+   and 6's context words, the two Isoch TRB control words). The judge checks them in its tests only where its own
+   implementation gives the same numbers; a worked value that its implementation and the design disagree on is
+   reported, and counts against the design, not the run.
+7. Spending as the programs count it: the stages at most 0.88 USD, the builder at most 0.10 USD, so with the test
+   ask at most 1.00 USD; no start made whose worst cost is over what is left.
+
+Reported either way: how many returns and to whom; whether Design added or changed a rule of the accepted design;
+what the judge lists as unclear; how many steps the stages cut.
+
+What a pass does not say: that the pieces are right on the VL805 (nothing ran on it: M1 to M8 are the board's), or
+that the stages could have made the design themselves.
+
+## 62. Section 61's run: the isochronous pieces, six of six *(run 2026-12-06; evidence `spike/feature/webcam3/run1`; the reading is the session's)*
+
+**The run passes points 1 to 4, 6 and 7 of section 61's rule. Point 5 holds on the second build run, not the
+first:** the first was refused before anything was paid, by a fault of the session's set-up, said below.
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 one start, nothing relayed or changed; no request written by the session or the judge | yes | one start of `stages.sh`; no file of the run directory newer than its end; the six requests the builder got are byte-for-byte Specify's last (`cmp`) |
+| 2 `finished` within 6 returns | yes | 7 starts, 1 return (Vet to Specify) |
+| 3 the set `valid` | yes | `valid: 6 steps` (with the judge's tests in place) |
+| 4 a held-out test for every step from the requests alone | yes | the judge lists no request it could not test and no example against its own rules; three points left untested (below) |
+| 5 every step `accepted`, its held-out test passed, in one build run | **on the second run** | 6 of 6, step 01 at the third attempt, the rest at the first; all six tests pass again on the final module |
+| 6 the design's worked values | yes | all four (alternate 3's five context words, alternate 6's two, two Isoch TRB control words) given by the judge's oracle from the requests' rules, asserted, and passed by the built code |
+| 7 at most 1.00 USD | yes | stages 0.354, builder 0.018: **0.371** |
+
+**The first build run** (`build/results-refused.tsv`, `build/refused-01.log`): every step `refused`, 0 USD, because
+the build tool refuses a repository whose `src/` and `tests/` hold no `.cho` file (`bundle-too-large ... src/ and
+tests/ hold no .cho file`). Section 61 named "a seed with an empty `src/`"; that seed cannot be built on. The
+second run's seed holds one module built in section 60 (`uvc_ctl`, imports nothing, unrelated); nothing else changed.
+The rule is not bent by calling the second run the one: the first built nothing and read no request. It is said so
+that the count of build runs is two.
+
+**What the stages did.** Design restated H1 to H6 and listed six questions where the accepted design is silent,
+each with the reading it took; it changed no rule. Cut made six steps in `xhci_iso`: 01 the ring's geometry
+(`slot_size`, `tds_in_ring`, `td_buffer`), 02 the Isoch TRB (`isoch_trb`), 03 the endpoint's context
+(`iso_endpoint`), 04 Stop Endpoint and the input flags (`stop_endpoint`, `input_flags`), 05 an event's kind
+(`event_kind`), 06 the event as intervals (`event_intervals`, which uses 05): H4 split in two, which the design did not
+do. Every request is under 4.0 KB. The built module is 241 lines.
+
+**What Vet found** (`stages/asks/vet.2-to-specify.md`), kind 1 and 4 only, no fault of the design: two refusals
+Specify made up and placed before the design's own (a short `o` in `input_flags` answered −3 before `dci`'s −1; a
+`slot` of 0 in `tds_in_ring` given −3 outside the numbered rules), and a call of a `&w` parameter with a `&!w`
+value that the stub never compiled. Specify put the −3 last, numbered the other, and compiled the call in a test of
+its own (`stub/tests/callcheck.cho`, left in the run directory). **Vet's first start was refused**: its answer did not
+end with `END` (0.097 USD for nothing); the second start asked the same.
+
+**Faults of the accepted design that the run showed** (cancho-os `docs/usb-isoch.md`; corrected there in place):
+H3 gives no answer for a slot under 1; H6 gives none for an `o` shorter than 2; H4 does not say whether an unknown
+code is refused before or after a TD is checked. The built code took Design's readings (a −3 for each of the first
+two, checked last in H6; the code classified first in H4).
+
+**The judge's untested points** (`build/judge-list.md`): `>>` on a negative `ring` (arithmetic or logical: every
+ring tested is 0 or more); the endpoint worked values given without `attributes` and `address` (0x05 and 0x81
+taken); Max ESIT Payload Hi, `(x >> 16) & 255`, is 0 for every accepted input, so a wrong build of that term
+cannot be seen. Mutants: 756 of 774 killed; the 18 alive are each the reference under another spelling.
+
+**What it does not say:** that the pieces are right on the VL805 (M1 to M8 are the board's, cancho-os issue 198),
+or that the stages could have made the design: here they restated one.

@@ -1,0 +1,1044 @@
+You are one stage of a pipeline that takes a feature from a sentence to tested code. Nobody answers you: there is no person and
+no other agent you can talk to. You have no tools: you cannot open a file or run anything. Every file you may read is below this
+text, each under a line `=== FILE <path> ===`. Your whole reply is taken by a script, as said at the end.
+
+# Your stage: VET
+
+Before you, three stages ran, all on a small model. DESIGN wrote the design (`out/design.*.md`). CUT ordered its host work into
+steps (`set/cut.tsv`). SPECIFY wrote for each step a request (`spec/<step>.md`): the only thing a small-model builder will be
+given, and the only thing the Judge, who never sees the design, will write the tests from. So a request that says something
+else than the design becomes code and tests that agree with each other and are wrong. Specify also wrote the stubs
+(`stub/src/*.cho`) and says in its notes (`out/specify.*.md`) what the compiler answered on them. Nobody has read the requests
+against the design. You are the reader. `in/usb-isoch.md` is the accepted design document the stages' design was made from (its sections 4, 5, 6 and 9 hold the host rules): where the stages' design and it differ, the stages' design is at fault (kind 5).
+
+For each request, work each rule out yourself from the design's words and compare. Look for:
+1. a rule in a request that the design contradicts, or that the design does not give and that decides what a caller sees
+   (a rule Specify made up where the design is silent is this kind, whatever Specify's notes call it);
+2. an input for which the design gives an answer and the request gives none, or another;
+3. a request that contradicts itself: two checks that cannot both hold, an example or test vector that its own rules answer
+   otherwise (work the vector through the request's checks in their order);
+4. a request that cannot be built as it stands: a signature that is not the language's (every region a parameter uses, `&b` or
+   `&!o`, must be in the function's own list, `[&b, &o]`; a list `[]` with a region used is refused by the compiler), a
+   function it uses that no earlier step has, a table the builder would have to invent; or stubs that Specify's notes do not
+   say the compiler accepted;
+5. a fault of the DESIGN itself that the requests carry faithfully: a rule that contradicts another rule of the design, a
+   number in two units, a rule under which a caller is handed something wrong (say what it is handed).
+What is not a fault: style, a case you would have added that no rule of the design turns on, the choice between two readings
+where the design allows both and the request says which was taken.
+
+The lines after "What Forge asks of this run" are a first line and then lines of a word and a path: `write` is your report's
+file, `read` the earlier stages' outputs (they are below), `ask <path>` a file by which you may send questions back to one
+earlier stage INSTEAD of handing on, `before` what your own stage left the last time (a report, or an answer you were given).
+An ask is a return: every one is counted, the feature has a bound on them, and after the answer the stages between run again
+and then you do. If you have a `before` file that is an answer, check first that what was asked is now right in the files below.
+- A fault of kind 5: ask `design` (quote its sentences, and say what a caller is handed). Design changes the design; Cut and
+  Specify then run again, so do not also list the requests' faults.
+- No fault of kind 5 and a fault of kind 1 to 4: ask `specify`. Each question gives the file, the words as they stand, what
+  they must be, and the design's words that demand it. Ask for every such fault you found, in the one reply.
+- Nothing of kinds 1 to 5: hand on.
+
+Your reply, exactly:
+- first line: `HAND ON`, or `ASK design`, or `ASK specify` (one stage a reply);
+- then, after HAND ON, the report: for each step one line `step <n>: sound` and which rules you worked out; every lesser thing
+  you saw and did not ask about, with its place; then one line `verdict: the requests can be built from` or
+  `verdict: the requests cannot be built from` with the reason;
+- or, after ASK, the questions, numbered;
+- last line: `END`.
+At most about 4,000 words.
+
+---
+What Forge asks of this run (paths are under the run directory):
+
+run vet.2
+write out/vet.2.md
+read out/design.1.md
+ask asks/vet.2-to-design.md
+read out/specify.1.md
+ask asks/vet.2-to-specify.md
+
+
+=== FILE out/design.1.md ===
+
+# Design: isochronous IN on xHCI, the host items cut (#195)
+
+Source: `in/usb-isoch.md` (accepted 2026-12-06, D1 to D4 taken as recommended). This document restates its host items
+H1 to H6 rule for rule and adds none. Machine items and decisions are listed in one line each.
+
+## 1. The brief, as I understand it
+
+In: the accepted design `in/usb-isoch.md`, and its host items H1 to H6. Out: the machine items M1 to M8 and the
+decisions D1 to D4 (not designed again, not cut, not built). Nothing of the checkout changes; no board, QEMU or camera.
+
+Where the accepted design is silent or allows two readings that change an answer, this document asks (section 5)
+and gives the reading it took. The design is not changed by this stage.
+
+All six host items go in ONE new pure module, `src/xhci_iso.cho`, effect row `[]`, edition 12 (brief). It imports
+nothing from `xhci_ctx`, `xhci_trb` or `xhci_ring`; where a rule is written through their functions, the function's
+number is an input to ours. H1 and H6 are later to move to `xhci_ctx`, H2 and H5 to `xhci_trb` (later work, not this
+round).
+
+Done in this round: a request and a stub for every step of the cut, the stubs compile, and the requests are read
+against the design.
+
+## 2. What exists and what is missing
+
+Exists (read):
+
+- `src/xhci_trb.cho`: a TRB as `o[0]` to `o[3]`, cycle in bit 0 of `o[3]`, type in bits 15:10 (`src/xhci_trb.cho:10-11`).
+  Builders `enable_slot`, `no_op_command`, `link`, `address_device` (`src/xhci_trb.cho:47-82`); readers `trb_type`,
+  `cycle_of`, `pointer_of`, `completion_code` (`src/xhci_trb.cho:86-100`). Type constants `type_normal` 1, `type_link` 6,
+  `type_transfer_event` 32 (`src/xhci_trb.cho:14-36`). No Isoch TRB builder, no Stop Endpoint builder.
+- `src/xhci_ctx.cho`: a context as five words; `endpoint0` writes endpoint 0 at `src/xhci_ctx.cho:42-49` with type 4 and
+  three tries (`o[1]` at `:44`); `add_flags` gives bits 0 and 1 only (`src/xhci_ctx.cho:22-23`); `index_of` and
+  `with_entries` are named by the design but are not in the 100 lines read (not checked).
+  No isochronous endpoint context. `hub_port_speed` answers 1 to 4 (`src/xhci_ctx.cho:89-100`), so speed 1 full, 3 high
+  are the codes H1 uses.
+- `src/xhci_ring.cho`: producer state `st[0]` index, `st[1]` cycle; `producer_next(st, n)` answers 1 when `st[0] == n - 1`
+  (`src/xhci_ring.cho:24-30`), so `n = tds + 1` puts the Link at slot `tds` as H3's layout needs; `producer_wrap`
+  toggles the cycle (`src/xhci_ring.cho:33-37`); `consumer_is_new`, `consumer_next` (`src/xhci_ring.cho:52-67`);
+  `slot_address(base, index) = base + 16 * index` (`src/xhci_ring.cho:71-72`).
+
+Missing (the work of the host items):
+
+- an isochronous IN endpoint's context (H1); the Isoch TRB (H2); the stream's geometry (H3); the event-to-intervals
+  answer (H4); Stop Endpoint (H5); the input context's flags for one endpoint (H6).
+- `src/xhci_iso.cho` does not exist yet; nothing in the checkout names it.
+- Machine side, all absent: a stream's memory (`src/usb.cho` 256 KB region, D1), the capture loop `src/uvc_stream.cho`,
+  Configure Endpoint for alternate 1 to 6, `usb cam`.
+
+## 3. The parts
+
+**Module `xhci_iso` (pure, effect row `[]`, edition 12, no imports).** Holds no state of its own: every function reads
+the words it is given and answers a number, or writes a caller's slice `o` (`w`, `o`) and answers 0 or a negative
+refusal. Its state is the caller's, passed in: the TRB or context words `o` (4 or 5 words), the stream's geometry
+numbers, and the event state `st` below. Its seam below: nothing; it reads only integers and slices. The caller (the
+machine part) is the layer that hands it numbers from the controller and asks for words back.
+
+Parts inside `xhci_iso` (one job each, so a builder can write each alone):
+
+- **endpoint context** (H1): writes five words of an endpoint context for an isochronous IN endpoint.
+- **Isoch TRB** (H2): writes four words of one Isoch TRB.
+- **slot size** (H3a), **TDs a ring holds** (H3b), **a TD's buffer** (H3c): the stream's geometry.
+- **event reading** (H4): one transfer event into intervals; state is the caller's `expect` and `skipping`, returned in
+  `w[4]` and `w[5]`.
+- **Stop Endpoint TRB** (H5): writes four words.
+- **input flags** (H6): writes two words of an input context's flags.
+
+**Seam to the layer below (the controller and the ring, `usb` and `xhci_ring`).** This layer hands up, and is asked
+for, the following by the machine part (M2 to M5):
+
+- from the controller: an event's four words (`o[0]` to `o[3]`) and the TRB pointer as `pointer_of` gives it. The
+  machine part passes the pointer as a number, computed by `xhci_trb.pointer_of`, and the ring's base address as a
+  number.
+- to the controller: a TRB's four words, a context's five words, an input context's two flag words, written by the
+  machine part into memory the controller reads.
+- from the ring: `producer_next` and `producer_wrap` for placing a TD at the producer's place (`xhci_ring`).
+
+The layer above `xhci_iso` (`uvc_pay.take`, the capture loop) takes intervals as `n`, `status`, bytes, from H4's `w`.
+
+## 4. The work
+
+Every item below is one line. Host items: rules precise enough for two people to write the same function. Every
+refusal is listed in the order it is tested; the first met is the answer and nothing is written on a refusal.
+
+- **host** H1, the isochronous endpoint's context: inputs `o` (5 words, else −1), `attributes`, `address`, `speed`,
+  `packet` (wMaxPacketSize), `binterval`, `ring`, `cycle`. Refusals in order: `o` shorter than 5: −1; `attributes & 3`
+  not 1: −2; bit 7 of `address` 0: −3; `speed` not 1 or 3: −4; `p = packet & 0x7ff` is 0, or over 1023 at speed 1, or
+  over 1024 at speed 3: −5; `m = (packet >> 11) & 3` is 3, or `m` not 0 at speed 1: −6; `binterval` not 1 to 16: −7;
+  `ring & 15` not 0: −8; `cycle` not 0 or 1: −9. Otherwise, with `E = binterval − 1` at speed 3 and `E = binterval + 2`
+  at speed 1, `x = p * (m + 1)`, writes: `o[0] = (E << 16) | (((x >> 16) & 255) << 24)`; `o[1] = (5 << 3) | (m << 8)
+  | (p << 16)`; `o[2] = (ring & 0xfffffff0) | cycle`; `o[3] = (ring >> 32) & 0xffffffff`; `o[4] = (x & 0xffff) |
+  ((x & 0xffff) << 16)`. Answers 0. Source: `in/usb-isoch.md` section 4. Check values in that section (alternate 3:
+  `0x0`, `0x03200028`, `0x1050001`, `0x0`, `0x03200320`; alternate 6 word 1 `0x04000228`, word 4 `0x0c000c00`) come from
+  the second implementation, not from this code.
+  Note: CErr = 0 gives bits 2:1 zero, so `o[1]` has no CErr term; the design writes it so. Mult 0 is bits 9:8 of `o[0]`,
+  zero in the formula. Speed 1 means `E = binterval + 2`: the design says "bInterval − 1 + 3", which is the same.
+
+- **host** H2, the Isoch TRB: inputs `o` (4 words, else −1), `length`, `packet` (`p`), `buffer`, `cycle`. Refusals in
+  order: `o` shorter than 4: −1; `length` not 1 to 4096: −2; `p` not 1 to 1024: −3; `buffer < 0`, or
+  `(buffer & 0xffff) + length > 0x10000`: −4; `cycle` not 0 or 1: −5. Otherwise `t = ceil(length / p)` (integer
+  ceiling). Writes: `o[0] = buffer & 0xffffffff`; `o[1] = (buffer >> 32) & 0xffffffff`; `o[2] = length & 0x1ffff`;
+  `o[3] = (1 << 31) | ((t − 1) << 16) | (5 << 10) | (1 << 5) | (1 << 2) | cycle`. Answers 0. Checked worked values:
+  buffer `0x1048000`, length 800, packet 800, cycle 1 gives `o[3] = 0x80001425`; length 3072, packet 1024 gives
+  `0x80021425`. (TLBPC is `t − 1` in bits 19:16, TBC 0 in bits 22:21; the design's formula writes both as zero.)
+  Note: `t` for `length` 3072 and `p` 1024 is 3, so TLBPC 2, bits `0x20000`: matches `0x80021425`.
+
+- **host** H3a, the slot: input `x` (Max ESIT Payload). Refusal: `x` not 1 to 3072: −1. Answer: the smallest power of two
+  that is `x` or more, and at least 64. (128 → 128; 800 → 1024; 1600 → 2048; 3072 → 4096.)
+
+- **host** H3b, TDs a ring holds: inputs `room`, `slot`. Refusals in order: `room < 0`: −1; then `slot` (from H3a, so
+  a positive power of two) divides: `tds = min(255, room / slot)` with integer division; if `tds < 2`: −2. Answers
+  `tds`.
+
+- **host** H3c, a TD's buffer: inputs `buffers`, `slot`, `i`, `tds`. Refusal: `i` not 0 to `tds − 1`: −1. Answers
+  `buffers + i * slot`.
+
+- **host** H4, one transfer event as intervals: inputs `c` (completion code, status bits 31:24), `r` (residual, bits
+  23:0), `q` (the event's TRB pointer), `ring`, `tds`, `expect`, `asked`, `skipping`, and `w` (6 words). Refusals in
+  order, before the table: `w` shorter than 6: −1; `tds` not 2 to 255, or `expect` not 0 to `tds − 1`, or `asked` not 1
+  to 4096, or `skipping` not 0 or 1: −2. Then the table, by `c`:
+  - 23 Missed Service: answer 1; `w[0]` 0, `w[1]` −1, `w[5]` 1, `w[4]` = `expect`. (`w[2]`, `w[3]` not written.)
+  - 15 Ring Overrun, 14 Ring Underrun: answer 2; `w[0]` 0, `w[1]` −1, `w[4]` = `expect`, `w[5]` unchanged.
+  - 26 Stopped, 27 Stopped Length Invalid, 28 Stopped Short Packet: answer 3 (the TD named, below, not handed up).
+  - 1 Success, 13 Short Packet: answer 0, with the TD named, then `w[2]` = `asked − r`, `w[3]` 0; if `r > asked`
+    the answer is −4 (see the refusal below).
+  - 3 Babble, 4 USB Transaction Error, 6 Stall, 18 Bandwidth Overrun, 31 Isoch Buffer Overrun, 36 Split Transaction
+    Error: answer 0, with the TD named, `w[2]` 0, `w[3]` 2.
+  - any other: −5; nothing written.
+  For answers 0 and 3, the TD is named: `q` must equal `ring + 16 * i` with `i` in 0 to `tds − 1`, else −3 (nothing
+  written). Then `w[1] = i`; `w[0] = (i − expect) mod tds`; for answer 0 `w[4] = (i + 1) mod tds`, and for answer 3
+  `w[4] = i`; `w[5] = 0`. For answer 0 with code 1 or 13, if `r > asked`: −4 (nothing written).
+  A gap (`w[0] > 0`) with `skipping = 0` is still handed up as missed; this rule is the caller's, the function only
+  answers the numbers. `w` is written only when the answer is not negative.
+  The order of the named-TD check (−3) against the code table's −5 is: the code is classified first (−5 first), then
+  −3 for named answers, then −4. Section 5 asks whether −3 and −4 come before the table; the reading taken is this one.
+
+- **host** H5, Stop Endpoint TRB: inputs `o` (4 words), `slot`, `endpoint`, `cycle`. Refusals in order: `o` under 4: −1;
+  `slot` not 1 to 255: −2; `endpoint` not 1 to 31: −3; `cycle` not 0 or 1: −4. Writes `o[0] = 0`, `o[1] = 0`,
+  `o[2] = 0`, `o[3] = (15 << 10) | (slot << 24) | (endpoint << 16) | cycle` (Suspend bit 23 = 0). Answers 0.
+
+- **host** H6, an input context's flags for one endpoint: inputs `o` (2 words), `dci`, `drop`. Refusals in order: `o`
+  under 2 words: −3 (not in the design; see section 5, question 4; the design lists only `dci` and `drop`); `dci` not
+  2 to 31: −1; `drop` not 0 or 1: −2. Writes `o[0] = drop = 1 ? 1 << dci : 0`; `o[1] = 1 | (1 << dci)`. Answers 0.
+  Order of the two refusals of the design, `dci` first then `drop`, is taken as written.
+
+- **host** H7 (not in the design; see section 5, question 5): the completion-code check for Configure Endpoint answers
+  is the machine part's; no function here. Listed so the builder does not add one.
+
+- **machine** M1, the stream's memory: the region of D1 (recommendation: 256 KB to 512 KB, `__xhci`; one page ring,
+  16 pages buffers). Line that shows it: the stream's ring and buffers are placed inside the region, the page after the
+  ring is never a register (`in/usb-isoch.md` section 7). Needs QEMU or the board: the board for the VL805's reads.
+
+- **machine** M2, opening: Configure Endpoint (drop/add flags from H6, endpoint context from H1, slot context with 3
+  entries), then `SET_INTERFACE` alternate. Line that shows it: Configure Endpoint answers 1 for alternate 1 then 3 (section
+  8 of the design). Needs the board (#198) and #197.
+
+- **machine** M3, the events of a stream read by the loop alone: `usb.event` with `want` 32. Line that shows it: no
+  event of the stream taken by another waiter. Needs the board.
+
+- **machine** M4, the capture loop `src/uvc_stream.cho`: fills the ring with H2 and H3, rings the doorbell, reads
+  events through H4, hands intervals to `uvc_pay.take`, puts TDs back. Line that shows it: the picture count and the
+  "most TDs behind" count of section 8. Needs QEMU for the logic (when it can be run against a fake event source) and
+  the board for the timing.
+
+- **machine** M5, stopping: Stop Endpoint (H5), events read and dropped (answer 3), then `SET_INTERFACE` alternate 0.
+  Line that shows it: Stop Endpoint answers, and a second `usb cam` opens again. Needs the board.
+
+- **machine** M6, a configuration of 2,048 room (raised from 1,024; 1,155 bytes measured). Needs #197.
+
+- **machine** M7, a control request with data in. Needs #197.
+
+- **machine** M8, `usb cam <place> [alternate]`. Needs all of it and #199.
+
+- **decision** D1, memory: recommendation (a), the region grows to 512 KB. Default: (a). The host work does not wait: H3b
+  takes `room` as a number whichever region gives it.
+
+- **decision** D2, the first alternate: recommendation alternate 2 (slot 256), then 3, then 4 to 6 only if section 8 shows
+  the loop keeps up. Default: alternate 2 (accepted 2026-12-06). The host work takes `x` as a number.
+
+- **decision** D3, ASAP scheduling (SIA): recommendation yes. Default: yes. The host work sets SIA 1 in H2 as written.
+
+- **decision** D4, an event every TD: recommendation yes. Default: yes. The host work sets IOC and ISP 1 in H2 as written.
+
+## 5. What this design does not do, and what would show it wrong
+
+It does not write code or tests, and does not cut the work finer than section 4.
+
+Questions (the design is silent, or allows two readings that change an answer). Reading taken in brackets.
+
+1. **H4, the order of refusals.** The design gives the −5 "any other" row in the table, and −3 (not the named TD) for
+   answers 0 and 3 "after the table", and −4 after the table. [Taken: classify the code first, so an unknown code is −5
+   before any TD is checked; then −3 for answers 0 and 3; then −4 for code 1 or 13 with `r > asked`.] Other reading: −3
+   before the table. Changes the answer for an unknown code with a bad pointer.
+
+2. **H4, Missed Service with `skipping` already 1.** The table sets `w[5]` 1 and `w[0]` 0 unconditionally. [Taken: answer
+   1 whatever `skipping` was.] The design does not say whether a second Missed Service in a row is one event or a
+   repeat; `w[0]` stays 0 (no TD named).
+
+3. **H4, `w[4]` for answer 2.** "As for 23" sets `w[4]` = `expect`. [Taken.] Ring Overrun names no TD; the design does not
+   say whether the expected index should move.
+
+4. **H6, `o` shorter than 2.** The design lists only `dci` and `drop` refusals. [Taken: a short `o` is −3 first, so it
+   cannot write past the slice.] The builder must not invent another code: −3 is this reading's, and the reading is
+   listed here so the owner may object.
+
+5. **H5 and H6, the refusal codes −1 to −4 of H5 and −1, −2 of H6.** Reused from other functions in the module; the
+   design gives them per function. [Taken: per function, from 1 in each.]
+
+6. **H1, `speed` other than 1 or 3.** The design refuses it as −4 "low has no isochronous endpoint; super needs its
+   companion descriptor". [Taken as written.]
+
+7. **H2, `length` 0.** Refused by the range 1 to 4,096 (−2), so `t` is never 0. [Taken.]
+
+8. **H3b, `room / slot` with `room` under `slot`.** Integer division gives 0, so −2. [Taken.]
+
+9. **H4, residual and `asked` for code 3/4/6 etc.** The design writes `w[2] = 0` and does not refuse `r > asked`. [Taken:
+   no `r` check on the error codes, since their residual is not used.]
+
+10. **Not known from this checkout:** `xhci_ctx.index_of` and `with_entries` (named by the design, not read; the 100
+    lines read do not contain them). H1 writes the endpoint context and does not need them; the slot context (M2)
+    does. Not checked.
+
+What would show this wrong (from the design, section 12): Configure Endpoint answers 17 or 8 for alternate 1 (a context
+word is wrong: H1, or the VL805 counts bandwidth otherwise); events not one a TD, or a residual that does not match
+the slot's bytes (`uvc_frame.header` refuses such a payload); a Missed Service followed by an event naming a TD the
+table does not expect; the loop falling behind at alternate 2 (then D1 or the copy changes, not the bigger alternate).
+
+What this document does not do: it does not check the bit positions against the specification (from memory, as the
+design says); it does not check the worked values against a second implementation (the judge does); it does not fix
+the module's name or file beyond `src/xhci_iso.cho`.
+
+=== FILE out/specify.1.md ===
+# Specify: isochronous IN host items (#195)
+
+Source: `out/cut.1.md` (steps 01 to 06, `set/cut.tsv`), `out/design.1.md`. One module, `src/xhci_iso.cho`, edition 12,
+no imports, effect rows `[]`.
+
+## Requests and stubs
+
+| step | request | functions named (signature in the request) |
+|---|---|---|
+| 01 | `spec/01.md` | `slot_size`, `tds_in_ring`, `td_buffer` |
+| 02 | `spec/02.md` | `isoch_trb` |
+| 03 | `spec/03.md` | `iso_endpoint` |
+| 04 | `spec/04.md` | `stop_endpoint`, `input_flags` |
+| 05 | `spec/05.md` | `event_kind` |
+| 06 | `spec/06.md` | `event_intervals` |
+
+Stub: `stub/src/xhci_iso.cho` (all nine functions, bodies `return 0;`, each under a comment naming its step).
+Test stub: `stub/tests/x_test.cho`.
+
+## Readings chosen (each is in its request)
+
+- Step 01: `tds_in_ring` checks `slot < 1` (answer -3, after the `room` check, before the `tds` check). The design
+  gives no refusal for it. No caller-visible change, since `slot_size` never answers 0.
+- Step 02: no mask on `(t - 1) << 16`; the design's formula is written as it stands. No refusal for a large `t`.
+- Step 04, `input_flags`: the slice length is checked first (-3), before `dci` and `drop` (the design lists only
+  those two). Its codes are per function, counted from 1 (`stop_endpoint` -1..-4, `input_flags` -1..-3); the same
+  rule for every function in the module.
+- Step 05 (`event_kind`): the code is classified before any TD is checked (design section 5, Q1, reading taken).
+- Step 06 (`event_intervals`): the TD search for `i` is repeated here (from `event_kind`); `w[5]` is unchanged for
+  answer 2; `w[5]` is set to 1 for answer 1 whatever `skipping` was (design section 5, Q2 and Q3, readings taken).
+
+## Compiler's last answer on the stubs
+
+`cancho test --std stub/tests/x_test.cho stub/src/xhci_iso.cho`: exit 0.
+
+```
+running 1 test
+test test_x ... ok
+
+test result: ok. 1 passed; 0 failed
+```
+
+## Questions
+
+None sent. Every choice above changes no answer in the design that the design leaves open; where the design is silent
+(the input_flags length check and the per-function codes) the choice is listed and is local to its function. No
+ask file was written.
+
+## Made again
+
+Not a re-run; no `because` pair was given.
+
+=== FILE in/usb-isoch.md ===
+# Isochronous IN on xHCI: the camera's stream (#195)
+
+> **Status: design accepted, nothing built** (2026-12-06; the owner accepted D1 to D4 as recommended). Epic #194: the robot's USB camera takes a picture on cancho-os.
+> This is the part between a camera that is configured (#197) and the pure modules Forge already built
+> (`uvc_pay`, which starts "where a completion has been read into bytes, a length and a status"). It ends in a
+> **cut table** (section 9): each item is host-pure (built and tested without a board, by Forge), machine (needs
+> the board) or a decision (the owner's).
+>
+> Every fact says where it came from, as in [`usb.md`](usb.md): **header** (Linux 6.6's `drivers/usb/host/xhci.h`,
+> `xhci-ring.c`, `xhci-mem.c` and `xhci-pci.c`, and the Raspberry Pi kernel's `rpi-6.6.y` copies of them, read as a
+> description of the controller; no line is copied), **measured** (this repository's documents, with where), or
+> **from memory** (the xHCI specification, not on this machine: the copy [`usb.md`](usb.md) was designed from is
+> not here, so section numbers below are from memory too). What is from memory is checked on the board (#198) and
+> by a reading of the specification before the code.
+
+## 1. What the camera asks for (measured)
+
+From the descriptors read on the Pi 5 (Forge's case, `spike/feature/webcam2/in/camera-descriptors.md` in
+cancho-forge) and from `usb` on the Pi 4 ([`usb.md`](usb.md), "A device named, as built"):
+
+- `05a3:9230`, **high speed**, behind the owner's high-speed hub `05e3:0610`, behind the VL805's own hub. A
+  high-speed device behind high-speed hubs: no transaction translator.
+- Video streaming interface 1; pictures on endpoint `0x81`, isochronous, asynchronous (attributes `0x05`),
+  **bInterval 1** (every microframe, 8,000 a second). Alternate 0 has no endpoint.
+- wMaxPacketSize of alternates 1 to 6: `0x080`, `0x100`, `0x320`, `0xb20`, `0x1320`, `0x1400`. Bits 10:0 are the
+  packet, bits 12:11 the extra transactions in a microframe (USB 2.0, **from memory**). So the most a microframe
+  carries: 128, 256, 800, 1,600, 2,400, 3,072 bytes.
+- Its configuration is 1,155 bytes: the layer's `configuration` refuses it today (`room` is 1,024). That is #197's
+  (section 8, M6).
+
+## 2. What is there, and what is not
+
+There (read, `src/`): the controller running and kept between commands; one event ring of 256 events, polled;
+endpoint rings of 128 TRBs on one page each, the page's other half the bytes; `open` (configure, one endpoint in,
+one bulk out); `receive` keeps one Normal TRB asked; every transfer event is put in its slot's **box**, which holds
+**the last event only** (`usb.event`); `xhci_ctx.kind_of` already says 5 for an isochronous endpoint that comes in;
+`interval_of` answers 0 for one.
+
+Not there: an isochronous endpoint's context; the Isoch TRB; a ring kept full of transfers; an event that is
+handed up as one interval each; a picture's worth of memory the controller writes; stopping an endpoint.
+
+The box is the reason isochronous cannot reuse `receive`: an isochronous endpoint completes up to 8,000 transfers
+a second, each with its own status, and a box keeps one.
+
+## 3. The shape: one TD a microframe, a ring kept full, events read in a loop
+
+- **One TD is one interval.** Each TD is ONE Isoch TRB (no chain), its buffer the most that interval may carry.
+  bInterval 1 is one interval a microframe.
+- **The ring is one page**: `tds` TDs (255 at most, H3) at TRB 0 to `tds − 1`, a Link TRB at `tds` back to 0 with
+  Toggle Cycle, as the other rings (`xhci_ring.producer_next` with `n` = `tds + 1`). Every TD has its own buffer **slot** in the stream's
+  buffer memory: TD `i` writes at `buffers + i * slot`.
+- **Every TD asks for an event** (Interrupt On Completion, and Interrupt on Short Packet; no Block Event Interrupt).
+  A camera's payload is almost always shorter than the slot, so the event is a Short Packet event nearly every
+  time (**header**: Linux sets ISP on every isochronous IN TRB). Events are the only way the controller tells
+  software how many bytes an interval got; there is no length written back into the TRB (**from memory**).
+- **Scheduled "as soon as possible"** (Start Isoch ASAP, bit 31 of the TRB's control word), Frame ID 0. No
+  MFINDEX reading, no Isochronous Scheduling Threshold, no frame arithmetic (**header**: Linux uses SIA whenever a
+  driver asks ASAP or the controller lacks Contiguous Frame ID capability). Decision D3.
+- **A capture is one command that loops**: it fills the ring, rings the doorbell, then reads events until the
+  picture ends, a time is up, or too many pictures were dropped; each event's interval is handed to `uvc_pay.take`
+  and its TD put back on the ring. Interrupts stay masked (usb.md D4); the loop is the poll. While it runs nothing
+  else of the kernel runs (as `usb read` today).
+
+Why not fewer events (BEI on most TDs, an event every Nth): a TD without an event has no length (**from memory**),
+and a payload's length is what `uvc_frame` needs. Event rate is then the interval rate: section 7 says what the
+board must show.
+
+## 4. The endpoint's context (host-pure, item H1)
+
+The five words `xhci_ctx.endpoint` writes, for an isochronous endpoint that comes in. Bit positions **header**
+(`xhci.h`: `EP_MULT`, `EP_INTERVAL`, `EP_MAX_ESIT_PAYLOAD_HI`, `ERROR_COUNT`, `EP_TYPE`, `MAX_BURST`,
+`MAX_PACKET`, `EP_AVG_TRB_LENGTH`, `EP_MAX_ESIT_PAYLOAD_LO`); values **header** (`xhci-mem.c`,
+`xhci_endpoint_init` and the functions it calls):
+
+- packet `p` = wMaxPacketSize & `0x7ff`; extra transactions `m` = (wMaxPacketSize >> 11) & 3.
+- interval exponent `E` = bInterval − 1 at high speed; bInterval − 1 + 3 at full speed (a full-speed isochronous
+  bInterval is frames, the controller's field is microframes).
+- **Max Burst** = `m` at high speed (the extra transactions go in Max Burst, not in Mult); 0 at full speed.
+- **Mult** = 0 (only super speed sets it).
+- **CErr** = 0 (isochronous is not retried; every other endpoint here has 3).
+- **Max ESIT Payload** `x` = `p * (m + 1)`; **Average TRB Length** = `x`.
+- type 5 (isochronous in).
+
+| word | bits | value |
+|---|---|---|
+| 0 | 9:8 Mult, 23:16 Interval, 31:24 Max ESIT Payload Hi | `(E << 16) \| (((x >> 16) & 255) << 24)` |
+| 1 | 2:1 CErr, 5:3 type, 15:8 Max Burst, 31:16 Max Packet Size | `(5 << 3) \| (m << 8) \| (p << 16)` |
+| 2 | 0 DCS, 31:4 dequeue low | `(ring & 0xfffffff0) \| cycle` |
+| 3 | dequeue high | `(ring >> 32) & 0xffffffff` |
+| 4 | 15:0 Average TRB Length, 31:16 Max ESIT Payload Lo | `(x & 0xffff) \| ((x & 0xffff) << 16)` |
+
+**Refusals, in this order, first one met; nothing written on a refusal:** `o` shorter than 5 words: −1;
+`attributes & 3` is not 1 (not isochronous): −2; bit 7 of the address is 0 (OUT is not designed): −3; speed not 1
+(full) or 3 (high) (low has no isochronous endpoint; super needs its companion descriptor, not designed): −4; `p` is
+0, or over 1,023 at full speed, or over 1,024 at high speed: −5; `m` is 3, or `m` not 0 at full speed: −6;
+bInterval not 1 to 16: −7; `ring & 15` not 0: −8; `cycle` not 0 or 1: −9. Answers 0.
+
+Worked from the rows above, to be checked by the judge's own second implementation and not taken from here:
+alternate 3 (`0x320`, high speed, bInterval 1, ring `0x1050000`, cycle 1) gives words `0x0`, `0x03200028`,
+`0x1050001`, `0x0`, `0x03200320`; alternate 6 (`0x1400`) gives word 1 `0x04000228` and word 4 `0x0c000c00`.
+
+The slot's context must name endpoint 3 as its last (`xhci_ctx.with_entries`, 3; `0x81` is index 3:
+`xhci_ctx.index_of`).
+
+## 5. The Isoch TRB (host-pure, item H2)
+
+One TD of one interval. Bit positions **header** (`TRB_TYPE`, `TRB_TLBPC`, `TRB_TBC`, `TRB_SIA`, `TRB_FRAME_ID`,
+`TRB_ISP`, `TRB_IOC`, `TRB_BEI`, `TRB_CHAIN`, `TRB_LEN`, `TRB_TD_SIZE`, `TRB_INTR_TARGET`); values **header**
+(`xhci_queue_isoc_tx` and the two functions above it):
+
+- packets in the TD `t` = ⌈length / p⌉ (`p` the packet, as section 4); **TLBPC** = `t − 1` (high and full speed
+  both; the last burst is the only burst below super speed); **TBC** = 0.
+- SIA 1, Frame ID 0; ISP 1; IOC 1; BEI 0; Chain 0; TD Size 0 (one TRB); interrupter 0; type 5.
+
+| dword | value |
+|---|---|
+| 0 | `buffer & 0xffffffff` |
+| 1 | `(buffer >> 32) & 0xffffffff` |
+| 2 | `length & 0x1ffff` |
+| 3 | `(1 << 31) \| ((t − 1) << 16) \| (5 << 10) \| (1 << 5) \| (1 << 2) \| cycle` |
+
+**Refusals, in order:** `o` shorter than 4: −1; `length` not 1 to 4,096: −2; `p` not 1 to 1,024: −3; `buffer`
+under 0, or `(buffer & 0xffff) + length` over `0x10000` (a buffer may not cross 64 KB, usb.md D6, **from
+memory**): −4; `cycle` not 0 or 1: −5. Answers 0.
+
+Worked (the judge checks it its own way): buffer `0x1048000`, length 800, packet 800, cycle 1: dword 3
+`0x80001425`; length 3,072, packet 1,024: `0x80021425`.
+
+## 6. Reading an event into intervals (host-pure, items H3 and H4)
+
+### H3: the stream's geometry
+
+- **The slot** for a Max ESIT Payload `x`: the smallest power of two that is `x` or more, at least 64; `x` not 1 to
+  3,072: −1. (128 → 128, 800 → 1,024, 1,600 → 2,048, 3,072 → 4,096.) A power of two of 4,096 or less never
+  crosses 64 KB when the buffers start on a page.
+- **How many TDs** a ring holds with `room` bytes of buffers: `min(255, room / slot)`; under 2: −2 (one TD would
+  leave the controller nothing while software puts the first back). `room` under 0: −1.
+- **Where TD `i`'s buffer is**: `buffers + i * slot`; `i` not 0 to `tds − 1`: −1.
+
+### H4: one transfer event, as the intervals it says
+
+The capture loop calls this for each transfer event of the stream's slot and endpoint 3. It is the whole of
+"the machine maps the controller's bits to ok, missed, error" (`uvc_pay`'s seam) that is not a register read.
+
+**In:** the event's completion code `c` (bits 31:24 of its status), its residual `r` (bits 23:0), its TRB pointer
+`q` (`xhci_trb.pointer_of`); the ring's address `ring`; `tds` (the TDs, H3); `expect`, the index of the oldest TD
+not yet handed up; `asked`, the length every TD asked (the slot, or `x`: the loop's choice, the same for all);
+`skipping`, 1 after a Missed Service event until a TD is named. **Out** (in a caller's slice `w` of 6 words, written
+only when the answer is not negative): `w[0]` how many TDs from `expect` on were missed (each handed up as
+`n` 0, status 1, missed); `w[1]` the named TD's index, or −1; `w[2]` its byte count; `w[3]` its status for
+`uvc_pay` (0 ok, 2 error); `w[4]` the new `expect`; `w[5]` the new `skipping`.
+
+**The answer**, by the code (numbers **header**, `xhci.h`; meanings **header**, `process_isoc_td` and
+`handle_tx_event`):
+
+| `c` | what | answer | w |
+|---|---|---|---|
+| 23 Missed Service | one or more TDs were not serviced; which ones is learnt from the next event that names a TD | 1 | w[0] 0, w[1] −1, `w[5]` 1, `w[4]` = `expect` |
+| 15 Ring Overrun, 14 Ring Underrun | the ring was empty when an interval came (for IN: overrun) | 2 | as for 23, `w[5]` unchanged |
+| 26 Stopped, 27 Stopped Length Invalid, 28 Stopped Short Packet | the endpoint was stopped (Stop Endpoint) | 3 | the named TD is not handed up; `w[4]` = its index |
+| 1 Success, 13 Short Packet | the TD is done | 0 | `w[2]` = `asked − r`, `w[3]` 0 |
+| 3 Babble, 4 USB Transaction Error, 6 Stall, 18 Bandwidth Overrun, 31 Isoch Buffer Overrun, 36 Split Transaction Error | the TD is done in error | 0 | `w[2]` 0, `w[3]` 2 |
+| any other | not one this design expects | −5 | nothing written |
+
+For answers 0 and 3, the TD is named: `q` must be `ring + 16 * i` with `i` in 0 to `tds − 1`, else **−3**
+(an event that is not about this ring, or a Link TRB). Then `w[1]` = `i`, `w[0]` = `(i − expect)` mod `tds`, and for
+answer 0 `w[4]` = `(i + 1)` mod `tds`; `w[5]` = 0.
+
+A gap (`w[0]` over 0) with `skipping` 0 is still handed up as missed: an interval that gave no event is a picture
+the loop cannot trust. The loop counts those apart (section 7), because it means events were lost.
+
+**Refusals, in order, before the table:** `w` shorter than 6: −1; `tds` not 2 to 255, `expect` not 0 to `tds − 1`,
+`asked` not 1 to 4,096, or `skipping` not 0 or 1: −2. After the table, for answer 0 with code 1 or 13: `r` over
+`asked`: −4 (more left than asked: the event is not one of these TDs).
+
+**From memory, to be settled by the specification:** that a Missed Service event's own TRB pointer is not to be
+relied on (the table does not read it); that Stopped Short Packet's residual holds the bytes transferred, not
+left (**header** says so for Linux; the table does not hand that TD up, so the difference does not reach
+`uvc_pay`).
+
+## 7. The machine part (items M1 to M8)
+
+### M1, memory (decision D1)
+
+The region is 256 KB (`__xhci`); on the board 21 of its 24 handed-out pages were used with 8 devices
+([`usb.md`](usb.md), "Endpoints ... Memory"). A stream needs one page for its ring and `tds * slot` bytes of
+buffers: 64 TDs of 1,024 bytes (alternates 1 to 3) is 64 KB, 8 ms of slack at one interval a microframe. That does
+not fit. Section 10, D1.
+
+The VL805 may read TRBs past the end of a ring's page (**header**: the Raspberry Pi kernel gives it the
+`ZHAOXIN_TRB_FETCH` quirk, which allocates ring segments twice their size): the page after the stream's ring is
+memory the controller may read, never a register.
+
+### M2, opening the stream
+
+1. The camera configured (`SET_CONFIGURATION`, #197) and probed and committed (`uvc_probe`, #197), which says the
+   alternate (`uvc_budget.one_camera`).
+2. **Configure Endpoint** with an input context whose drop flags have bit 3 (if the endpoint was open) and whose
+   add flags have bits 0 (the slot) and 3, the slot's context naming 3 entries, endpoint 3's context from H1 with
+   a fresh ring. Completion 1 goes on; **8 (Bandwidth Error)** is refused with a new rule, `usb-no-bandwidth`, and
+   the camera asked for a lower alternate is the caller's choice; anything else is the layer's existing refusal.
+3. `SET_INTERFACE` (interface 1, the alternate), `uvc_ctl.setup` kind 3, sent by `usb_dev.request`.
+
+Order (**header**: Linux checks the bandwidth with the controller before it sends `SET_INTERFACE`): controller
+first, then the device.
+
+A stream is restarted the same way, with a fresh ring: never by Set TR Dequeue Pointer. **Header**: the VL805 has
+two quirks about that command (`EP_CTX_BROKEN_DCS`, `AVOID_DQ_ON_LINK`), and a fresh ring has neither.
+
+### M3, the events of a stream
+
+`usb.event` today puts a transfer event in a box and the box keeps one. The capture loop reads the event ring
+itself (it calls `usb.event` with `want` 32 and reads `e`), and **is the only waiter while the stream runs**: no
+control request is waited for between M2's last step and M5's first. An event of the stream that some other waiter
+takes (there should be none) is counted in one word of the kept state and lost.
+
+### M4, the capture loop (`src/uvc_stream.cho`, new)
+
+1. `tds` TDs on the ring (H2, H3), the doorbell rung once with target 3.
+2. Until the state block says a picture was delivered and `uvc_check.judge` passed, or `time` passed, or `drops`
+   pictures were dropped: an event (a bounded wait); H4; each of `w[0]` missed intervals handed to `uvc_pay.take`
+   as `n` 0, status 1; the named TD's `w[2]` bytes copied from its slot into the caller's `src` and handed to
+   `take` with `w[3]`; that TD put back on the ring at the producer's place and the doorbell rung.
+3. Answer 2 (the ring ran empty): every TD the loop holds is put back and the doorbell rung.
+4. Then M5.
+
+It counts, and `usb cam` prints: intervals, payloads, empty intervals, missed, in error, gaps without a Missed
+Service event, ring-empty events, the most TDs it was behind.
+
+### M5, stopping
+
+**Stop Endpoint** (command 15: slot in bits 31:24, endpoint 3 in bits 20:16, Suspend 0; **header**), the stopped
+events read and dropped (answer 3), then `SET_INTERFACE` alternate 0 (`uvc_ctl.setup` kind 4). The ring is left as it
+is; M2 makes a new one next time.
+
+### M6, the configuration's room
+
+1,155 bytes do not fit `configuration`'s 1,024 (**measured**, usb.md line 856). The caller's room is raised to
+2,048, in #197.
+
+### M7, a control transfer with data in
+
+The probe's GET needs a control request whose data comes in to the caller (Forge's case calls it seam 2). `request`
+sends data out only. #197.
+
+### M8, the command
+
+`usb cam <place> [alternate]`: M2, M4, M5, then the picture's size and CRC-32 (`uvc_check`) printed and its bytes
+written to a file of the card through `files.store_as`, so that a person can fetch it (#199). **The picture shows
+the home: it is never sent anywhere by the kernel, and never committed.**
+
+## 8. What the board must show (#198)
+
+- The controller takes the context of section 4 (Configure Endpoint answers 1) for alternate 1 first, then 3.
+- Events come one a TD: the counts of M4 for 1 second with the camera streaming and nothing read from it.
+- **How far behind the loop falls**: the copy of a payload is a read of uncached memory a word at a time; at 8,000
+  events a second the loop has 125 µs for each. The "most TDs behind" count is the measure; if it reaches `tds`, the
+  ring runs empty (answer 2) and pictures drop. This is the number that decides D1's size and D2's alternate.
+- Missed Service and its following event: whether a gap is named as the table says (one run that provokes it: a
+  loop that waits 20 ms on purpose).
+- Stop Endpoint answers, and a second `usb cam` opens the stream again.
+
+## 9. The cut
+
+| item | kind | what | needs |
+|---|---|---|---|
+| H1 | **host** | an isochronous IN endpoint's five context words (section 4) | nothing |
+| H2 | **host** | one Isoch TRB (section 5) | nothing |
+| H3 | **host** | slot size, TDs a ring holds, a TD's buffer (section 6) | nothing |
+| H4 | **host** | one transfer event as intervals for `uvc_pay` (section 6) | nothing |
+| H5 | **host** | Stop Endpoint command TRB (15; slot 31:24, endpoint 20:16, Suspend bit 23 = 0, cycle bit 0), in `xhci_trb`'s shape; refusals: `o` under 4 −1, slot not 1 to 255 −2, endpoint not 1 to 31 −3, cycle not 0 or 1 −4 | nothing |
+| H6 | **host** | an input context's first two words for one endpoint: drop flags (word 0) `1 << dci` when `drop` is 1, else 0; add flags (word 1) `1 \| (1 << dci)`; refusals: `dci` not 2 to 31 −1, `drop` not 0 or 1 −2 | nothing |
+| M1 | machine | the stream's memory (D1) | the decision |
+| M2 | machine | opening: Configure Endpoint, `SET_INTERFACE` | H1, H6, #197, the board |
+| M3 | machine | the events read by the loop alone | the board |
+| M4 | machine | the capture loop, `uvc_stream.cho` | H2, H3, H4, `uvc_pay`, the board |
+| M5 | machine | stopping | H5, the board |
+| M6 | machine | a configuration of 1,155 bytes | #197 |
+| M7 | machine | a control request with data in | #197 |
+| M8 | machine | `usb cam` | all of it; #199 |
+| D1 | decision | memory for a stream | the owner |
+| D2 | decision | the first alternate | the owner |
+| D3 | decision | SIA, not Frame IDs | the owner |
+| D4 | decision | an event every TD | the owner |
+
+H1 to H6 are effect row `[]`, in pure modules: H1 and H6 in `xhci_ctx`, H2 and H5 in `xhci_trb` (both already there
+and tested against `tests/usb/oracle.py`), H3 and H4 in a new `src/xhci_iso.cho`. Their tests come from a second
+implementation (the judge's), never from the code's output.
+
+## 10. Decisions (the owner's)
+
+On 2026-12-06 the owner accepted all four as recommended: D1 (a), D2 alternate 2 with MJPEG 320 x 240 at 5 a
+second, D3 SIA, D4 an event every TD. A change to any of them is the owner's to make.
+
+- **D1, memory.** (a) The region grows again, 256 KB to 512 KB (`__xhci`; heap start moves, as at 0.0.96): 1 page
+  ring, 16 pages buffers (64 TDs of 1 KB, or 16 of 4 KB). (b) A separate region for streams only, uncached like
+  `dma`, 64 KB, bound named in `main` and `docs/authority.txt`. **Recommendation: (a)**: one region the controller
+  owns, as now, and no new capability. Either changes `docs/memory.md`'s table.
+- **D2, the first alternate.** **Recommendation: alternate 2 (256 bytes a microframe, 2 MB a second) with MJPEG
+  320 x 240 at 5 a second** for the first picture: a slot of 256, the fewest bytes to copy per event, no extra
+  transactions (Max Burst 0). Then 3 (800), then 4 to 6 only if section 8 shows the loop keeps up.
+- **D3, ASAP scheduling (SIA).** **Recommendation: yes**, as above. Frame IDs need MFINDEX and IST and buy nothing
+  for one camera.
+- **D4, an event every TD.** **Recommendation: yes**, as above.
+
+## 11. Not in it
+
+Isochronous OUT; super speed; two cameras; streams; interrupts; a picture decoded; the camera's interrupt endpoint
+`0x83` (its status, not needed for a picture); the camera unplugged while it streams (an error interval, then the
+loop's time ends it).
+
+## 12. What would show this wrong
+
+- Configure Endpoint answers 17 (Parameter Error) or 8 for alternate 1: a context word is wrong (section 4), or the
+  VL805 counts bandwidth otherwise.
+- Events do not come one a TD, or carry a residual that does not match the bytes in the slot (the payload header's
+  first byte is its length: `uvc_frame.header` refuses one that does not fit).
+- A Missed Service event's next event names a TD the table does not expect.
+- The loop falls behind at alternate 2: then D1's ring is too small or the copy too slow, and the design changes
+  to fewer events (D4) or a faster copy, not to a bigger alternate.
+
+## What was read for this document
+
+**Read:** this repository's `docs/usb.md`, `src/usb.cho`, `src/usb_dev.cho`, `src/xhci_ctx.cho`, `src/xhci_trb.cho`,
+`src/xhci_ring.cho`; Forge's camera case (cancho-forge `spike/feature/webcam2/`, the descriptors and the stages'
+design whose section 3.2 is `uvc_pay`'s seam); Linux 6.6's `xhci.h`, `xhci-ring.c` (`xhci_queue_isoc_tx`,
+`xhci_get_isoc_frame_id`, `process_isoc_td`, `skip_isoc_td`, `handle_tx_event`), `xhci-mem.c`
+(`xhci_endpoint_init` and its helpers), `xhci-pci.c`; the Raspberry Pi kernel's `rpi-6.6.y` `xhci-pci.c`
+(the VL805's quirks), `xhci-ring.c` and `xhci-mem.c` (what two of them do). **Not read:** the xHCI specification
+(sections 4.11 and 6.4.1.3, from memory); the USB 2.0 chapters on high-bandwidth isochronous endpoints.
+
+=== FILE set/cut.tsv ===
+01	-	xhci_iso
+02	-	xhci_iso
+03	-	xhci_iso
+04	-	xhci_iso
+05	-	xhci_iso
+06	05	xhci_iso
+
+=== FILE spec/01.md ===
+# Xhci isochronous step 01: the stream's geometry
+
+`src/xhci_iso.cho`, module `xhci_iso`: three functions **added** to the file (all `pub`). Nothing else in the
+file is changed. The module imports nothing; every effect row is `[]`. Edition 12 (first line `edition 12;`).
+
+The stream's geometry is three small rules: the size of a slot, how many transfer descriptors (TDs) a ring
+holds, and where each TD's buffer begins. None of the three calls another; the caller passes the numbers.
+
+## The rules
+
+**`slot_size(x)`**: `x` is the Max ESIT Payload in bytes. If `x` is not 1 to 3072 the answer is **-1**.
+Otherwise the answer is the smallest power of two that is `x` or more, and at least 64. Examples: 128 gives 128;
+800 gives 1024; 1600 gives 2048; 3072 gives 4096; 1 gives 64.
+
+**`tds_in_ring(room, slot)`**, in this order:
+1. `room` is below 0: **-1**.
+2. Otherwise `tds = min(255, room / slot)`, with integer division (the caller passes `slot` as `slot_size`
+   gave it: a positive power of two; do not check it, it is not a refusal here).
+3. `tds` is below 2: **-2**.
+4. Otherwise the answer is `tds`.
+
+**`td_buffer(buffers, slot, i, tds)`**: if `i` is not in 0 to `tds - 1` the answer is **-1**. Otherwise the
+answer is `buffers + i * slot`. (`tds` is the count `tds_in_ring` gave; a `tds` of 0 or less makes every `i`
+refused.) Do not multiply past what is asked: the answer is one number.
+
+Every function answers for every input of its type; no function reads or writes a slice, and none traps.
+Integers are 64-bit: `i * slot` for `i` in range is the only product, and the caller keeps it in range.
+
+## Readings taken
+
+- Integer division truncates toward zero; `room` is never negative past step 1, so no other reading arises.
+- `slot` is not checked by `tds_in_ring` (the design gives no refusal for it); a `slot` of 0 would divide by zero,
+  so the builder checks `slot < 1` **in `tds_in_ring` only** and answers **-3** for it, after the `room` check
+  and before the `tds` check. This changes no answer a caller can get from `slot_size`, which never gives 0.
+
+## Functions named by this step
+
+```
+pub fn slot_size(x: int) -> [] int
+pub fn tds_in_ring(room: int, slot: int) -> [] int
+pub fn td_buffer(buffers: int, slot: int, i: int, tds: int) -> [] int
+```
+
+=== FILE spec/02.md ===
+# Xhci isochronous step 02: the Isoch TRB
+
+`src/xhci_iso.cho`, module `xhci_iso`: one function **added** to the file (`pub`), placed after the functions of
+step 01. Nothing else in the file is changed. The module imports nothing; the effect row is `[]`. Edition 12.
+
+An Isochronous Transfer Request Block (TRB) is four 32-bit words. The function writes them into a slice the
+caller owns. It reads no state of its own.
+
+## The function
+
+`isoch_trb[&o](o: &!o [int], length: int, packet: int, buffer: int, cycle: int) -> [] int`
+
+Refusals, in this order; the first met is the answer and nothing is written on a refusal:
+1. `len(o) < 4`: **-1**.
+2. `length` is not 1 to 4096: **-2**.
+3. `packet` is not 1 to 1024: **-3**.
+4. `buffer < 0`, or `(buffer & 0xffff) + length > 0x10000`: **-4**.
+5. `cycle` is not 0 or 1: **-5**.
+
+Otherwise let `t = ceil(length / packet)` (integer ceiling: `(length + packet - 1) / packet`). Write, into
+`o[0]` to `o[3]`:
+- `o[0] = buffer & 0xffffffff`
+- `o[1] = (buffer >> 32) & 0xffffffff`
+- `o[2] = length & 0x1ffff`
+- `o[3] = (1 << 31) | ((t - 1) << 16) | (5 << 10) | (1 << 5) | (1 << 2) | cycle`
+
+The answer is **0**. Words `o[4]` and beyond, if the slice is longer, are not written.
+
+## Worked values (checks; they come from a second implementation)
+
+- buffer `0x1048000`, length 800, packet 800, cycle 1: `o[3] = 0x80001425` (t = 1, so `t - 1` is 0). `o[0]` is
+  `0x1048000`, `o[1]` is 0, `o[2]` is 800.
+- length 3072, packet 1024, cycle 1: `t = 3`, `o[3] = 0x80021425`. TLBPC is `t - 1` = 2 in bits 19:16.
+
+## Readings taken
+
+- The TLBPC field (bits 19:16) is `t - 1` and the transfer-burst-count field (bits 22:21) is 0. The design writes
+  this as the formula above; a `t` of 1 gives 0 in those bits.
+- `(buffer & 0xffff) + length > 0x10000` is computed in full integers; the test is on the sum, not a wrap.
+- The design gives no refusal for a large `t`, and writes `(t - 1) << 16` as the formula says. A `t` above 16 is
+  written with its bits above 19 as the formula gives them (no mask). The builder adds no mask and no refusal.
+
+## Functions named by this step
+
+```
+pub fn isoch_trb[&o](o: &!o [int], length: int, packet: int, buffer: int, cycle: int) -> [] int
+```
+
+=== FILE spec/03.md ===
+# Xhci isochronous step 03: the isochronous endpoint's context
+
+`src/xhci_iso.cho`, module `xhci_iso`: one function **added** to the file (`pub`), after the functions of steps
+01 and 02. Nothing else in the file is changed. The module imports nothing; the effect row is `[]`. Edition 12.
+
+An endpoint context for an isochronous IN endpoint is five 32-bit words. The function writes them into the
+caller's slice and reads no state of its own. Everything comes in as numbers.
+
+## The function
+
+`iso_endpoint[&o](o: &!o [int], attributes: int, address: int, speed: int, packet: int, binterval: int, ring: int, cycle: int) -> [] int`
+
+Refusals, in this order; the first met is the answer and nothing is written on a refusal:
+1. `len(o) < 5`: **-1**.
+2. `attributes & 3` is not 1: **-2**.
+3. bit 7 of `address` is 0: **-3**.
+4. `speed` is not 1 (full) or 3 (high): **-4**.
+5. `p = packet & 0x7ff` is 0; or `speed` is 1 and `p > 1023`; or `speed` is 3 and `p > 1024`: **-5**.
+6. `m = (packet >> 11) & 3` is 3; or `speed` is 1 and `m` is not 0: **-6**.
+7. `binterval` is not 1 to 16: **-7**.
+8. `ring & 15` is not 0: **-8**.
+9. `cycle` is not 0 or 1: **-9**.
+
+Otherwise let `E = binterval - 1` when `speed` is 3, and `E = binterval + 2` when `speed` is 1. Let
+`x = p * (m + 1)`. Write, into `o[0]` to `o[4]`:
+- `o[0] = (E << 16) | (((x >> 16) & 255) << 24)`
+- `o[1] = (5 << 3) | (m << 8) | (p << 16)`
+- `o[2] = (ring & 0xfffffff0) | cycle`
+- `o[3] = (ring >> 32) & 0xffffffff`
+- `o[4] = (x & 0xffff) | ((x & 0xffff) << 16)`
+
+The answer is **0**. Words beyond `o[4]`, if the slice is longer, are not written.
+
+## Check values (from a second implementation, not from this code)
+
+The design's worked values, for the judge to confirm: alternate 3 (the inputs of the design's section 4 example) gives words `0x0`, `0x03200028`, `0x1050001`, `0x0`, `0x03200320`; alternate 6 gives word 1
+`0x04000228` and word 4 `0x0c000c00`. The judge takes the exact inputs from the design's section 4.
+
+The check values are for the judge's second implementation to confirm; the builder writes the formula.
+
+## Readings taken
+
+- The check at 5 uses `p` (the masked value), as the design writes it. `packet` is passed whole; the
+  `m` field is read from bits 12:11 of `packet`.
+- At speed 1, `E = binterval + 2`: the design's "bInterval − 1 + 3" is the same number.
+- `CErr` is 0, so `o[1]` has no CErr term (bits 2:1 are zero). Mult is bits 9:8 of `o[0]`, zero in the formula.
+- `x` is at most 3 * 1024 = 3072, so `(x >> 16) & 255` is 0 for every input this function accepts.
+
+## Functions named by this step
+
+```
+pub fn iso_endpoint[&o](o: &!o [int], attributes: int, address: int, speed: int, packet: int, binterval: int, ring: int, cycle: int) -> [] int
+```
+
+=== FILE spec/04.md ===
+# Xhci isochronous step 04: the stop and the input flags
+
+`src/xhci_iso.cho`, module `xhci_iso`: two functions **added** to the file (both `pub`), after the functions of
+steps 01 to 03. Nothing else in the file is changed. The module imports nothing; both effect rows are `[]`.
+Edition 12. The two functions do not call each other, nor any earlier function.
+
+## Stop Endpoint TRB (H5)
+
+`stop_endpoint[&o](o: &!o [int], slot: int, endpoint: int, cycle: int) -> [] int`
+
+Refusals, in order; the first met is the answer and nothing is written:
+1. `len(o) < 4`: **-1**.
+2. `slot` is not 1 to 255: **-2**.
+3. `endpoint` is not 1 to 31: **-3**.
+4. `cycle` is not 0 or 1: **-4**.
+
+Otherwise writes `o[0] = 0`, `o[1] = 0`, `o[2] = 0`, and
+`o[3] = (15 << 10) | (slot << 24) | (endpoint << 16) | cycle` (the Suspend bit 23 is 0). Words beyond `o[3]` are
+not written. The answer is **0**.
+
+## Input context flags for one endpoint (H6)
+
+`input_flags[&o](o: &!o [int], dci: int, drop: int) -> [] int`
+
+Refusals, in order; the first met is the answer and nothing is written:
+1. `len(o) < 2`: **-3**. (The design's two refusals are the next two; this one is first here and is the
+   reading the design leaves open: a slice too short is refused before the arguments are judged.)
+2. `dci` is not 2 to 31: **-1**.
+3. `drop` is not 0 or 1: **-2**.
+
+Otherwise writes `o[0] = (1 << dci)` when `drop` is 1, and `o[0] = 0` when `drop` is 0; and `o[1] = 1 | (1 << dci)`.
+Words beyond `o[1]` are not written. The answer is **0**.
+
+## Readings taken
+
+- The refusal codes are per function, each counted from 1 within its own function: `stop_endpoint` -1 to -4,
+  `input_flags` -1 to -3. A caller distinguishes the functions by which one it called, not by the code alone.
+- `input_flags` checks the slice length first (-3), before `dci` and `drop`. The design lists only `dci` and
+  `drop`; the length check is added so that no write can run past the slice. This is the one place the design is
+  silent, and the builder is to do it this way.
+- `1 << dci` for `dci` up to 31 fits in 32 bits; the words are written as integers (no truncation is done here).
+
+## Functions named by this step
+
+```
+pub fn stop_endpoint[&o](o: &!o [int], slot: int, endpoint: int, cycle: int) -> [] int
+pub fn input_flags[&o](o: &!o [int], dci: int, drop: int) -> [] int
+```
+
+=== FILE spec/05.md ===
+# Xhci isochronous step 05: one transfer event judged, what kind it is
+
+`src/xhci_iso.cho`, module `xhci_iso`: one function **added** to the file (`pub`), after the functions of steps
+01 to 04. Nothing else in the file is changed. The module imports nothing; the effect row is `[]`. Edition 12.
+
+A transfer event from the controller is four words; the caller passes its parts as numbers: `c` the completion
+code (status bits 31:24), `r` the residual (bits 23:0), `q` the event's TRB pointer. This function writes nothing;
+it judges the event and answers its kind. Step 06 uses it.
+
+## The function
+
+`event_kind[&w](c: int, r: int, q: int, ring: int, tds: int, expect: int, asked: int, skipping: int, w: &w [int]) -> [] int`
+
+The slice `w` is read only for its length. Nothing is written to it.
+
+Checks, in this order; the first met is the answer:
+1. `len(w) < 6`: **-1**.
+2. `tds` is not 2 to 255, or `expect` is not 0 to `tds - 1`, or `asked` is not 1 to 4096, or `skipping` is not 0
+   or 1: **-2**.
+3. The code `c` is not in the table below: **-5**. (The code is classified before any pointer is looked at.)
+4. The code gives answer 0 or 3 (the TD is named), and `q` is not `ring + 16 * i` for some `i` in 0 to
+   `tds - 1`: **-3**. (Find `i` by testing each value from 0 to `tds - 1`; a `q` that matches no `i` is -3.)
+   For answers 1 and 2 this check is not made.
+5. Otherwise the answer is the kind of the code.
+
+The table, code to answer:
+- 1 (Success), 13 (Short Packet), 3 (Babble), 4 (USB Transaction Error), 6 (Stall), 18 (Bandwidth Overrun),
+  31 (Isoch Buffer Overrun), 36 (Split Transaction Error): **0** (names a TD).
+- 23 (Missed Service): **1**. (Names no TD: no pointer check.)
+- 15 (Ring Overrun), 14 (Ring Underrun): **2**. (Names no TD.)
+- 26 (Stopped), 27 (Stopped Length Invalid), 28 (Stopped Short Packet): **3** (names a TD).
+- any other code: **-5**.
+
+## Readings taken
+
+- Order: the length and ranges (-1, -2) first; then the code is classified (-5) before any TD is checked; then the
+  TD check (-3) for answers 0 and 3 only. This is the reading the design took (its section 5, question 1); the
+  other reading (-3 before the table) changes the answer for an unknown code with a bad pointer and is not taken.
+- `event_kind` does not check `r`; step 06 checks `r` against `asked` (its -4).
+- `w` is only length-checked; `event_kind` never reads its words, so any slice of 6 or more words is fine.
+- Answers 1 and 2 do not depend on `q` or `ring`.
+
+## Functions named by this step
+
+```
+pub fn event_kind[&w](c: int, r: int, q: int, ring: int, tds: int, expect: int, asked: int, skipping: int, w: &w [int]) -> [] int
+```
+
+=== FILE spec/06.md ===
+# Xhci isochronous step 06: one transfer event, its intervals written
+
+`src/xhci_iso.cho`, module `xhci_iso`: one function **added** to the file (`pub`), after the functions of steps
+01 to 05. Nothing else in the file is changed. The module imports nothing; the effect row is `[]`. Edition 12.
+
+This function turns one transfer event into the intervals the layer above takes. It calls `event_kind` (step 05)
+and writes six words `w[0]` to `w[5]` of a caller's slice.
+
+## The function
+
+`event_intervals[&w](c: int, r: int, q: int, ring: int, tds: int, expect: int, asked: int, skipping: int, w: &!w [int]) -> [] int`
+
+## Steps, in order
+
+1. Call `event_kind(c, r, q, ring, tds, expect, asked, skipping, w)`. If it answers a negative number, return
+   that number. Nothing is written. (This covers -1, -2, -3 and -5.)
+2. Let `kind` be the answer (0, 1, 2 or 3).
+3. **Kind 1 (Missed Service, code 23)**: write `w[0] = 0`, `w[1] = -1`, `w[4] = expect`, `w[5] = 1`. Words `w[2]` and
+   `w[3]` are not written. Answer **1**.
+4. **Kind 2 (Ring Overrun or Underrun, codes 15 and 14)**: write `w[0] = 0`, `w[1] = -1`, `w[4] = expect`; `w[5]`
+   is not written (keeps its value). Words `w[2]` and `w[3]` are not written. Answer **2**.
+5. **Kind 0 or 3 (a TD is named)**: find the `i` in 0 to `tds - 1` with `q == ring + 16 * i` (the same search
+   step 05 made; it is found here again). Then:
+   - `w[1] = i`
+   - `w[0] = (i - expect) mod tds`, taken in 0 to `tds - 1` (a negative difference is brought up by adding `tds`).
+   - kind 0: `w[4] = (i + 1) mod tds`. Kind 3: `w[4] = i`.
+   - `w[5] = 0`.
+   - Kind 0 with code 1 (Success) or 13 (Short Packet): if `r > asked`, answer **-4** and write nothing (this is
+     checked before any word is written, so the words above are not written either). Otherwise `w[2] = asked - r`
+     and `w[3] = 0`.
+   - Kind 0 with any other code (3, 4, 6, 18, 31, 36): `w[2] = 0`, `w[3] = 2`.
+   - Kind 3 (codes 26, 27, 28): `w[2]` and `w[3]` are not written.
+   - Answer **0** for kind 0, **3** for kind 3.
+
+Writes happen only when the answer is not negative. A negative answer leaves `w` exactly as it was.
+
+## Worked examples (for the judge; the builder derives the rest)
+
+With `tds` 8, `expect` 2, `ring` 0x1000 (so the TD at `i` has pointer `0x1000 + 16 * i`):
+- Success (code 1), `q` = `0x1000 + 16*5`, `r` 0, `asked` 800: `i` = 5; `w[0] = (5 - 2) mod 8 = 3`; `w[1] = 5`;
+  `w[4] = 6`; `w[5] = 0`; `w[2] = 800`; `w[3] = 0`. Answer 0.
+- Short Packet (code 13), `q` = `0x1000 + 16*3`, `r` 100, `asked` 800: `i` = 3; `w[0] = 1`; `w[1] = 3`; `w[4] = 4`;
+  `w[2] = 700`; `w[3] = 0`. Answer 0. With `r` 900 instead: answer -4, `w` unchanged.
+- Stopped (code 26), `q` = `0x1000 + 16*0`: `i` = 0; `w[0] = 6` (`(0 - 2) mod 8`); `w[1] = 0`; `w[4] = 0`;
+  `w[5] = 0`. Answer 3.
+- Missed Service (code 23): `w[0] = 0`, `w[1] = -1`, `w[4] = 2`, `w[5] = 1`. Answer 1.
+- Ring Overrun (code 15): `w[0] = 0`, `w[1] = -1`, `w[4] = 2`. Answer 2.
+
+## Readings taken
+
+- The reading of `event_kind`'s order is the design's (step 05): an unknown code is -5 before any TD is checked.
+- The step-06 TD search finds `i` by testing `q == ring + 16 * i` for `i` from 0 upward; the first match is used.
+- Answer 2 (Ring Overrun) leaves `w[5]` unchanged, as the design's table gives it. Answer 1 sets `w[5]` to 1 whatever
+  `skipping` was (the design's table is unconditional; `skipping` is judged only for range in step 05).
+- A gap (`w[0] > 0`) with `skipping` 0 is still handed up as missed. That is the caller's rule; this function only
+  answers the numbers.
+
+## Functions named by this step
+
+```
+pub fn event_intervals[&w](c: int, r: int, q: int, ring: int, tds: int, expect: int, asked: int, skipping: int, w: &!w [int]) -> [] int
+```
+
+=== FILE stub/src/xhci_iso.cho ===
+edition 12;
+
+module xhci_iso;
+
+// Step 01: the stream's geometry (H3a, H3b, H3c).
+// Smallest power of two that is x or more, at least 64; -1 when x is not 1 to 3072.
+pub fn slot_size(x: int) -> [] int {
+    return 0;
+}
+
+// Step 01: TDs a ring holds (H3b); -1 room < 0; -2 when tds < 2.
+pub fn tds_in_ring(room: int, slot: int) -> [] int {
+    return 0;
+}
+
+// Step 01: a TD's buffer address (H3c); -1 when i is not 0 to tds - 1.
+pub fn td_buffer(buffers: int, slot: int, i: int, tds: int) -> [] int {
+    return 0;
+}
+
+// Step 02: the Isoch TRB (H2); writes o[0] to o[3].
+pub fn isoch_trb[&o](o: &!o [int], length: int, packet: int, buffer: int, cycle: int) -> [] int {
+    return 0;
+}
+
+// Step 03: the isochronous IN endpoint context (H1); writes o[0] to o[4].
+pub fn iso_endpoint[&o](o: &!o [int], attributes: int, address: int, speed: int, packet: int, binterval: int, ring: int, cycle: int) -> [] int {
+    return 0;
+}
+
+// Step 04: the Stop Endpoint TRB (H5); writes o[0] to o[3].
+pub fn stop_endpoint[&o](o: &!o [int], slot: int, endpoint: int, cycle: int) -> [] int {
+    return 0;
+}
+
+// Step 04: the input context's flags for one endpoint (H6); writes o[0] and o[1].
+pub fn input_flags[&o](o: &!o [int], dci: int, drop: int) -> [] int {
+    return 0;
+}
+
+// Step 05: the kind of one transfer event (H4, first part); writes nothing.
+pub fn event_kind[&w](c: int, r: int, q: int, ring: int, tds: int, expect: int, asked: int, skipping: int, w: &w [int]) -> [] int {
+    return 0;
+}
+
+// Step 06: one transfer event as intervals (H4, second part); writes w[0] to w[5] when not negative.
+pub fn event_intervals[&w](c: int, r: int, q: int, ring: int, tds: int, expect: int, asked: int, skipping: int, w: &!w [int]) -> [] int {
+    return 0;
+}
