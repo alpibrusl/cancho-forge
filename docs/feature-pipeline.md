@@ -2724,3 +2724,52 @@ what the judge lists as unclear; how many steps the stages cut.
 
 What a pass does not say: that the pieces are right on the VL805 (nothing ran on it: M1 to M8 are the board's), or
 that the stages could have made the design themselves.
+
+## 62. Section 61's run: the isochronous pieces, six of six *(run 2026-12-06; evidence `spike/feature/webcam3/run1`; the reading is the session's)*
+
+**The run passes points 1 to 4, 6 and 7 of section 61's rule. Point 5 holds on the second build run, not the
+first:** the first was refused before anything was paid, by a fault of the session's set-up, said below.
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 one start, nothing relayed or changed; no request written by the session or the judge | yes | one start of `stages.sh`; no file of the run directory newer than its end; the six requests the builder got are byte-for-byte Specify's last (`cmp`) |
+| 2 `finished` within 6 returns | yes | 7 starts, 1 return (Vet to Specify) |
+| 3 the set `valid` | yes | `valid: 6 steps` (with the judge's tests in place) |
+| 4 a held-out test for every step from the requests alone | yes | the judge lists no request it could not test and no example against its own rules; three points left untested (below) |
+| 5 every step `accepted`, its held-out test passed, in one build run | **on the second run** | 6 of 6, step 01 at the third attempt, the rest at the first; all six tests pass again on the final module |
+| 6 the design's worked values | yes | all four (alternate 3's five context words, alternate 6's two, two Isoch TRB control words) given by the judge's oracle from the requests' rules, asserted, and passed by the built code |
+| 7 at most 1.00 USD | yes | stages 0.354, builder 0.018: **0.371** |
+
+**The first build run** (`build/results-refused.tsv`, `build/refused-01.log`): every step `refused`, 0 USD, because
+the build tool refuses a repository whose `src/` and `tests/` hold no `.cho` file (`bundle-too-large ... src/ and
+tests/ hold no .cho file`). Section 61 named "a seed with an empty `src/`"; that seed cannot be built on. The
+second run's seed holds one module built in section 60 (`uvc_ctl`, imports nothing, unrelated); nothing else changed.
+The rule is not bent by calling the second run the one: the first built nothing and read no request. It is said so
+that the count of build runs is two.
+
+**What the stages did.** Design restated H1 to H6 and listed six questions where the accepted design is silent,
+each with the reading it took; it changed no rule. Cut made six steps in `xhci_iso`: 01 the ring's geometry
+(`slot_size`, `tds_in_ring`, `td_buffer`), 02 the Isoch TRB (`isoch_trb`), 03 the endpoint's context
+(`iso_endpoint`), 04 Stop Endpoint and the input flags (`stop_endpoint`, `input_flags`), 05 an event's kind
+(`event_kind`), 06 the event as intervals (`event_intervals`, which uses 05): H4 split in two, which the design did not
+do. Every request is under 4.0 KB. The built module is 241 lines.
+
+**What Vet found** (`stages/asks/vet.2-to-specify.md`), kind 1 and 4 only, no fault of the design: two refusals
+Specify made up and placed before the design's own (a short `o` in `input_flags` answered −3 before `dci`'s −1; a
+`slot` of 0 in `tds_in_ring` given −3 outside the numbered rules), and a call of a `&w` parameter with a `&!w`
+value that the stub never compiled. Specify put the −3 last, numbered the other, and compiled the call in a test of
+its own (`stub/tests/callcheck.cho`, left in the run directory). **Vet's first start was refused**: its answer did not
+end with `END` (0.097 USD for nothing); the second start asked the same.
+
+**Faults of the accepted design that the run showed** (cancho-os `docs/usb-isoch.md`; corrected there in place):
+H3 gives no answer for a slot under 1; H6 gives none for an `o` shorter than 2; H4 does not say whether an unknown
+code is refused before or after a TD is checked. The built code took Design's readings (a −3 for each of the first
+two, checked last in H6; the code classified first in H4).
+
+**The judge's untested points** (`build/judge-list.md`): `>>` on a negative `ring` (arithmetic or logical: every
+ring tested is 0 or more); the endpoint worked values given without `attributes` and `address` (0x05 and 0x81
+taken); Max ESIT Payload Hi, `(x >> 16) & 255`, is 0 for every accepted input, so a wrong build of that term
+cannot be seen. Mutants: 756 of 774 killed; the 18 alive are each the reference under another spelling.
+
+**What it does not say:** that the pieces are right on the VL805 (M1 to M8 are the board's, cancho-os issue 198),
+or that the stages could have made the design: here they restated one.
