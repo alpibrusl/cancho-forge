@@ -2636,3 +2636,50 @@ the judge lists as unclear and what the built code does there; how many steps th
 
 What a pass does not say: that the pieces are right for a real camera's stream, or that Forge can write the
 harder requests (the isochronous ones, from a specification).
+
+## 60. Section 59's run: the stages wrote the requests, and eight of eight built *(run 2026-12-06; evidence `spike/feature/webcam2/run1`; the reading is the session's)*
+
+**The run passes every point of section 59's rule.**
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 one start, nothing relayed or changed; no request written by the session or the judge | yes | one start of `stages.sh`; the eight requests the builder got are byte-for-byte Specify's last (`diff` and a hash list) |
+| 2 `finished` within 6 returns | yes | 12 starts, 2 returns, both from Vet to Design |
+| 3 the set `valid` | yes | `valid: 8 steps` (with the judge's tests in place) |
+| 4 a held-out test for every step from the requests alone | yes | the judge lists none it could not test, and no example against its rules |
+| 5 every step `accepted` and its held-out test passed, in one build | yes | 8 of 8; steps 04 and 05 at the second attempt |
+| 6 at most 1.00 USD | yes | stages 0.532, builder 0.057, test ask 0.0003: **0.590** |
+
+**What the stages did.** Design wrote ten host items (H1 to H10), four machine items and three decisions; Cut made
+eight steps in three new modules: `uvc_ctl` (A: `answer_meaning`, `buffer_rule`, `setup`), `uvc_pay` (B:
+`interval_kind`, `drop_interval`, `take`, which calls the built `header` and `decide`) and `uvc_check` (C:
+`markers`, `size_ok`, `crc32` for CRC-32 as IEEE 802.3, and `judge`). Every request is under 3.8 KB.
+
+**What Vet found** (`stages/asks/`), all of kind 5, faults of the design: round 1, a request kind numbered and not
+defined (0 to 5 for five kinds); no answer table for `judge` against `whole`'s 5 and 6; a scratch slice the design
+used and never gave; an error interval that both dropped and did not drop a picture. Round 2: Design's answer to
+round 1 misread the built `whole` (it said `whole` answers 0 for a whole picture; it answers 1), so `judge`'s only
+path to a checksum was dead; and `judge` did not require a delivered picture. Both answers were `changed: yes`;
+Cut and Specify ran again with `because` lines; Specify made again step 08 only and said so. Round 3 handed on.
+Every Vet answer had text (`--effort low`): 0.113, 0.126, 0.150 USD; none was all thinking.
+
+**What the judge listed** (`build/judge-list.md`), and what the built code does:
+- step 02 contradicts itself on a negative interface ("not refused by this rule", then "refused as -2"); the test
+  takes either order with rules 3 and 4. The built `setup` refuses `out` under 8 bytes (-5) first, then kind (-1),
+  then interface outside 0 to 255 (-2), then length (-3), then alternate (-4).
+- step 01, negative `want`: read literally (rule 1 first); the built code passes that assertion.
+- step 05, `m` on a refusal from `decide`: not judged (`header` writes it first); `s` and `pic` are.
+- the seven mechanical mutants that survived change no answer (the judge's reasons, checked against the code by
+  the judge only).
+- Specify left a scratch stub (`stub/src/probe_local.cho`) that no step uses.
+
+**What this says.** For a feature of this size, with the built functions to stand on, the stages wrote buildable,
+testable requests without the session: two returns, and both were faults a careful reader would raise. The fix
+of section 50 held: every first answer of Vet had text. Against sections 51 to 58, where the session wrote or
+settled the requests, the stages' requests built as well (8 of 8, two at the second attempt) for a stage cost of
+about half a dollar.
+
+**What it does not say:** that A, B and C are right for the real camera (nothing ran on it; M0 to M3 are the
+board's), that the stages can write the isochronous requests from a specification (cancho-os issue 195 first),
+or that the judge's reading of the open points is the owner's. The judge is still the session's agent, not a
+stage.
