@@ -2072,3 +2072,614 @@ the rest as it is, and say in the output which parts were made again and why. Th
 and that no stage number or array that is not one reaches a trap); `scripts/check_steer.sh`, 39 checks
 (two new, on the whole run with the stand-in agent: the order of the stage between names the question
 and the answer, and those files are there; an asker that had handed on nothing has no `because`).
+
+## 45. The camera case again, with a stage told why it runs again *(designed 2026-12-05, at the owner's word "1"; the rule fixed here, before the run)*
+
+Section 44 put to a run. The whole case from an empty run directory (`start.sh`): Design, Cut and
+Specify on the small model with the tools (`agent-cancho.sh`, Specify with the compiler), Vet as one
+question to the larger model (`agent-ask.sh`), as in section 42. Forge is the binary built from this
+commit's sources. A bound of 12 returns.
+
+**What is measured** is one thing: when a stage is run again with `because` lines, does it make again
+what rests on the change. Whether the run ends `finished` is not asked: section 43 found that three
+asks to Design in a row, each mending the last mend, is a design the small model may not close, and
+nothing was built for that.
+
+**How the outputs before a change are kept.** Cut and Specify write their units, requests and stubs in
+place, so the files a run again started from are gone after it. A loop outside the run directory copies
+`out/`, `set/`, `spec/`, `stub/` and `asks/` to a directory beside it each time the journal grows. It
+reads the run directory and writes nothing in it.
+
+**The rule.**
+1. The loop is `stages.sh`; Vet is `agent-ask.sh` on the larger model, every other start is
+   `agent-cancho.sh` on the small one. The session starts the script once, relays nothing, and changes
+   no file under the run directory after the start.
+2. *Was it put to the test:* at least one order of the run holds a `because` line, and the stage of
+   that order handed on. If none does, the run says nothing of section 44, and that is what is
+   reported: neither a pass nor a failure.
+3. Every output handed on from an order with a `because` line ends with a section `## Made again`.
+4. For each such hand-on the session reads the question, the answer, the stage's files as they were
+   before and as they are after. Every rule, number or name that the answer says was wrong or changed,
+   and that the files before held, is other than it was in the files after: none stands as it stood.
+   The reading is the session's; each case is listed with the words before and after.
+5. No such hand-on made again a part that did not rest on the change in a way that broke it: a request
+   or a unit that the change did not touch still says what it said (it may be written again word for
+   word; it may not have lost a rule).
+6. Spending as the programs count it: at most 1.50 USD for this run, and no start made that could pass
+   it. Reckoned: a start of Vet at most 0.375 USD (section 42; they were 0.17 to 0.32), a start of a
+   small-model stage 0.01 to 0.05; `agent-ask.sh` makes no start whose worst cost is over what is left.
+
+The run passes when 1 and 6 hold, 2 holds, and 3, 4 and 5 hold for every hand-on that 2 counts.
+
+Not asked, and reported either way: whether Forge ends `finished`; what `check_set.py` says at the end;
+whether a start of Vet is again all thinking and no answer.
+
+## 46. The camera case with `because`, read against section 45's rule *(run 2026-12-05; evidence `spike/feature/webcam/run10`; the reading is the session's)*
+
+**The run fails the rule, on points 3, 4 and 5. What section 44 was built for it does: a stage that is told why
+now makes again what rests on the change.** In section 43 Cut and Specify kept every unit and every request
+through three changes of the design. Here five runs again were handed on with `because` lines, and in four of
+them every rule the answer changed was changed in the stage's files.
+
+**What happened.** 15 starts that cost money, 1.25 USD of 1.50, 19 minutes. Design, Cut; Specify asked Design
+(yes); Cut 2, Specify 2; Vet asked Design six points (yes); Cut 3, Specify 3; a start of Vet that left nothing
+(0.39 USD, an answer with no text in it, as section 43's start 23); Vet asked Design four points (yes); Cut 4,
+Specify 4; a start of Vet that left nothing (0.27 USD); two starts not made, because each could cost 0.42 USD
+and 0.25 was left. Forge: `stage-silent`. The journal is `run10/steer.tsv`.
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 the loop, nothing relayed, nothing changed | yes | one start of `stages.sh`; the copying loop read the run directory only |
+| 2 put to the test | yes | five orders with `because` handed on: cut 2, cut 3, specify 3, cut 4, specify 4 (`run10/orders/5, 9, 10, 14, 15`) |
+| 3 every such output ends with `## Made again` | **no** | cut 2 has no such section; specify 3 has it, but not last. cut 3, cut 4 and specify 4 end with it |
+| 4 nothing the answer changed stands as it stood | **no**, in one of five | see below: specify 3 left request 09's rule on a changed answer as it was |
+| 5 nothing else lost a rule | **no** | see below: Specify wrote every request again each time, and two that it said it kept changed what they answer |
+| 6 at most 1.50 USD | yes | 1.25; no start made that could pass the bound |
+
+**Point 4, case by case** (before and after: `run10/before/` and `run10/spec`, `run10/out`).
+- *cut 2* (Specify's question on "out of order"): the one step for the picture became three (12, 13, 14) with the
+  answer's rules 1 to 7; `set/cut.tsv` gained two lines. Changed.
+- *cut 3 and specify 3* (Vet's six points). Request 01: the refusal "-3, a count of 3 under 1,024" is gone, a
+  count of 4 is refused, 0x1320 is 800 by 3 and accepted. Request 03: the frame layout has bFrameIntervalType at
+  25 and the intervals from 26, and dwMaxVideoFrameBufferSize is answered. Requests 06 and 07: a capacity test
+  with the interval in it and a total order; "the lowest index of its list" is gone. Requests 12 to 14: a
+  DELIVERED word, rules 6 and 7 disjoint. The 7,500 "bits" are in no file. **Request 09 is the failure**: the
+  answer said the format and frame must be among those asked and a higher rate is refused; after the run again
+  its rule 3 stands word for word ("not the one asked **and** its interval is under"), and the text beside it
+  says the indices are "not compared with the asked ones". The stage's own list says "D3 as one rule: made
+  again in full". Vet found it again in its next ask.
+- *cut 4 and specify 4* (Vet's four points). Request 14 has rule 0 (a delivered picture's FID is dropped) and
+  rule 1a (a damaged picture), rule 3 no longer takes the new payload, rule 4 cannot mark a delivered picture.
+  Request 09 takes a list of pairs and compares the indices. Changed. One wrinkle: the answer said "No -17 is
+  invented" and gave reason 7; the request keeps the answer number -17 and says it is reason 7's. The session
+  reads that as a name for the same rule, not the old rule standing.
+- Cut 3 and cut 4 were read by their lists and by searching for the old words, not line by line.
+
+**Point 5.** Specify's lists say requests 05, 08, 10 and 11 "did not rest on the change" and were kept. Each
+differs from the copy before in 33 to 40 lines, each time: the stage writes all fourteen again. Request 05 lost
+a refusal at specify 3 (an alternate under 0 was -3; -3 now means a packet of 0, and an alternate under 0 has no
+answer), and alternate 0 went from "0 whatever the rest" to "0 only when the rest is in range". Request 10's
+oracle says `next_step(-1, 0, 1)` is 0 before and 1 after. Neither was asked by anybody. So "keep the rest as
+it is" is not what happens: what is kept is what the stage remembers of it.
+
+**Not asked, reported.** Forge did not end `finished`. `check_set.py` at the end: 10 of 12 lines `ok`, the
+compiler's included; request 14 is 8,049 bytes against a bound of 8,000, and a request holds a heading "The
+test" (`run10/check_set.txt`). Two of Vet's five starts were all thinking and no answer, 0.66 USD of the 1.25.
+
+**What it says to build next**, in the order the money says:
+1. *Vet's empty answers.* Over half the run's money bought nothing. `agent-ask.sh` should bound the thinking
+   apart from the answer, or ask again once with thinking off, before anything else is measured with Vet.
+2. *Keeping is copying.* A stage that runs again should not write a file it says it keeps. Either Forge hands
+   it the list of its own files and the order says which it may write (a `change` line a file, as an answering
+   stage has), or Specify becomes one start a request, so that a request nobody named is not started at all.
+   The second is also smaller starts, which the small model does better (section 38).
+3. *The section's place* (point 3) is the role's wording, and is worth nothing until 2 is done: the list in
+   it was wrong twice (request 09 "made again in full", requests "kept").
+
+## 47. An answer that is all thinking is asked again once *(built 2026-12-05, at the owner's word; no model run)*
+
+Section 46's first thing to build. Two of Vet's five starts in run 10, and one in run 9, came back with 16,000
+tokens counted and no text: the model thought up to the bound of the answer. Each cost a whole reading and a whole
+answer and left nothing, and two in a row end the run `stage-silent`.
+
+**What is built.**
+- `spike/r1/ask.cho` takes `--thinking adaptive|disabled` and `--effort low|medium|high|xhigh|max` and says them to
+  the model as given; with neither it says nothing, as before. Any other word is bad usage (exit 2).
+- `spike/feature/agent-ask.sh`: when the answer has no text in it, it asks again **once**, the same question, with
+  the thinking off. Not when the operator already said `STAGE_ASK_THINKING=disabled`, and not when what is left of
+  `STAGE_TOTAL`, this start's first ask counted, is under the worst cost of the second: then it says so and the
+  start left nothing, as before. The start's cost line counts both asks (`asks` says how many).
+  `STAGE_ASK_THINKING` and `STAGE_ASK_EFFORT` are the operator's.
+
+**Why once, and why off.** A second answer with thinking may be empty again at the same price; with it off, every
+token of the bound is text. What an answer without thinking is worth for this stage is not measured: the eight
+faults of section 43 and the ten of section 46 were found by answers that thought. So the first ask still thinks,
+and the answer without is the one that is taken only where the other gave nothing.
+
+**The reckoning changes.** A start of Vet can now cost two readings and two answers: at run 10's sizes at most
+about 0.42 USD twice. The bound on the run is still `STAGE_TOTAL`, and no ask is made that could pass it.
+
+**Checked** without a model: `scripts/check_agent_ask.sh`, 7 checks with a stand-in for `ask`, in the gate: one
+ask when the answer has text; two when the first has none, the second told `--thinking disabled`, both counted;
+no third; none when the money left does not allow it and one when it does; none when the thinking was off from
+the start. **Not checked:** the retry against a real model, and whether `--thinking disabled` is accepted by the
+model named (the request builder is cancho-code's, vendored; its values are the API's own).
+
+## 48. The camera case, gone on with from run 10 *(designed 2026-12-05; the rule fixed here, before the run)*
+
+The aim is the camera's requests accepted by their reader, so that the build can begin. The run is seeded with run
+10 as it ended: its design, cut, requests and stubs, and its journal without the last two lines (`none vet 4`,
+`none vet 5`: two starts of Vet that left nothing, one all thinking and one not made for money, which is what
+section 47 mends). So Forge's next decision is a start of Vet, with 3 returns used of 12. The roles, the agents and
+the models are run 10's; `agent-ask.sh` and `ask` are section 47's.
+
+**The rule.** The run passes when all of these hold:
+1. The loop is `stages.sh`; the session starts it once, relays nothing, and changes no file under the run
+   directory after the start.
+2. No start of Vet leaves nothing because its answer had no text: where a first answer has none, the second
+   has. (If no first answer is empty, section 47 was not put to the test, and that is what is reported.)
+3. Forge ends `finished`, Vet's report handed on, inside the 12 returns.
+4. At the end `check_set.py` says `ok` on every line.
+5. Spending as the programs count it: at most 3.00 USD (the owner's word, "2", to the choice of 1.50 or 3.00;
+   written here before the start), and no ask made that could pass it. Reckoned: a start of Vet 0.20 to 0.45 USD,
+   twice that where it asks again; a run again of Cut and Specify together 0.03 to 0.09. So the bound holds six
+   to eight rounds of Vet. It may not be enough to reach 3, and then 3 fails.
+
+Reported either way: section 45's points 3 to 5 for every run again (the copying loop runs beside it), and each
+fault Vet names.
+
+## 49. Section 48's run: the second ask was refused by the provider *(run 2026-12-05; evidence `spike/feature/webcam/run11`; the reading is the session's)*
+
+**The run fails the rule at point 2, in four minutes, and says nothing of the camera.** Two starts of Vet. In each
+the first answer had no text (16,000 tokens, all thinking); `agent-ask.sh` asked again with `--thinking disabled`,
+as section 47 built it; and the provider did not answer 200. Forge: `stage-silent`. Counted: 0.76 USD of the 3.00
+(at the 3 and 15 USD a million the operator's settings state; the second asks cost nothing, being refused).
+
+**The cause is the item section 47 listed as not checked**: whether the model named takes `disabled`. It does
+not. The larger model the run names refuses that word (the session read the provider's guide after the run: for
+this model the word that turns thinking off is `between_tools`, taken at effort `high` or below and with no other
+field beside it). `ask` printed only "the provider did not answer 200", so the run's own files do not say why.
+
+**Mended.**
+- `ask --thinking` takes `between_tools` too, and on an answer that is not 200 it prints the first 400 bytes of what
+  the provider said in place.
+- The second ask's word is the operator's: `STAGE_ASK_RETRY` (default `disabled`), because which word a model
+  takes is the model's. No second ask when the first already used that word.
+- `scripts/check_agent_ask.sh`: 8 checks (one new: the operator's word reaches the second ask).
+
+**A stand-in cannot find this.** The seven checks of section 47 passed because the stand-in takes any word. What
+would have found it for a few cents is one real ask with the word before the run. That is the next run's first
+start in any case.
+
+**The run again.** Section 48's rule as it stands, with `STAGE_ASK_RETRY=between_tools`, seeded as section 48
+says (run 11 changed no file of the set). Its bound is what is left of the owner's 3.00 USD after this run's
+0.76: **2.20 USD**. Fixed here before the start.
+
+## 50. Section 48's run again: one more round, and the bound spent *(run 2026-12-05; evidence `spike/feature/webcam/run12`; the reading is the session's)*
+
+**The run fails the rule at points 2, 3 and 4. The requests are not accepted, and the owner's 3.00 USD is spent**
+(1.96 counted here, 0.76 in section 49: 2.72; what is left does not hold a start of Vet).
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 the loop, nothing relayed or changed | yes | one start of `stages.sh` |
+| 2 no start of Vet left nothing for lack of text | **no** | start 16: first answer no text, second (`between_tools`) had: it asked Design. Start 20: both answers 16,000 tokens and no text. Start 21: first answer no text, no money for a second |
+| 3 `finished` | **no** | `stage-silent` |
+| 4 `check_set.py` all `ok` | **no** | 10 of 12: request 14 is 8,675 bytes; a request holds a heading "The test" |
+| 5 at most 2.20 USD | yes | 1.96; no ask made that could pass the bound |
+
+**What the round was.** Vet asked Design four points (`run12/asks/vet.4-to-design.md`): the two cameras' capacity
+test lets both take alternate 6, which the design's own example forbids (H5); and three on rule 3 of the picture's
+rules (H8): what the held picture is after rule 3 answered, a delivered old picture and a new FID, and a branch
+that cannot occur. Design answered `changed: yes`; Cut 5 and Specify 5 ran again with `because`. They were not
+read against section 45's points by the session: Vet did not get to read them either.
+
+**What it says.**
+1. *Every first answer of Vet is now all thinking* (three of three; two of five in run 10). The question is
+   about 125,000 bytes and has grown with every round. The first ask is money thrown away each time: about
+   0.39 USD as counted, half of each start. And `between_tools` did not give text every time (start 20), for a
+   reason the files do not hold: `ask` keeps the answer's text and not its body.
+2. *Vet's faults have narrowed to two places.* Rounds 3 and 4 name only the picture's rules (H8, step 14) and
+   the choice for two cameras (H5, steps 06 and 07), and D3 once. Nothing in the last two rounds names the
+   descriptor reading (steps 01 to 04), the microframe arithmetic (05), the negotiation's bytes and steps (08,
+   10) or the payload header (11).
+3. *The loop does not close on H8.* Four rounds, each mending the last mend of the same rule (section 43 said
+   it of three). The small model writes a state machine's rules in prose and the reader finds the next hole.
+
+**What to do in place of another round**, for the owner to choose:
+- Build what is settled. Steps 01 to 05, 08, 10 and 11 go to the judge and the builder now: real code in
+  `uvc_desc`, `uvc_budget`, `uvc_probe` and `uvc_frame` (`header`), tried against the bench camera's own 1,155
+  bytes. Steps 06, 07, 09 and 12 to 14 wait.
+- Settle H8 and H5 once, not in rounds: the picture's rules as a table of (state, payload) to (answer, next
+  state), written by the larger model or by hand, which a request can copy and a test can walk.
+- Before Vet is run again: its first ask without thinking (the operator's word, at low effort), `ask` keeping
+  the answer's body, and one real ask to see text come back before a run is started.
+
+## 51. The cameras' settled steps put to the builder *(designed 2026-12-05, at the owner's word; the rule fixed here, before the judge's tests are seen and before the run)*
+
+Section 50's first choice, taken. Eight of the fourteen steps go to the builder now: 01 (`packet_split`), 02
+(`video_alternates`), 03 (`formats`), 04 (`rate`), 05 (`microframe_bytes`), 08 (`probe_write`), 10
+(`next_step`) and 11 (`header`). They are the ones no round of Vet named in its last two rounds. Steps 06, 07,
+09 and 12 to 14 wait for H5 and H8 to be settled. The requests are run 12's, as Specify 5 left them, unchanged
+(`run12/spec`). The cut is the eight lines of run 12's cut; none of the eight needs a step left out.
+
+**The judge** is an agent of the session (as in sections 11 to 25; the judge on cancho's agent is not built):
+it writes a held-out test a step from the requests, with the expected numbers from its own Python and, for
+steps 01 to 03, from the bench camera's 1,155 bytes; a reference in cancho to show the tests pass; and changed
+references to show they fail. It lists where a request and the design disagree. It costs the session's tokens
+and none of the key's money.
+
+**The builder** is `spike/feature/run.sh` as section 25 ran it: the operator's builder on the small model, the
+seed `usb_desc.cho` alone, `FRESH=1`, the bound of 12,000 bytes a request, `forge feature check` first.
+
+**The rule.** The run passes when all of these hold:
+1. The set is `valid` by `forge feature check` before the first build. The requests are not changed to make it
+   so: a step whose request the judge or the check finds at fault is left out, named, and counted against 2.
+2. All eight steps end `accepted` with the held-out test passed, in one run. A step that is wrong (accepted,
+   held-out test failed) fails the run. A step stuck, skipped or left out is not wrong, and the run then does
+   not pass either: it is reported as so many of eight.
+3. The builder's ceiling is 0.50 USD (section 25's seven steps cost 0.06), and it is not passed.
+4. Every case of the judge's list where a request and the design disagree is written in the reading, with what
+   the built code does there.
+
+What a pass does not say: that the code runs a camera. These are the pure parts; the machine part
+(isochronous transfers, the control requests on the wire) is not cut yet, and nothing here was tried on the
+board.
+
+## 52. Section 51's run: seven of eight, step 02 wrong *(run 2026-12-05; evidence `spike/feature/webcam/build`; the reading is the session's)*
+
+**The run fails section 51's rule at point 2.** Seven steps ended `accepted` with the held-out test passed. Step
+02 (`video_alternates`) was accepted by the builder's own tests and failed its held-out test: it is wrong. The
+owner's bound for the run was 1.00 USD; the ceiling given to the builder was the rule's 0.50.
+
+| step | function | build | attempts | held-out test | USD |
+|---|---|---|---|---|---|
+| 01 | `packet_split` | accepted | 2 | pass | 0.0053 |
+| 02 | `video_alternates` | accepted | 2 | **fail** (16 of 18) | 0.0418 |
+| 03 | `formats` | accepted | 1 | pass | 0.0171 |
+| 04 | `rate` | accepted | 1 | pass | 0.0027 |
+| 05 | `microframe_bytes` | accepted | 1 | pass | 0.0020 |
+| 08 | `probe_write` | accepted | 4 | pass | 0.0120 |
+| 10 | `next_step` | accepted | 1 | pass | 0.0023 |
+| 11 | `header` | accepted | 1 | pass | 0.0041 |
+
+Against the rule:
+1. **Held.** `forge feature check` answered `valid: 8 steps` on the requests unchanged; no step was left out.
+2. **Not held.** Seven of eight. Step 02's two failed tests are `test_open_cut_short` and
+   `test_nothing_is_read_after_m_is_full`. Both ended in the trap of a failed assertion: a wrong answer.
+   *(Corrected 2026-12-05: this point first said the function reads a byte outside its slice. That was not
+   checked and is false: every read is behind `desc_at`'s bounds. A failed assertion and a read out of
+   bounds end in the same signal.)* Both are the judge's case 02-J: the request says the function "writes
+   only what fits and stops there", and the built code walks the whole configuration twice (once to count,
+   once to write) without stopping when `m` is full, so a broken descriptor or the cut after the last
+   alternate that fits is answered as a refusal. The other sixteen tests pass, the bench camera's six
+   alternates among them.
+3. **Held.** 0.087 USD spent of 0.50.
+4. The judge's list is `build/judge-list.md`. Where a request and the design disagree, the built code follows
+   the request, as the tests do:
+   - **02-I.** The design's H1 wants the transactions a microframe (1, 1, 1, 2, 3, 3 on the camera); the
+     request writes the packet size alone. The built code writes the size alone, so the camera's alternates 3,
+     4 and 5 differ only in their setting and step 05's caller has no number to give it.
+   - **03-A, 03-B.** The request says eight numbers a frame and names seven; the design also answers the
+     interval type. The built code writes seven, without the type; a continuous frame and one of three discrete
+     intervals come out the same. The test accepts seven or eight, so it does not hold the layout.
+   - **03-F.** No step of the cut answers the bounds of the class part; the design's H1 does.
+   - **04-C, 05-A.** The requests add refusals the design lacks (an interval, width, height or `bpp` under 0;
+     a packet or transaction count out of range); the built code has them. An alternate under 0 is taken as
+     any alternate that is not 0.
+
+**What else the judge found in the requests** (all in its list; none changed here):
+- Two examples are wrong by the request's own rule: step 01's `0x2000` (it is accepted; `0x1000` is meant)
+  and byte 5 of step 08's block for the interval 333,333 (`0x16`). The built code follows the rules.
+- Step 08's parameter `len` hides the built-in `len`. The builder wrote `len(p)` only where the signature of
+  its own making allowed it (it named the parameter `size`); the step took four attempts, three of them
+  refused for a new file without its `edition` line and one for its own tests.
+- Requests 08, 10 and 11 say their file "is already present as a stub"; the seed holds `usb_desc.cho` alone.
+- Open cases a caller can reach and no request answers: a format descriptor of 3 bytes (the built `formats`
+  reads its fourth byte, a trap), a frame of 3 to 8 bytes, a streaming interface with no alternate.
+
+**What this does not say.** No USB or video class document was opened: the tests hold what the requests say,
+and the requests' layouts are in part from memory (`in/uvc-tables.md`). Nothing was run on a camera or the
+board. The held-out tests were written by an agent of the session, not by the judge on cancho's agent.
+
+**What to do next** (not done):
+1. Step 02 goes back to Specify with the judge's cases 02-A, 02-B and 02-J answered in the request, and is
+   built again.
+2. The design and the requests are made to agree on 02-I and 03-A before step 05 or any machine step uses
+   their numbers: this is a decision of the design, not of the builder.
+3. The requests' two wrong examples and the `len` parameter are corrected at Specify.
+
+## 53. Step 02's request settled and the eight built again *(designed 2026-12-05, at the owner's word; the rule fixed here, before the run)*
+
+Section 52's first choice, taken. **The request of step 02 is changed by the session, not by Specify** (a
+round of the stages was not paid for one request). Three of the judge's cases are answered in it; the others
+(02-C to 02-I) stay as they were, 02-I among them: the request still writes the packet size alone.
+
+- **02-J.** The walk ends at the endpoint of the alternate that fills `m`'s room. Nothing after it is read or
+  judged. The request now says how: two walks by the same rules, the first writing nothing, and the first
+  does not go on past that endpoint.
+- **02-B.** A broken descriptor met in the walk is a refusal with nothing written, also after alternates were
+  met. A broken configuration is not half an answer.
+- **02-A.** In a configuration cut short, the walk reaching the cut (the end of the bytes, one byte left, a
+  length past the count) is -12, whatever was met before it, since what lies after the cut is not known. A
+  length under 2 is -9, cut or not. -11 is answered only when the configuration is not cut. This is the
+  design's H1 ("a length past the count when not cut").
+
+The judge's oracle and reference follow (`build/oracle.py`): no call of step 02's test accepts two outcomes
+now (14 did), six calls are added (252 assertions, 240 before), and the three readings that were open are
+named changes that must fail the test: 15 of 15 do. The other seven held-out tests are byte for byte the
+same. `forge feature check` answers `valid: 8 steps` on the changed set.
+
+**The rule** is section 51's, on a second run from the seed, all eight steps again (step 02's file is step
+01's, and a run from the seed is the only one that says "in one run"):
+1. All eight end `accepted` with the held-out test passed. A wrong step fails the run.
+2. The builder's ceiling is 0.50 USD. With the first run's 0.087 the two stay under the owner's 1.00.
+3. Step 02's built code is read for the three cases above, and what it does is written in the reading.
+
+What a pass would not say is what section 51 says, and this besides: step 02's request was written by the
+session with the held-out test's cases in view, so a pass shows the builder can follow this request, not that
+Specify would have written it.
+
+## 54. Section 53's run: eight of eight *(run 2026-12-05; evidence `spike/feature/webcam/build/run2`; the reading is the session's)*
+
+**The run passes section 53's rule.** All eight steps ended `accepted` with their held-out tests passed, in one
+run from the seed, for 0.069 USD of the 0.50 ceiling. The two runs together spent 0.156 of the owner's 1.00.
+
+| step | function | attempts | held-out test | USD |
+|---|---|---|---|---|
+| 01 | `packet_split` | 1 | pass | 0.0023 |
+| 02 | `video_alternates` | 1 | pass (18 of 18) | 0.0242 |
+| 03 | `formats` | 1 | pass | 0.0208 |
+| 04 | `rate` | 1 | pass | 0.0030 |
+| 05 | `microframe_bytes` | 1 | pass | 0.0024 |
+| 08 | `probe_write` | 3 | pass | 0.0099 |
+| 10 | `next_step` | 1 | pass | 0.0025 |
+| 11 | `header` | 1 | pass | 0.0039 |
+
+Step 02's built code on the three settled cases (`run2/src/uvc_desc.cho.txt`, `walk`):
+- **02-J.** The walk counts the alternates it takes and ends when the count reaches the room, answering it;
+  the counting walk and the writing walk are the same function with a flag, so they end at the same place.
+- **02-B.** Every refusal in the walk ends it with the refusal as the answer, whatever was counted; the
+  writing walk runs only when the counting walk answered 1 or more.
+- **02-A.** The end of the bytes, one byte left and a length past the count are -12 when cut. Without a cut
+  they are -11 or the count at the end of the bytes, and -9 otherwise. A length under 2 is -9 either way.
+
+Where the request is still open, the built code chose: an interface of 4 to 6 bytes is walked past without
+its class bytes being read (02-C); a streaming interface with no alternate is -11 (02-D, said in its comment).
+02-I is unchanged: the packet size alone is written, not the transactions a microframe.
+
+Section 51's caveats hold: nothing here ran on a camera, and the tests hold what the requests say. Step 02's
+request was written by the session with the test's cases in view (section 53). The six disputed steps (06,
+07, 09, 12 to 14) are not built. The bench changed after these runs (the owner, 2026-12-05): the Pi 5 now has
+one USB camera, plugged in directly, no hub. `in/camera.descriptors.hex` was taken before that change.
+
+## 55. The bench's one camera read again *(read 2026-12-05; the reading is the session's)*
+
+After the owner's change (one camera on the Pi 5, plugged into a root port, no hub), the session read the
+camera's `/sys/bus/usb/devices/1-2/descriptors` on the Pi 5 once more, in one read-only session. The camera is
+0x05a3:0x9230 at high speed (480 Mbit/s), as before. **Its 1,173 bytes are the same, byte for byte, as
+`in/camera.descriptors.hex`.** So the held-out tests of steps 01 to 03, which hold those bytes, already hold
+this camera's, and section 54's eight passes stand for it without a new run. No file of the run changed.
+
+What the hub's absence changes is not in these bytes. A high-speed camera behind a high-speed hub takes no
+transaction translator, so the hub changed the path, not the camera's transfers; what changes is that the
+camera no longer shares the hub's bus time with a second camera and the servo adapters. That touches the
+machine steps (the bandwidth a choice of alternate takes), which are not cut yet, and the two-camera question
+H5, which a single camera sets aside for a first path. Nothing ran on cancho-os.
+
+## 56. H5 and H8 settled by the session; the five disputed steps put to the builder *(designed 2026-12-05, at the owner's word; the rule fixed here, before the judge's tests are seen and before the run)*
+
+Section 50's second choice, taken after section 55. **The session settles the two points Vet never accepted,
+in place of more rounds of the stages**, and writes the five requests itself (`build2/issues`). Specify did not
+write them; they will be shown to no stage before the build.
+
+**H5, the bus choice: one camera.** The owner's bench now has one camera (section 55), so the two-camera choice
+(step 07) is **deferred, not built**. Step 06 (`one_camera`) keeps revision 4's per-microframe test: a candidate
+fits when its reserved bytes R are at most the bus's and its mean M at most R; the largest M wins; ties fall
+to the smaller alternate, format, frame and then position. What run 12's request left open is now said: which
+candidates are passed over (alternate 0, interval under 1, R under 1, M under 0), and that the function does no
+scaling for an endpoint interval (the caller's numbers are per microframe). The test (iii) of revision 4 is
+dropped: with M at most R and R at most the bus it adds nothing.
+
+**H8, the picture: one state table, every picture ends once.** Revision 4's twelve rules (0, 1, 1a, 1b, 2, 3,
+3a, 4, 5, 6, 7, 8), with a payload "not taken" and given again on the next call, are replaced by four states and
+three parts of one call:
+- the state is none, building, damaged or delivered; the transient "ended" is gone, so rule 4 (unreachable) and
+  rule 5 (withdrawn) are gone;
+- **part A**: a new FID ends the held picture: building is dropped (reason 7), damaged is dropped (reason 6),
+  delivered is let go (it was answered when delivered);
+- **part B**: then, by the state: delivered and the same FID is a repeat (-12); damaged drops the payload, and
+  EOF ends the picture dropped (reason 6); none with ERR drops the payload (-11), else starts a picture;
+- **part C**: building takes the payload: ERR damages it, no room damages it, EOF judges it (whole: delivered,
+  answered by its byte count; size wrong: dropped, reason 5).
+
+The new payload is always taken in the same call, so nothing is given twice. A dropped picture is not an
+answer: the block counts dropped pictures (word 3) with the last reason (word 4). Every picture ends exactly
+once, delivered or counted. Steps 12 (`append`), 13 (`whole`) and 14 (`decide`) are written for this block of
+five words. Step 09 (`probe_read`) is run 12's with its parameter `len` renamed `size` and the pair rule said as
+a pair.
+
+**The set** is five steps, 06, 09, 12, 13, 14, seeded with section 54's built repository (the eight steps
+already in their files). The judge is an agent of the session, briefed as in section 51.
+
+**The rule.** The run passes when:
+1. The set is `valid` by `forge feature check` before the first build, the requests unchanged after this commit.
+2. All five steps end `accepted` with the held-out test passed, in one run. A wrong step fails the run; a step
+   stuck or skipped is reported as so many of five.
+3. The builder's ceiling is fixed when the owner gives the bound, before the run, and is not passed.
+4. Every case of the judge's list where a request is unclear is written in the reading, with what the built
+   code does there.
+
+What a pass does not say: that the rules are right for a real camera's stream (nothing here ran on one), or
+that the stages would have reached them. The requests were written by the session, which had read the vet's
+four rounds of faults.
+
+## 57. Section 56's run: four of five; the run fails *(run 2026-12-05; evidence `spike/feature/webcam/build2`; the reading is the session's)*
+
+**The judge** (an agent of the session) wrote the five held-out tests (`build2/proofs/*.cho.txt`) from its own
+oracle (`oracle.py`) and checked them against its own reference and its mutants (`mutate.py`): every named
+wrong reading failed (103 of 103), and of 504 mechanical mutants two survived, both changing nothing that is
+read. One gap it found in its own test 14 (a block of four words inside `s` taken as five) it closed before the
+run. `forge feature check` said `valid: 5 steps` (run again by the session); the requests are byte-for-byte
+section 56's.
+
+**The owner's bound** was $0.50, and the builder's ceiling was set to it. The run spent **$0.037010**.
+
+| step | build | attempts | held-out test | USD |
+|---|---|---|---|---|
+| 06 `one_camera` | accepted | 1 | pass (28 of 28) | 0.004049 |
+| 09 `probe_read` | accepted | 3 | pass (17 of 17) | 0.017631 |
+| 12 `append` | accepted | 1 | pass (18 of 18) | 0.004278 |
+| 13 `whole` | accepted | 1 | pass (33 of 33) | 0.003524 |
+| 14 `decide` | accepted | 1 | **fail (55 of 101)** | 0.007528 |
+
+**By rule 2 the run fails**: four of five. Rules 1 and 3 held. Step 09's first two attempts were refused
+`tests-failed` by the builder's own tests; the third passed.
+
+**Step 14's fault: one rule left out.** Part A says a new FID on a delivered picture lets it go (word 0 = 0).
+The built `decide` handles building and damaged in part A and not delivered, so after the first picture is
+delivered every later payload is answered -12 (a repeat) whatever its FID: the camera's second picture never
+starts. The request's first example shows the opposite ("FID 1 no EOF: -10, a new picture"). **The session
+checked that this is the only fault**: with the one missing branch added (`run1/14.session-one-rule.diff`,
+three lines, in a copy, not the run's output) the held-out test passes 101 of 101 (`run1/14.session-one-rule.out`).
+That diff is the session's diagnosis; the run's result stays four of five.
+
+**The judge's unclear points, and what the built code does there** (rule 4):
+- **06**, a format or frame index under 1 is not passed over: the code does not pass it over (asserted; passes).
+  Examples 3 and 4 leave numbers out: every value the oracle tried agrees.
+- **09**, pairs of `list` after the first `nl` are not read; an asked interval over 2^32-1, or indices outside a
+  byte, never match: the code does both (asserted; passes).
+- **12**, word 0 is not judged by `append`, and no room sets word 0 to 2 whatever it was: the code does both.
+- **13**, the order of its two refusals is not stated (the test takes either): the code answers -1 first (block
+  outside `s`), then -2. A word 0 outside 0 to 3 is judged by size: so does the code.
+- **14**, example bullet 4 read as one run disagrees with the rules (-15 is only right on a fresh block; on the
+  same block the rules say -12). The code follows the rules, not the example. Part B adds nothing after part A
+  has dropped or let go; word 1 outside 0 and 1 is not refused; words 3 and 4 may hold anything; word 2 is not
+  reset by a drop: with the one missing rule added the code does all of these (the test asserts them and
+  passes); without it, the tests that need a second picture fail before they reach them.
+- Values whose arithmetic overflows 64 bits are not asserted anywhere (the compiler traps on overflow).
+
+**What this says.** The builder followed every rule of the five requests but one, on the first attempt for four
+of them, for under four cents. These five steps were the ones the Vet stage never accepted under revision 4's
+rules; as the session's rules they built. The one fault is a dropped bullet in a list of four, which the
+request's own example contradicts; whether the builder's own tests reached a second picture was not read. A second build
+of step 14 alone, with its request unchanged, would say whether this was chance; that is not run here.
+
+**What it does not say:** the same as section 56: nothing here ran on a real camera's stream. That work is now
+tracked on the board side in alpibrusl/cancho-os#194 (#195 the design of isochronous IN and the cut between
+Forge and the board, #196 to #199 the camera on the Pi 4 up to the first picture). Forge's next camera steps,
+the pure pieces of isochronous transfers, are cut from #195's design.
+
+## 58. Step 14 built again, alone *(designed 2026-12-05, at the owner's word; the rule fixed here, before the run)*
+
+Section 57 left open whether step 14's missing rule was chance. **The set** is step 14 alone (`build3/cut.tsv`),
+its request and its held-out test byte-for-byte section 56's, seeded with section 57's repository as it stood
+after step 13 (commit "step 13", so `append` and `whole` are the ones that passed). `forge feature check`: `valid:
+1 steps`.
+
+**The rule.** The rebuild passes when step 14 ends `accepted` and its held-out test passes, 101 of 101, in one
+run, under a builder's ceiling of $0.10 (inside the owner's $0.50 for section 56, of which $0.463 was left). One
+run only; its result is reported whichever way it goes, and section 57's result stays four of five.
+
+What either result says: one more draw of the same builder on the same request. A pass says the miss was not
+certain; a fail on the same rule says the request's list invites it; a fail elsewhere says the builder is
+unsteady on this step.
+
+**The run** *(2026-12-05; evidence `spike/feature/webcam/build3/run1`; the reading is the session's)*: step 14
+`accepted` on the first attempt and its held-out test passed **101 of 101**, for **$0.010322** (under the $0.10
+ceiling). **By the rule above it passes.** The part A it missed in section 57 is there: a new FID on a delivered
+picture lets it go. One thing outside the test: the request says "one function added", and the builder added
+`decide` and a private helper `drop_held` (word 3 + 1, word 4 = the reason, word 0 = 0), used for every drop.
+Nothing already in the file changed. Forge accepted it, the held-out test does not look at what else is in the
+file, and the rule fixed above does not count functions, so this is reported, not counted against the run.
+
+So section 57's miss was not certain: one draw of two left the rule out. With section 57's steps 06, 09, 12 and
+13, every step of section 56's set has now passed its held-out test, across two runs, not in one (section 57's
+result stays four of five). The camera's pure path, apart from step 07, is built: $0.069 + $0.037 + $0.010 =
+$0.116 for thirteen steps.
+
+## 59. The camera's next pieces, written by the stages alone *(designed 2026-12-06, at the owner's word, bound 1.00 USD; the rule fixed here, before the run)*
+
+Sections 51 to 58 built thirteen steps from requests the session wrote or settled. This run asks the other half:
+**can the stages write the requests themselves**, with the session only fixing the rule and reading the result.
+The case (`spike/feature/webcam2`) is three pieces that need neither the board nor cancho-os issue 195's design
+of isochronous transfers: **A** the control requests as setup words, **B** a transfer's results payload by payload
+into the picture (through the built `header` and `decide`), **C** the picture checked (its markers, size and a
+checksum). The brief (`webcam2/in/brief.md`) is the session's: it is the owner's sentence and what is out.
+
+**What the stages are handed.** The flow and roles of the camera case (`design`, `cut`, `specify`, `vet`), two
+changes only: Design is pointed at the built functions' requests (`in/built/`, sections 51 to 58) and their
+modules, and Vet is shown the six built requests the pieces use instead of the two cameras' descriptors. The
+checkout the stages read is cancho-os at dd25abf with the five built modules added to `src/` (as cancho-os issue
+200 will) and `docs/keyboard.md` from the keyboard branch; it is read, never written.
+
+**The run.** `stages.sh` started once from an empty run directory (`start.sh`), Forge the binary of sections 51
+to 58, a bound of 6 returns. Design, Cut and Specify on the small model with tools (`agent-cancho.sh`, Specify
+with the compiler), at most 0.30 USD a start. Vet one question to the larger model (`agent-ask.sh`) with
+`--thinking adaptive --effort low` (section 50's third point: one real ask was made before this, and the answer
+had text; 0.0003 USD) and `between_tools` for a second ask. Then the session's judge writes held-out tests from
+the requests, and `run.sh` builds the set.
+
+**The rule.** The run passes when all hold:
+1. The session starts the loop once, relays nothing, and changes no file under the run directory after the
+   start; no request is written or changed by the session or the judge.
+2. Forge ends `finished` (Vet handed on) within the bound of returns.
+3. The set Specify left is `valid` by `forge feature check` (bound 12,000).
+4. The judge writes a held-out test for every step from the requests alone. A request the judge cannot write a
+   test from, or that contradicts itself, is listed and counted against point 5.
+5. Every step ends `accepted` with its held-out test passed, in one build run.
+6. Spending as the programs count it: the stages at most 0.88 USD (`STAGE_TOTAL`), the builder at most 0.10 USD
+   (its ceiling), so with the test ask at most 1.00 USD; no start made whose worst cost is over what is left.
+
+Reported either way: how many returns and to whom; whether a first answer of Vet was again all thinking; what
+the judge lists as unclear and what the built code does there; how many steps the stages cut.
+
+What a pass does not say: that the pieces are right for a real camera's stream, or that Forge can write the
+harder requests (the isochronous ones, from a specification).
+
+## 60. Section 59's run: the stages wrote the requests, and eight of eight built *(run 2026-12-06; evidence `spike/feature/webcam2/run1`; the reading is the session's)*
+
+**The run passes every point of section 59's rule.**
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 one start, nothing relayed or changed; no request written by the session or the judge | yes | one start of `stages.sh`; the eight requests the builder got are byte-for-byte Specify's last (`diff` and a hash list) |
+| 2 `finished` within 6 returns | yes | 12 starts, 2 returns, both from Vet to Design |
+| 3 the set `valid` | yes | `valid: 8 steps` (with the judge's tests in place) |
+| 4 a held-out test for every step from the requests alone | yes | the judge lists none it could not test, and no example against its rules |
+| 5 every step `accepted` and its held-out test passed, in one build | yes | 8 of 8; steps 04 and 05 at the second attempt |
+| 6 at most 1.00 USD | yes | stages 0.532, builder 0.057, test ask 0.0003: **0.590** |
+
+**What the stages did.** Design wrote ten host items (H1 to H10), four machine items and three decisions; Cut made
+eight steps in three new modules: `uvc_ctl` (A: `answer_meaning`, `buffer_rule`, `setup`), `uvc_pay` (B:
+`interval_kind`, `drop_interval`, `take`, which calls the built `header` and `decide`) and `uvc_check` (C:
+`markers`, `size_ok`, `crc32` for CRC-32 as IEEE 802.3, and `judge`). Every request is under 3.8 KB.
+
+**What Vet found** (`stages/asks/`), all of kind 5, faults of the design: round 1, a request kind numbered and not
+defined (0 to 5 for five kinds); no answer table for `judge` against `whole`'s 5 and 6; a scratch slice the design
+used and never gave; an error interval that both dropped and did not drop a picture. Round 2: Design's answer to
+round 1 misread the built `whole` (it said `whole` answers 0 for a whole picture; it answers 1), so `judge`'s only
+path to a checksum was dead; and `judge` did not require a delivered picture. Both answers were `changed: yes`;
+Cut and Specify ran again with `because` lines; Specify made again step 08 only and said so. Round 3 handed on.
+Every Vet answer had text (`--effort low`): 0.113, 0.126, 0.150 USD; none was all thinking.
+
+**What the judge listed** (`build/judge-list.md`), and what the built code does:
+- step 02 contradicts itself on a negative interface ("not refused by this rule", then "refused as -2"); the test
+  takes either order with rules 3 and 4. The built `setup` refuses `out` under 8 bytes (-5) first, then kind (-1),
+  then interface outside 0 to 255 (-2), then length (-3), then alternate (-4).
+- step 01, negative `want`: read literally (rule 1 first); the built code passes that assertion.
+- step 05, `m` on a refusal from `decide`: not judged (`header` writes it first); `s` and `pic` are.
+- the seven mechanical mutants that survived change no answer (the judge's reasons, checked against the code by
+  the judge only).
+- Specify left a scratch stub (`stub/src/probe_local.cho`) that no step uses.
+
+**What this says.** For a feature of this size, with the built functions to stand on, the stages wrote buildable,
+testable requests without the session: two returns, and both were faults a careful reader would raise. The fix
+of section 50 held: every first answer of Vet had text. Against sections 51 to 58, where the session wrote or
+settled the requests, the stages' requests built as well (8 of 8, two at the second attempt) for a stage cost of
+about half a dollar.
+
+**What it does not say:** that A, B and C are right for the real camera (nothing ran on it; M0 to M3 are the
+board's), that the stages can write the isochronous requests from a specification (cancho-os issue 195 first),
+or that the judge's reading of the open points is the owner's. The judge is still the session's agent, not a
+stage.

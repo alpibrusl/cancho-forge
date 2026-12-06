@@ -198,6 +198,9 @@ CANCHO="$C" sh scripts/check_feature.sh "$scratch/feature" || fail=1
 echo "== forge feature next / ran (run directories made here, a whole run with a stand-in agent; docs/feature-pipeline.md section 26)"
 mkdir "$scratch/steer" || exit 1
 CANCHO="$C" sh scripts/check_steer.sh "$scratch/steer" || fail=1
+echo "== the one-question agent of the stages (spike/feature/agent-ask.sh with a stand-in for the model; docs/feature-pipeline.md section 47)"
+mkdir "$scratch/agent-ask" || exit 1
+sh scripts/check_agent_ask.sh "$scratch/agent-ask" || fail=1
 echo "== forge feature board (the stages as one JSON document, and the page made from it; docs/feature-pipeline.md section 37)"
 mkdir "$scratch/board" || exit 1
 CANCHO="$C" sh scripts/check_board.sh "$scratch/board" || fail=1

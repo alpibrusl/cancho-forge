@@ -1,0 +1,259 @@
+edition 12;
+
+module uvc_desc;
+
+import usb_desc;
+
+// uvc_desc.cho -- the packet field of a high-speed isochronous endpoint.
+//
+// Bits 10..0 of the 16-bit field are the packet size in bytes; bits 12..11 are the extra transactions a
+// microframe (0 means one, 1 two, 2 three; 3 is reserved). Nothing here reads a descriptor byte: the caller
+// passes the field as a number.
+
+// Splits the 16-bit packet field into the packet size (m[0]) and the transactions per microframe (m[1]).
+// Answers 0 on success. Answers -7 when m is shorter than 2, -1 when field is outside 0..65535, -2 when the
+// packet size is over 1024, -4 when bits 12..11 are 3 (reserved), and -5 when the packet size is 0 while bits
+// 12..11 are not 0. Only the first refusal met is answered, and nothing is written when one is given.
+pub fn packet_split[&m](field: int, m: &!m [int]) -> [] int {
+    if len(m) < 2 {
+        return 0 - 7;
+    }
+    if field < 0 || field > 65535 {
+        return 0 - 1;
+    }
+    let size = field % 2048;
+    let count = field / 2048 % 4;
+    if size > 1024 {
+        return 0 - 2;
+    }
+    if count == 3 {
+        return 0 - 4;
+    }
+    if size == 0 && count != 0 {
+        return 0 - 5;
+    }
+    m[0] = size;
+    m[1] = count + 1;
+    return 0;
+}
+
+pub fn video_alternates[&b, &m](b: &b [byte], n: int, m: &!m [int]) -> [] int {
+    if len(m) < 1 {
+        return 0 - 7;
+    }
+    if len(m) < 6 {
+        return 0 - 8;
+    }
+    var answer = 0;
+    region r {
+        let head = alloc_slice[r](3, 0);
+        let cut = usb_desc.config_head(b, n, head);
+        if cut < 0 {
+            answer = cut;
+        }
+        if cut >= 0 {
+            let cut_short = head[2];
+            let d = alloc_slice[r](2, 0);
+            let p = alloc_slice[r](2, 0);
+            var refused = 0;
+            var written = 0;
+            var phase = 0;
+            while phase < 2 && refused == 0 {
+                var at = 0;
+                var iface = 0 - 1;
+                var want = 0 - 1;
+                var count = 0;
+                var walking = 1;
+                while walking == 1 {
+                    let step = usb_desc.desc_at(b, cut, at, d);
+                    if step == 0 - 3 {
+                        walking = 0;
+                        if cut_short == 1 {
+                            refused = 0 - 12;
+                        }
+                    }
+                    if step < 0 && step != 0 - 3 {
+                        walking = 0;
+                        refused = 0 - 9;
+                        if step != 0 - 5 {
+                            if cut_short == 1 {
+                                refused = 0 - 12;
+                            }
+                        }
+                    }
+                    if step >= 0 {
+                        let l = d[0];
+                        let t = d[1];
+                        if t == 4 {
+                            want = 0 - 1;
+                            if l < 4 {
+                                refused = 0 - 10;
+                                walking = 0;
+                            }
+                            if l >= 7 {
+                                if int_of(b[at + 5]) == 14 {
+                                    if int_of(b[at + 6]) == 2 {
+                                        if iface < 0 {
+                                            iface = int_of(b[at + 2]);
+                                        }
+                                        if int_of(b[at + 2]) == iface {
+                                            if int_of(b[at + 3]) >= 1 {
+                                                want = int_of(b[at + 3]);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if t == 5 {
+                            if l < 7 {
+                                refused = 0 - 10;
+                                walking = 0;
+                            }
+                            if l >= 7 {
+                                if want >= 0 {
+                                    let field = int_of(b[at + 4]) + 256 * int_of(b[at + 5]);
+                                    let pk = packet_split(field, p);
+                                    if pk != 0 {
+                                        refused = 0 - 10;
+                                        walking = 0;
+                                    }
+                                    if pk == 0 {
+                                        if phase == 1 {
+                                            if 6 + 5 * count > len(m) {
+                                                walking = 0;
+                                            }
+                                            if 6 + 5 * count <= len(m) {
+                                                m[1 + 5 * count] = want;
+                                                m[2 + 5 * count] = int_of(b[at + 2]);
+                                                m[3 + 5 * count] = int_of(b[at + 3]);
+                                                m[4 + 5 * count] = p[0];
+                                                m[5 + 5 * count] = int_of(b[at + 6]);
+                                                count = count + 1;
+                                            }
+                                        }
+                                        if phase == 0 {
+                                            count = count + 1;
+                                        }
+                                        want = 0 - 1;
+                                    }
+                                }
+                            }
+                        }
+                        at = step;
+                    }
+                }
+                if refused == 0 {
+                    if iface < 0 || count == 0 {
+                        refused = 0 - 11;
+                    }
+                }
+                if phase == 1 {
+                    m[0] = iface;
+                    written = count;
+                }
+                phase = phase + 1;
+            }
+            if refused < 0 {
+                answer = refused;
+            }
+            if refused == 0 {
+                answer = written;
+            }
+        }
+    }
+    return answer;
+}
+
+fn le_field[&b](b: &b [byte], at: int, width: int) -> [] int {
+    var v = 0;
+    var i = width - 1;
+    while i >= 0 {
+        v = v * 256 + int_of(b[at + i]);
+        i = i - 1;
+    }
+    return v;
+}
+
+pub fn formats[&c, &m](c: &c [byte], n: int, m: &!m [int]) -> [] int {
+    if n < 0 || n > len(c) {
+        return 0 - 1;
+    }
+    var at = 0;
+    var written = 0;
+    var fmt_pos = 0 - 1;
+    var fmt_index = 0;
+    var frames = 0;
+    while at < n {
+        let l = int_of(c[at]);
+        if l < 3 || at + l > n {
+            return 0 - 2;
+        }
+        let t = int_of(c[at + 1]);
+        let sub = int_of(c[at + 2]);
+        if t == 36 && (sub == 4 || sub == 6) {
+            if written + 4 > len(m) {
+                return 0 - 7;
+            }
+            fmt_pos = written;
+            fmt_index = int_of(c[at + 3]);
+            frames = 0;
+            m[written] = fmt_index;
+            m[written + 1] = sub;
+            m[written + 2] = 0;
+            m[written + 3] = 0;
+            written = written + 4;
+        }
+        if t == 36 && (sub == 5 || sub == 7) {
+            if fmt_pos < 0 {
+                return 0 - 2;
+            }
+            if l < 9 {
+                return 0 - 4;
+            }
+            let w = le_field(c, at + 5, 2);
+            let h = le_field(c, at + 7, 2);
+            if w == 0 || h == 0 {
+                return 0 - 3;
+            }
+            if l < 26 {
+                return 0 - 4;
+            }
+            let k = int_of(c[at + 25]);
+            var cnt = k;
+            if k == 0 {
+                cnt = 3;
+            }
+            if l < 26 + 4 * cnt {
+                return 0 - 4;
+            }
+            if written + 7 + cnt > len(m) {
+                return 0 - 7;
+            }
+            m[written] = fmt_index;
+            m[written + 1] = int_of(c[at + 3]);
+            m[written + 2] = w;
+            m[written + 3] = h;
+            m[written + 4] = le_field(c, at + 17, 4);
+            m[written + 5] = le_field(c, at + 21, 4);
+            m[written + 6] = cnt;
+            if k == 0 {
+                m[written + 7] = le_field(c, at + 26, 4);
+                m[written + 8] = le_field(c, at + 30, 4);
+                m[written + 9] = le_field(c, at + 34, 4);
+            }
+            if k > 0 {
+                var i = 0;
+                while i < k {
+                    m[written + 7 + i] = le_field(c, at + 26 + 4 * i, 4);
+                    i = i + 1;
+                }
+            }
+            written = written + 7 + cnt;
+            frames = frames + 1;
+            m[fmt_pos + 2] = frames;
+        }
+        at = at + l;
+    }
+    return written;
+}

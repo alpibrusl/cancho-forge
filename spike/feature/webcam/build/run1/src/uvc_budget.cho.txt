@@ -1,0 +1,70 @@
+edition 12;
+
+module uvc_budget;
+
+// uvc_budget.cho -- the bus arithmetic of the video class: a frame's rate and bytes a second.
+//
+// The frame interval is in 100 ns units. Frames a second is 10,000,000 divided by the interval, rounded
+// down. A pixel format gives width * height * bpp bytes a frame; MJPEG (bpp 0) gives max_frame bytes a frame.
+
+// Writes the bytes a second to m[0] and the frames a second to m[1], and answers 0. Answers -7 when m is
+// shorter than 2, -1 when interval is 0 or under, -2 when width or height is 0 or under, -3 when bpp is under
+// 0, -5 when bpp is 0 and max_frame is 0 or under, and -4 when the frame size or the bytes a second is over
+// 2^31. Only the first refusal met is answered, and nothing is written when one is given.
+pub fn rate[&m](width: int, height: int, interval: int, bpp: int, max_frame: int, m: &!m [int]) -> [] int {
+    let limit = 2147483648;
+    if len(m) < 2 {
+        return 0 - 7;
+    }
+    if interval <= 0 {
+        return 0 - 1;
+    }
+    if width <= 0 || height <= 0 {
+        return 0 - 2;
+    }
+    if bpp < 0 {
+        return 0 - 3;
+    }
+    if bpp == 0 && max_frame <= 0 {
+        return 0 - 5;
+    }
+    var frame_bytes = 0;
+    if bpp == 0 {
+        if max_frame > limit {
+            return 0 - 4;
+        }
+        frame_bytes = max_frame;
+    } else {
+        if width > limit / height {
+            return 0 - 4;
+        }
+        let pixels = width * height;
+        if pixels > limit / bpp {
+            return 0 - 4;
+        }
+        frame_bytes = pixels * bpp;
+    }
+    let fps = 10000000 / interval;
+    if fps > 0 && frame_bytes > limit / fps {
+        return 0 - 4;
+    }
+    m[0] = frame_bytes * fps;
+    m[1] = fps;
+    return 0;
+}
+
+pub fn microframe_bytes(alt: int, packet: int, trans: int) -> [] int {
+    if packet < 0 || packet > 1024 {
+        return 0 - 1;
+    }
+    if trans < 1 || trans > 3 {
+        return 0 - 2;
+    }
+    if alt == 0 {
+        return 0;
+    }
+    if packet == 0 {
+        return 0 - 3;
+    }
+    return packet * trans;
+}
