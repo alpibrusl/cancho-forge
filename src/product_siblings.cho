@@ -1,0 +1,184 @@
+edition 9;
+module forge.product_siblings;
+
+import std.bytes;
+
+// The siblings of a product (docs/product-folder.md, section 3): the other repositories its work may reach, and whether an issue
+// may be opened in each. Pure: text in, numbers out, no capability, and no text reaches a trap.
+//
+// `forge/siblings.tsv` in the product's repository, a line a sibling, four parts apart by one tab, each line ended by a line feed:
+//   <name>      1 to 40 bytes of a-z, 0-9 and `-`; no name twice
+//   <repo>      `<owner>/<name>`, each 1 to 60 bytes of a-z, A-Z, 0-9, `-`, `_` and `.`
+//   <relation>  `needs` (the product is built with it, pins it or carries its files), `feeds` (it is built with the product) or
+//               `beside` (neither: they are used together)
+//   <issues>    `none` (no issue is opened there for this product's work), `draft` (an issue is written as a file and waits for
+//               the owner's word) or `open` (it may be opened with no word)
+// At most 32 lines and 4,096 bytes. An empty file is a product with no sibling.
+
+pub fn siblings_missing() -> [] int {
+    return 1;
+}
+
+pub fn siblings_invalid() -> [] int {
+    return 2;
+}
+
+pub fn sibling_unknown() -> [] int {
+    return 3;
+}
+
+pub fn sibling_issues_closed() -> [] int {
+    return 4;
+}
+
+pub fn rule_name(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "siblings-missing";
+    }
+    if code == 2 {
+        return "siblings-invalid";
+    }
+    if code == 3 {
+        return "sibling-unknown";
+    }
+    if code == 4 {
+        return "sibling-issues-closed";
+    }
+    return "unknown";
+}
+
+pub fn max_bytes() -> [] int {
+    return 4096;
+}
+
+fn name_ok[&t](t: &t [byte], a: int, b: int) -> [] bool {
+    if b - a < 1 || b - a > 40 {
+        return false;
+    }
+    var i = a;
+    while i < b {
+        let c = int_of(t[i]);
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn repo_ok[&t](t: &t [byte], a: int, b: int) -> [] bool {
+    var slash = 0 - 1;
+    var i = a;
+    while i < b {
+        let c = int_of(t[i]);
+        if c == 47 {
+            if slash >= 0 {
+                return false;
+            }
+            slash = i;
+        } else if !(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 45 || c == 95 || c == 46) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return slash >= 0 && slash - a >= 1 && slash - a <= 60 && b - slash - 1 >= 1 && b - slash - 1 <= 60;
+}
+
+// 0 none, 1 draft, 2 open, or -1.
+fn issues_word[&t](t: &t [byte], a: int, b: int) -> [] int {
+    if bytes.equal(t[a..b], "none") {
+        return 0;
+    }
+    if bytes.equal(t[a..b], "draft") {
+        return 1;
+    }
+    if bytes.equal(t[a..b], "open") {
+        return 2;
+    }
+    return 0 - 1;
+}
+
+// The line that begins at `at`: where its four parts begin in p[0..4] and one past its line feed in p[4] (a part ends one byte
+// before the next begins). Its issues word (0, 1, 2), or -1 for a line that is not one.
+fn line[&t, &p](t: &t [byte], at: int, p: &!p [int]) -> [] int {
+    var e = at;
+    var k = 0;
+    p[0] = at;
+    while e < len(t) && int_of(t[e]) != 10 {
+        if int_of(t[e]) == 9 {
+            k = k + 1;
+            if k > 3 {
+                return 0 - 1;
+            }
+            p[k] = e + 1;
+        }
+        e = e + 1;
+    }
+    if e >= len(t) || k != 3 {
+        return 0 - 1;
+    }
+    p[4] = e + 1;
+    if name_ok(t, p[0], p[1] - 1) == false || repo_ok(t, p[1], p[2] - 1) == false {
+        return 0 - 1;
+    }
+    let rel = t[p[2]..p[3] - 1];
+    if bytes.equal(rel, "needs") == false && bytes.equal(rel, "feeds") == false && bytes.equal(rel, "beside") == false {
+        return 0 - 1;
+    }
+    return issues_word(t, p[3], e);
+}
+
+// What the file says of the sibling `name`. 0 with `out` filled: out[0] its issues word (0 none, 1 draft, 2 open), out[1] and
+// out[2] where its repository begins and ends in `text`. Or a refusal's code: siblings-invalid for a text that is not the file
+// above (whichever line is wrong, the one asked for or another; `out` is then left 0), sibling-unknown for a name that is on no line. With an empty
+// `name` the whole file is judged and the answer is 0 or siblings-invalid (`out` is left 0). `out` under three numbers is
+// siblings-invalid.
+// `out` left 0, and siblings-invalid: a file with a wrong line answers for no sibling, the ones before that line included.
+fn refused[&o](out: &!o [int]) -> [] int {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    return 2;
+}
+
+pub fn find[&t, &n, &o](text: &t [byte], name: &n [byte], out: &!o [int]) -> [] int {
+    if len(out) < 3 || len(text) > max_bytes() {
+        return 2;
+    }
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    var found = false;
+    var lines = 0;
+    var at = 0;
+    region g {
+        let p = alloc_slice[g](5, 0);
+        let q = alloc_slice[g](5, 0);
+        while at < len(text) {
+            let word = line(text, at, p);
+            lines = lines + 1;
+            if word < 0 || lines > 32 {
+                return refused(out);
+            }
+            // no name twice: every line before this one
+            var b = 0;
+            while b < at {
+                if line(text, b, q) < 0 || bytes.equal(text[q[0]..q[1] - 1], text[p[0]..p[1] - 1]) {
+                    return refused(out);
+                }
+                b = q[4];
+            }
+            if len(name) > 0 && bytes.equal(text[p[0]..p[1] - 1], name) {
+                found = true;
+                out[0] = word;
+                out[1] = p[1];
+                out[2] = p[2] - 1;
+            }
+            at = p[4];
+        }
+    }
+    if len(name) > 0 && found == false {
+        return 3;
+    }
+    return 0;
+}
