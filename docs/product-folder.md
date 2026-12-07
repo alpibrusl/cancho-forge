@@ -220,7 +220,7 @@ for the three compared); the program takes 2.8 s over all of them. Evidence: `sp
      named one planned line and should have named both.
 2. **Never overwrites: pass.** cancho-os, cancho-tools and cancho-jpeg refuse `init-folder-exists`; `git status` (ignored
    files included) is the same before and after.
-6. **The gate:** the new section passes, 32 checks. On this Mac 42 checks fail in four sections this change does not touch (`cancho vcs` publishing, spike R-2, the gate runner's hang timing, the audit mutants harness); the same sections are run on `main` to compare, and CI on the pull request is the reference.
+6. **The gate:** the new section passes, 32 checks. On this Mac 42 checks fail in four sections this change does not touch (`cancho vcs` publishing, spike R-2, the gate runner's hang timing, the audit mutants harness); run on `main` on the same Mac, those sections fail alike (32, 5, 2, and 1 of the timing checks), so they are this machine's. **CI on the pull request passes the whole gate** (Linux, 24 min 48 s, the commit that built the program).
 
 What it says. The derived half found more than the hand did: seven real dependents of cancho-tools that no session had
 listed, against two words that are talk. So the confirmed `siblings.tsv` of cancho-tools is the weaker file, not the
