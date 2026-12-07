@@ -2943,3 +2943,22 @@ the model's, and is counted against point 4 all the same.
 - Mistral again only with input read from a cache, or with a bound on each answer that the script checks before the answer.
 
 Spent on section 65's runs: **1.85 USD** (Haiku 0.228, Mistral 1.615, the ask before 0.0045).
+
+## 67. The judge on Haiku again, one start a step *(designed 2026-12-07, at the owner's word "rerun with haiku"; the rule fixed here, before the run)*
+
+Section 66's changes, all but Forge's own check of a hand-on (that is designed before it is built, and is not part of this run):
+
+- **One start a step.** A run directory a step, each with every request of its set (so the earlier functions a step uses are
+  described) and `in/step.txt` naming the one step whose test this start writes. Fifteen starts.
+- **A floor.** The role says a step's test holds at least 40 asserts for each function the step's request names on an `fn` line,
+  and the measuring script counts them.
+- **The hand-on, checked by the operator's script.** A step counts as done only when its test file is there and meets the floor.
+  The model's report alone counts for nothing. A step that is not done is not started again.
+
+The role (`spike/feature/judge/roles/judge.md`) gains one paragraph for the step and the floor; the rest is section 65's. Haiku
+as in section 65 (`agent-cancho.sh`, the same prices), at most 0.04 USD a start, so at most 0.60 USD for the fifteen.
+
+**The rule** is section 65's points 1 to 4 for Haiku, with the steps' tests of a set put together before they are measured, plus:
+5. every test meets the floor.
+
+What it does not say: anything about a judge that writes a set in one start, which section 66 already showed.
