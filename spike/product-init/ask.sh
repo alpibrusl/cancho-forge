@@ -7,6 +7,7 @@
 #   <out dir>/facts          the README's last commit and the code commits after it, and whether the effects were gathered (run.sh)
 #   <out dir>/authority.txt  the effects report (spike/product-init/authority.sh), empty when it could not be gathered
 # Section 6.8: the question puts the code's evidence (the effects, the merged pull requests, the files) before the README's word.
+# Section 6.11: when the README is 10 or more code commits behind, the merged work by area, each area named in the purpose.
 # Writes <out dir>/question, reply, usage, cost.json. Exit 0: a reply; 1: not asked (the cap) or the ask failed.
 # From the environment (the operator's):
 #   ASK_BIN    the ask binary          KEY_FILE   a file holding the key (the path goes to ask; this script never reads it)
@@ -46,7 +47,18 @@ Rules:
   Wrong:  - Serves the 27B over HTTP (from \`README.md\`).    (something after the parenthesis)
 - THE CODE BEFORE THE README. What the code does now is in the merged pull requests and the effects report. The README may be
   behind the code; how far is given below. When a merged pull request and the README differ, the pull request is right. Prefer
-  a pull request or the effects report as a source; a line only the README supports is marked so for the board.
+  a pull request or the effects report as a source. The program marks a line only the README supports: write the item and
+  its sources, nothing else (no note to the board, no mark of your own).
+EOF
+  # 6.11: when the README is far behind, the merged work by area, and the rule that names each area in the purpose
+  behind=$(awk -F '\t' '$1 == "readme" && $2 != "none" { print $4 }' "$o/facts")
+  if [ "${behind:-0}" -ge 10 ]; then
+    cat << EOF
+- THE WORK BY AREA. The README is far behind; the merged work, by area, is listed below. Each area listed there is named
+  in "What it is for", cited by its pull requests: the README is a source for what it still says, not for what the product is.
+EOF
+  fi
+  cat << EOF
 - "What it will not do" is a DECISION: something the product refuses by design (a capability it never holds, a protocol it
   will not speak). It is never a gap: a line with "yet", "not been", "not built" or "so far" is struck there. Gaps are
   intents. Its sources must be the effects report, an issue or pull request, or a document (a \`.md\` file). If there is no
@@ -66,6 +78,11 @@ EOF
   awk -F '\t' '$1 == "readme" && $2 == "none" { print "There is no README." } $1 == "readme" && $2 != "none" { printf "README.md was last changed at %s on %s; %s commits after it touch code (outside docs/ and *.md, merges not counted).\n", $2, $3, $4 }' "$o/facts"
   printf '\n=== PULL REQUESTS MERGED IN THE LAST 30 DAYS (number, merged, title): what the code does now ===\n'
   awk -F '\t' '$2 == "merged"' "$o/issues.tsv" | head -80
+  if [ "${behind:-0}" -ge 10 ]; then
+    printf '\n=== THE WORK OF THE LAST 30 DAYS BY AREA (areas of 3 or more merged pull requests) ===\n'
+    awk -F '\t' '$2 == "merged" { a = tolower($3); sub(/[: ].*/, "", a); gsub(/-/, ".", a); n[a]++; l[a] = l[a] " #" $1 }
+      END { for (a in n) if (n[a] >= 3) printf "%s: %d merged:%s\n", a, n[a], l[a] }' "$o/issues.tsv" | sort -t: -k2 -rn
+  fi
   printf '\n=== EFFECTS REPORT (cite as `authority`) ===\n'
   if [ -s "$o/authority.txt" ]; then head -c 12000 "$o/authority.txt"; else echo "Could not be gathered: do not cite authority."; fi
   printf '\n\n=== THE FILES OF THE REPOSITORY, by name (only README.md and cancho.toml are shown; name another only as a path you see here) ===\n'

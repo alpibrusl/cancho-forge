@@ -58,8 +58,12 @@ for r in "$@"; do
   written=$(grep -cE '^(kept|struck) ' "$w/draft.out")
   form=$(grep -cE '^struck .*: (no sources|not an item|a source that is not)' "$w/draft.out")
   ro=$(grep -c '(readme-only)$' "$w/draft.out")
-  printf '%s\tp1=%s(%s)\twill-not=%s gaps-struck=%s\tform=%s/%s\tp4=%s\treadme-only=%s\tbehind=%s\tauthority=%s\t%s\n' \
-    "$r" "$p1" "$hit" "$wn" "$gaps" "$form" "$written" "$p4" "$ro" "$(awk -F '\t' '$1 == "readme" { print $4 }' "$w/facts")" "$a" "$(cat "$w/cost.json")"
+  # 6.11: kept purpose items citing a pull request merged in the 30 days; kept items the model marked itself
+  fm=0; for m in $merged; do grep -E "^kept for [0-9]+ from .*#$m([^0-9]|\$)" "$w/draft.out" > /dev/null && fm=$((fm + 1)); done
+  sm=$(awk '/^## (What it is for|Whom it serves first|What it will not do|Intents, in order \(draft\))$/ { p = 1; next } /^## / { p = 0 }
+    p && /^(- |[0-9]+\. )/ { t = tolower($0); sub(/\(from .*/, "", t); if (t ~ /readme only|board to confirm|for the board/) n++ } END { print n + 0 }' "$md")
+  printf '%s\tp1=%s(%s)\tfor-merged=%s self-marks=%s\twill-not=%s gaps-struck=%s\tform=%s/%s\tp4=%s\treadme-only=%s\tbehind=%s\tauthority=%s\t%s\n' \
+    "$r" "$p1" "$hit" "$fm" "$sm" "$wn" "$gaps" "$form" "$written" "$p4" "$ro" "$(awk -F '\t' '$1 == "readme" { print $4 }' "$w/facts")" "$a" "$(cat "$w/cost.json")"
   git -C "$co" checkout -q -b "$br"
   git -C "$co" add forge
   git -C "$co" -c user.name=alpibrupa -c user.email=alfonso@alpibru.com commit -q -m "forge/: what Forge is told of this product (draft)

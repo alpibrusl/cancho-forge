@@ -466,3 +466,20 @@ closed and replaced, not stacked). Haiku, thinking off, 8,000 tokens at most, ca
 
 Points 1 to 5 are the program's reading, reported the day of the run. A FAIL is reported as a FAIL, and nothing is re-asked
 under this rule.
+
+### 6.12 Reading of 6.11 on cancho-code (2026-12-07, the session's)
+
+Run 4 (`spike/product-init/batch1/run4/`): cancho-code at its head of that evening, asked once, nothing cut off or refused.
+The area block named one area, `repo.patch`, 15 merged.
+
+1. **The purpose is the code's: pass.** The first item of "What it is for" is now `repo.patch`: it selects the code a request
+   names, patches it, and refuses a change that fails the project's own build and tests (from #122, #125, #141). The README's
+   two purpose lines follow it, marked README only by the program.
+2. **Current: FAIL.** No intent names a merged pull request. Its five intents are open issues (#131, #104, #115, #80, #9),
+   each cited rightly. What the reading shows: cancho-code has no open issue on `repo.patch` at all, so there is no tracked
+   next step in the area where all its recent work is; the question tells the model intents are next work, and merged work is
+   done work. The board's to settle: open the `repo.patch` issues, or say the area is finished for now.
+3. **No self-marks: pass,** 0 (run 3: three lines elsewhere, nine in cancho-agent).
+4. **The format holds and every fact has a source: pass,** 0 of 14 struck for form, every line sourced.
+5. **Inside the cap: pass,** 0.0285 USD of 0.10.
+6. **The owner's,** in the replacement pull request.
