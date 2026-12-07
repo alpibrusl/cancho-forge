@@ -1,0 +1,382 @@
+edition 9;
+module forge.product_init;
+
+import std.bytes;
+
+// The pure half of `forge product init` (docs/product-folder.md, section 6): what is read out of a product's files and its
+// siblings' files. Text in, positions and numbers out, no capability, and no text reaches a trap. `forge.product_init_cmd` reads
+// the files and writes the folder.
+
+// ---- the refusals (section 6.2) -------------------------------------------------------------------------------------------
+
+pub fn init_folder_exists() -> [] int {
+    return 1;
+}
+
+pub fn init_checkout_missing() -> [] int {
+    return 2;
+}
+
+pub fn init_name_invalid() -> [] int {
+    return 3;
+}
+
+pub fn init_siblings_missing() -> [] int {
+    return 4;
+}
+
+pub fn init_toml_invalid() -> [] int {
+    return 5;
+}
+
+pub fn init_siblings_invalid() -> [] int {
+    return 6;
+}
+
+pub fn init_write_failed() -> [] int {
+    return 7;
+}
+
+pub fn rule_name(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "init-folder-exists";
+    }
+    if code == 2 {
+        return "init-checkout-missing";
+    }
+    if code == 3 {
+        return "init-name-invalid";
+    }
+    if code == 4 {
+        return "init-siblings-missing";
+    }
+    if code == 5 {
+        return "init-toml-invalid";
+    }
+    if code == 6 {
+        return "init-siblings-invalid";
+    }
+    if code == 7 {
+        return "init-write-failed";
+    }
+    return "unknown";
+}
+
+// The owner every line of `siblings.tsv` names (section 6.2).
+pub fn owner() -> [] &static [byte] {
+    return "alpibrusl";
+}
+
+// The largest file the program reads of a product or a sibling; a larger one is skipped (a sibling's) or refused (the product's
+// `cancho.toml`, init-toml-invalid).
+pub fn max_file() -> [] int {
+    return 1048576;
+}
+
+// ---- names ----------------------------------------------------------------------------------------------------------------
+
+fn name_byte(c: int) -> [] bool {
+    return c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45;
+}
+
+// A repository name as `siblings.tsv` takes one: 1 to 40 bytes of a-z, 0-9 and `-`.
+pub fn name_ok[&t](t: &t [byte]) -> [] bool {
+    if len(t) < 1 || len(t) > 40 {
+        return false;
+    }
+    var i = 0;
+    while i < len(t) {
+        if name_byte(int_of(t[i])) == false {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Does `text` name `name` as a word: the bytes of `name`, with neither a letter, a digit nor `-` on either side (section 6.2,
+// rule 3). Upper-case letters count as letters. An empty name is named nowhere.
+pub fn names[&t, &n](text: &t [byte], name: &n [byte]) -> [] bool {
+    let m = len(name);
+    if m == 0 || m > len(text) {
+        return false;
+    }
+    var i = 0;
+    while i + m <= len(text) {
+        if bytes.equal(text[i..i + m], name) {
+            var before = true;
+            if i > 0 {
+                let c = int_of(text[i - 1]);
+                before = !(name_byte(c) || c >= 65 && c <= 90);
+            }
+            var after = true;
+            if i + m < len(text) {
+                let c = int_of(text[i + m]);
+                after = !(name_byte(c) || c >= 65 && c <= 90);
+            }
+            if before && after {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// ---- lines ----------------------------------------------------------------------------------------------------------------
+
+// One past the end of the line that begins at `at` (its line feed excluded).
+fn line_end[&t](t: &t [byte], at: int) -> [] int {
+    var e = at;
+    while e < len(t) && int_of(t[e]) != 10 {
+        e = e + 1;
+    }
+    return e;
+}
+
+fn blank(c: int) -> [] bool {
+    return c == 32 || c == 9 || c == 13;
+}
+
+// The first byte at or after `a` (and before `b`) that is not a space or a tab.
+fn skip_blank[&t](t: &t [byte], a: int, b: int) -> [] int {
+    var i = a;
+    while i < b && blank(int_of(t[i])) {
+        i = i + 1;
+    }
+    return i;
+}
+
+// One past the last byte before `b` (and at or after `a`) that is not blank.
+fn trim_end[&t](t: &t [byte], a: int, b: int) -> [] int {
+    var e = b;
+    while e > a && blank(int_of(t[e - 1])) {
+        e = e - 1;
+    }
+    return e;
+}
+
+// A TOML line `<key> = "<value>"` between `a` and `b`, the key being `key`: 1 with out[0], out[1] the value's span; 0 for a line
+// with another key (or none); -1 for the key with a value that is not one quoted string ending the line (a comment after it
+// allowed).
+fn quoted[&t, &k, &o](t: &t [byte], a: int, b: int, key: &k [byte], out: &!o [int]) -> [] int {
+    let s = skip_blank(t, a, b);
+    let m = len(key);
+    if s + m > b || bytes.equal(t[s..s + m], key) == false {
+        return 0;
+    }
+    var i = skip_blank(t, s + m, b);
+    if i >= b || int_of(t[i]) != 61 {
+        return 0;
+    }
+    i = skip_blank(t, i + 1, b);
+    if i >= b || int_of(t[i]) != 34 {
+        return 0 - 1;
+    }
+    let v = i + 1;
+    var e = v;
+    while e < b && int_of(t[e]) != 34 {
+        if int_of(t[e]) == 92 {
+            return 0 - 1;
+        }
+        e = e + 1;
+    }
+    if e >= b {
+        return 0 - 1;
+    }
+    let rest = skip_blank(t, e + 1, b);
+    if rest < b && int_of(t[rest]) != 35 {
+        return 0 - 1;
+    }
+    out[0] = v;
+    out[1] = e;
+    return 1;
+}
+
+// ---- cancho.toml (section 6.2, rules 1 and 2) -----------------------------------------------------------------------------
+
+// The compiler pin: the first `cancho = "<value>"` line before any table header other than `[package]`. 1 with out[0], out[1]
+// its value's span; 0 when there is none; -1 for a `cancho =` line whose value is not a quoted string (init-toml-invalid). A NUL
+// anywhere is -1 too.
+pub fn pin[&t, &o](t: &t [byte], out: &!o [int]) -> [] int {
+    if len(out) < 2 || len(t) > max_file() {
+        return 0 - 1;
+    }
+    out[0] = 0;
+    out[1] = 0;
+    var at = 0;
+    while at < len(t) {
+        let e = line_end(t, at);
+        var k = at;
+        while k < e {
+            if int_of(t[k]) == 0 {
+                return 0 - 1;
+            }
+            k = k + 1;
+        }
+        let s = skip_blank(t, at, e);
+        if s < e && int_of(t[s]) == 91 {
+            if bytes.equal(t[s..trim_end(t, s, e)], "[package]") == false {
+                return 0;
+            }
+        } else {
+            let q = quoted(t, at, e, "cancho", out);
+            if q != 0 {
+                return q;
+            }
+        }
+        at = e + 1;
+    }
+    return 0;
+}
+
+// The prefix a dependency's `git` must have to be a sibling.
+fn git_prefix() -> [] &static [byte] {
+    return "https://github.com/alpibrusl/";
+}
+
+// The next sibling dependency at or after `from`: a `git = "https://github.com/alpibrusl/<name>"` line (an optional `.git` or
+// `/` after the name). 1 with out[0], out[1] the name's span and out[2] where to look next; 0 when there is no more; -1 for a
+// `git =` line whose value is not a quoted string (init-toml-invalid). A `git` of another host or owner, or with a name that
+// is not one, is passed over: it is not a sibling.
+pub fn next_dep[&t, &o](t: &t [byte], from: int, out: &!o [int]) -> [] int {
+    if len(out) < 3 || from < 0 || len(t) > max_file() {
+        return 0 - 1;
+    }
+    var at = from;
+    while at < len(t) {
+        let e = line_end(t, at);
+        let q = quoted(t, at, e, "git", out);
+        if q < 0 {
+            return 0 - 1;
+        }
+        if q == 1 {
+            let v = out[0];
+            let w = out[1];
+            let p = git_prefix();
+            if w - v > len(p) && bytes.equal(t[v..v + len(p)], p) {
+                var n = w;
+                if n - (v + len(p)) > 4 && bytes.equal(t[n - 4..n], ".git") {
+                    n = n - 4;
+                } else if int_of(t[n - 1]) == 47 {
+                    n = n - 1;
+                }
+                if name_ok(t[v + len(p)..n]) {
+                    out[0] = v + len(p);
+                    out[1] = n;
+                    out[2] = e + 1;
+                    return 1;
+                }
+            }
+        }
+        at = e + 1;
+    }
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = len(t);
+    return 0;
+}
+
+// Does the `cancho.toml` text `t` depend on the repository `name` (rule 3's first half)? A file whose `git` lines are not read
+// depends on nothing.
+pub fn depends_on[&t, &n](t: &t [byte], name: &n [byte]) -> [] bool {
+    var found = false;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        var at = 0;
+        var going = true;
+        var guard = 0;
+        while going && guard < 100000 {
+            guard = guard + 1;
+            if next_dep(t, at, out) == 1 {
+                if bytes.equal(t[out[0]..out[1]], name) {
+                    found = true;
+                    going = false;
+                }
+                at = out[2];
+            } else {
+                going = false;
+            }
+        }
+    }
+    return found;
+}
+
+// `.cancho-rev`: its first line, trimmed, when it is 7 to 64 bytes of letters and digits. 1 with out[0], out[1] its span, else 0.
+pub fn rev_line[&t, &o](t: &t [byte], out: &!o [int]) -> [] int {
+    if len(out) < 2 {
+        return 0;
+    }
+    out[0] = 0;
+    out[1] = 0;
+    let e = line_end(t, 0);
+    let a = skip_blank(t, 0, e);
+    let b = trim_end(t, a, e);
+    if b - a < 7 || b - a > 64 {
+        return 0;
+    }
+    var i = a;
+    while i < b {
+        let c = int_of(t[i]);
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 122 || c >= 65 && c <= 90) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    out[0] = a;
+    out[1] = b;
+    return 1;
+}
+
+// ---- what CI runs (section 6.1) -------------------------------------------------------------------------------------------
+
+// The next command of a workflow file, from the state st: st[0] where to read, st[1] the indent of a `run: |` key whose block is
+// being read (-1 for none). 1 with st[2], st[3] the command's span (one line); 0 at the end. The commands are the value of each
+// `run:` key and each line of a block after `run: |` or `run: >` (a line indented more than the key). Lines are not otherwise
+// parsed: this is a fact for the board to read, not a gate to run. Start with st = [0, -1, 0, 0].
+pub fn next_run[&t, &s](t: &t [byte], st: &!s [int]) -> [] int {
+    if len(st) < 4 || st[0] < 0 {
+        return 0;
+    }
+    while st[0] < len(t) {
+        let at = st[0];
+        let e = line_end(t, at);
+        st[0] = e + 1;
+        var ind = 0;
+        while at + ind < e && int_of(t[at + ind]) == 32 {
+            ind = ind + 1;
+        }
+        let c = at + ind;
+        let ce = trim_end(t, c, e);
+        if st[1] >= 0 {
+            if c >= ce {
+                // a blank line inside a block
+            } else if ind > st[1] {
+                st[2] = c;
+                st[3] = ce;
+                return 1;
+            } else {
+                st[1] = 0 - 1;
+            }
+        }
+        if st[1] < 0 && c < ce {
+            var k = c;
+            var kind = ind;
+            if ce - k >= 2 && int_of(t[k]) == 45 && int_of(t[k + 1]) == 32 {
+                k = skip_blank(t, k + 2, ce);
+                kind = k - at;
+            }
+            if ce - k >= 4 && bytes.equal(t[k..k + 4], "run:") {
+                let v = skip_blank(t, k + 4, ce);
+                if v >= ce || int_of(t[v]) == 124 || int_of(t[v]) == 62 {
+                    st[1] = kind;
+                } else {
+                    st[2] = v;
+                    st[3] = ce;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}

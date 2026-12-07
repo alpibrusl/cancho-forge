@@ -1,0 +1,681 @@
+edition 9;
+module forge.product_init_cmd;
+
+import std.buffer;
+import std.bytes;
+import std.dirs;
+import forge.company_cmd;
+import forge.company_files;
+import forge.journal_io;
+import forge.product_init;
+import forge.product_siblings;
+import forge.task;
+
+// `forge product init <checkout> <name> <siblings-dir>` (docs/product-folder.md, section 6): start `forge/` in a product's
+// checkout. It reads the checkout and the siblings' checkouts beneath `<siblings-dir>` (one directory a sibling, named as the
+// repository), makes `<checkout>/forge/` with README.md, product.md (its facts, and `Status: draft`), siblings.tsv and an empty
+// features.tsv, and prints each sibling line with the file that gave it. It opens no connection and runs nothing; links are
+// never followed (`dirs.list` kinds and `company_files.read_artifact`).
+//
+// Exit 0, the lines printed. Exit 1, a line `refusal: <tag>` and nothing written: init-name-invalid, init-checkout-missing,
+// init-folder-exists (a `forge` of any kind there: never overwritten), init-siblings-missing, init-toml-invalid (the product's
+// `cancho.toml` cannot be read, is over 1 MiB, or has a `cancho =` or `git =` line that is not one quoted string),
+// init-siblings-invalid (the lines made are not a `siblings.tsv`: over 32, say), init-write-failed (the folder could not be
+// made; what was made of it is left for the operator to see). Exit 2: bad usage, or a path that is not ok (path-invalid).
+
+// How deep a sibling's `scripts/` and `tests/` are searched, and how many names a directory is read for.
+fn max_depth() -> [] int {
+    return 6;
+}
+
+fn max_names() -> [] int {
+    return 4096;
+}
+
+// The most commands a workflow is reported for, and the most bytes a command is reported with.
+fn max_commands() -> [] int {
+    return 60;
+}
+
+fn max_command() -> [] int {
+    return 300;
+}
+
+// Is `path` (an ok path) a directory, reached without a link at its end?
+fn is_dir[&f, &p](fs: &f Fs(""), path: &p [byte]) -> [fs_read("")] bool {
+    match open_dir(fs, path) {
+        DirOpened::Failed(e) => {
+            return false;
+        }
+        DirOpened::Ok(d) => {
+            dir_close(d);
+            return true;
+        }
+    }
+}
+
+// Is there anything named `name` beneath `dir`? Anything but "not found" counts as there.
+fn present_in[&f, &d, &n](fs: &f Fs(""), dir: &d [byte], name: &n [byte]) -> [fs_read(""), dir_read] bool {
+    var there = true;
+    match open_dir(fs, dir) {
+        DirOpened::Failed(e) => {
+            there = true;
+        }
+        DirOpened::Ok(opened) => {
+            var d = opened;
+            borrow d as &dr in {
+                match dir_stat(dr, name) {
+                    DirStat::Failed(e) => {
+                        there = e != 2;
+                    }
+                    DirStat::Ok(kind, size, mtime) => {
+                        there = true;
+                    }
+                }
+            }
+            dir_close(d);
+        }
+    }
+    return there;
+}
+
+// ---- rule 3: does a sibling build or test with the product ----------------------------------------------------------------
+
+// The first file beneath `dir` (the sibling's path `rel` within it, for the answer) whose text names `product`, searched in
+// bytewise order, files before the next directory down; an empty buffer when none does. Links and other kinds are passed over,
+// and so is a file over 1 MiB or one that cannot be read.
+fn scan[&h, &f, &d, &r, &p](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], rel: &r [byte], product: &p [byte], depth: int) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
+    var found = buffer.empty(heap, 64);
+    if journal_io.path_ok(fs, dir) == false {
+        return found;
+    }
+    match open_dir(fs, dir) {
+        DirOpened::Failed(e) => {
+            found = found;
+        }
+        DirOpened::Ok(opened) => {
+            var d = opened;
+            borrow d as &dh in {
+                var listed = dirs.list(heap, dh, max_names());
+                borrow listed as &ln in {
+                    var i = 0;
+                    var done = false;
+                    while i < dirs.count(ln) && done == false {
+                        let name = dirs.name(ln, i);
+                        if dirs.kind(ln, i) == dirs.kind_file() {
+                            let (text, why) = company_files.read_artifact(heap, fs, dir, name);
+                            borrow text as &tb in {
+                                let t = buffer.bytes(tb);
+                                if why == 0 && len(t) <= product_init.max_file() && product_init.names(t, product) {
+                                    found = buffer.append(heap, buffer.append(heap, buffer.append(heap, found, rel), "/"), name);
+                                    done = true;
+                                }
+                            }
+                            buffer.drop(heap, text);
+                        }
+                        i = i + 1;
+                    }
+                    i = 0;
+                    while i < dirs.count(ln) && done == false {
+                        let name = dirs.name(ln, i);
+                        if dirs.kind(ln, i) == dirs.kind_directory() && depth < max_depth() {
+                            let sub = company_cmd.under(heap, dir, name);
+                            var subrel = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), rel), "/"), name);
+                            borrow sub as &sb in {
+                                borrow subrel as &rb in {
+                                    let got = scan(heap, fs, buffer.bytes(sb), buffer.bytes(rb), product, depth + 1);
+                                    borrow got as &gb in {
+                                        if len(buffer.bytes(gb)) > 0 {
+                                            found = buffer.append(heap, found, buffer.bytes(gb));
+                                            done = true;
+                                        }
+                                    }
+                                    buffer.drop(heap, got);
+                                }
+                            }
+                            buffer.drop(heap, sub);
+                            buffer.drop(heap, subrel);
+                        }
+                        i = i + 1;
+                    }
+                }
+                dirs.drop(heap, listed);
+            }
+            dir_close(d);
+        }
+    }
+    return found;
+}
+
+// Is `sub` (a path of one or more components) a directory beneath `sib`, reached through no link? (`dirs.enter`: O_NOFOLLOW at
+// each component.) Below it `scan` follows only what `dirs.list` calls a directory, which a link never is.
+fn no_link_to[&f, &s, &u](fs: &f Fs(""), sib: &s [byte], sub: &u [byte]) -> [fs_read(""), dir_read] bool {
+    var ok = false;
+    if journal_io.path_ok(fs, sib) == false {
+        return false;
+    }
+    match open_dir(fs, sib) {
+        DirOpened::Failed(e) => {
+            ok = false;
+        }
+        DirOpened::Ok(opened) => {
+            var d = opened;
+            borrow d as &dh in {
+                match dirs.enter(dh, sub) {
+                    DirOpened::Failed(e) => {
+                        ok = false;
+                    }
+                    DirOpened::Ok(inner) => {
+                        dir_close(inner);
+                        ok = true;
+                    }
+                }
+            }
+            dir_close(d);
+        }
+    }
+    return ok;
+}
+
+// `scan` of the directory `sub` (a path within the sibling) of the sibling checkout `sib`.
+fn scan_in[&h, &f, &s, &u, &p](heap: &!h Heap, fs: &f Fs(""), sib: &s [byte], sub: &u [byte], product: &p [byte]) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
+    var got = buffer.empty(heap, 1);
+    if no_link_to(fs, sib, sub) == false {
+        return got;
+    }
+    let path = company_cmd.under(heap, sib, sub);
+    borrow path as &pb in {
+        buffer.drop(heap, got);
+        got = scan(heap, fs, buffer.bytes(pb), sub, product, 0);
+    }
+    buffer.drop(heap, path);
+    return got;
+}
+
+// Does the file `name` of the sibling checkout `sib` name `product`? (`build.sh`.)
+fn file_names[&h, &f, &s, &n, &p](heap: &!h Heap, fs: &f Fs(""), sib: &s [byte], name: &n [byte], product: &p [byte]) -> [heap, fs_read(""), dir_read, file_read] bool {
+    var hit = false;
+    let (text, why) = company_files.read_artifact(heap, fs, sib, name);
+    borrow text as &tb in {
+        let t = buffer.bytes(tb);
+        hit = why == 0 && len(t) <= product_init.max_file() && product_init.names(t, product);
+    }
+    buffer.drop(heap, text);
+    return hit;
+}
+
+// Where the sibling checkout `sib` shows it builds or tests with `product` (section 6.2, rule 3), as a path within the sibling:
+// `cancho.toml` (a dependency on the product's repository), `build.sh`, or a file beneath `.github/workflows`, `scripts` or
+// `tests` that names it. Empty when none does.
+fn feeds_source[&h, &f, &s, &p](heap: &!h Heap, fs: &f Fs(""), sib: &s [byte], product: &p [byte]) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
+    var found = buffer.empty(heap, 64);
+    var hit = false;
+    let (toml, why) = company_files.read_artifact(heap, fs, sib, "cancho.toml");
+    borrow toml as &tb in {
+        if why == 0 && product_init.depends_on(buffer.bytes(tb), product) {
+            found = buffer.append(heap, found, "cancho.toml");
+            hit = true;
+        }
+    }
+    buffer.drop(heap, toml);
+    if hit == false && file_names(heap, fs, sib, "build.sh", product) {
+        found = buffer.append(heap, found, "build.sh");
+        hit = true;
+    }
+    if hit == false {
+        let got = scan_in(heap, fs, sib, ".github/workflows", product);
+        borrow got as &gb in {
+            if len(buffer.bytes(gb)) > 0 {
+                found = buffer.append(heap, found, buffer.bytes(gb));
+                hit = true;
+            }
+        }
+        buffer.drop(heap, got);
+    }
+    if hit == false {
+        let got = scan_in(heap, fs, sib, "scripts", product);
+        borrow got as &gb in {
+            if len(buffer.bytes(gb)) > 0 {
+                found = buffer.append(heap, found, buffer.bytes(gb));
+                hit = true;
+            }
+        }
+        buffer.drop(heap, got);
+    }
+    if hit == false {
+        let got = scan_in(heap, fs, sib, "tests", product);
+        borrow got as &gb in {
+            if len(buffer.bytes(gb)) > 0 {
+                found = buffer.append(heap, found, buffer.bytes(gb));
+                hit = true;
+            }
+        }
+        buffer.drop(heap, got);
+    }
+    return found;
+}
+
+// ---- the lines ------------------------------------------------------------------------------------------------------------
+
+// Is `name` already on a line of the siblings text made so far? (The first rule that gives a name its line wins.)
+fn has[&t, &n](text: &t [byte], name: &n [byte]) -> [] bool {
+    var on = false;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        on = product_siblings.find(text, name, out) == 0;
+    }
+    return on;
+}
+
+// A line of `siblings.tsv`: `<name> alpibrusl/<name> <relation> draft`.
+fn tsv_line[&h, &n, &r](heap: &!h Heap, b: buffer.Buffer, name: &n [byte], relation: &r [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.push(heap, buffer.append(heap, b, name), byte_of(9));
+    o = buffer.append(heap, buffer.append(heap, buffer.append(heap, o, product_init.owner()), "/"), name);
+    o = buffer.push(heap, o, byte_of(9));
+    o = buffer.push(heap, buffer.append(heap, o, relation), byte_of(9));
+    return buffer.push(heap, buffer.append(heap, o, "draft"), byte_of(10));
+}
+
+// A line of the sources: `<name> <relation> from <source>`.
+fn source_line[&h, &n, &r, &s](heap: &!h Heap, b: buffer.Buffer, name: &n [byte], relation: &r [byte], source: &s [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.append(heap, buffer.append(heap, buffer.append(heap, b, name), " "), relation);
+    o = buffer.append(heap, buffer.append(heap, o, " from "), source);
+    return buffer.push(heap, o, byte_of(10));
+}
+
+// ---- the files ------------------------------------------------------------------------------------------------------------
+
+fn readme[&h, &n](heap: &!h Heap, name: &n [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.empty(heap, 2048);
+    o = buffer.append(heap, o, "# forge/ — what Forge is told of this product\n\n");
+    o = buffer.append(heap, o, "[cancho-forge](https://github.com/alpibrusl/cancho-forge) runs the stages that turn a request into checked code, and\n");
+    o = buffer.append(heap, o, "under its always-on design (cancho-forge `docs/always-on.md`) it maintains and evolves a product. This folder is what\nit reads of ");
+    o = buffer.append(heap, o, name);
+    o = buffer.append(heap, o, ". It is kept here because it changes with the code. The layout and its rules are in cancho-forge\n`docs/product-folder.md`. It was started by `forge product init` (section 6 there).\n\n");
+    o = buffer.append(heap, o, "| file | what it holds |\n|---|---|\n");
+    o = buffer.append(heap, o, "| [`product.md`](product.md) | what ");
+    o = buffer.append(heap, o, name);
+    o = buffer.append(heap, o, " is for, what it will not do, and the intents in the board's order. These are decisions; the design stays in `docs/` |\n");
+    o = buffer.append(heap, o, "| [`siblings.tsv`](siblings.tsv) | the other repositories this product's work may reach, and whether an issue may be opened in each |\n");
+    o = buffer.append(heap, o, "| [`features.tsv`](features.tsv) | the features Forge has been asked for: name, state, at_file. Empty until the board asks for the first |\n");
+    o = buffer.append(heap, o, "| `features/<name>/` | one feature: its stages, what each stage is told, the brief and the measured facts |\n\n");
+    o = buffer.append(heap, o, "Rules:\n- Nothing private is kept here.\n- A fact says where it came from.\n- A design is named by its path in `docs/` and not copied.\n- A run's own files are not kept here.\n");
+    o = buffer.append(heap, o, "- A change to this folder changes what Forge may do for ");
+    o = buffer.append(heap, o, name);
+    return buffer.append(heap, o, ". It is the board's, never merged by policy.\n");
+}
+
+// What CI runs, from each `.yml` or `.yaml` file of the checkout's `.github/workflows`, in bytewise order: a fact line a file
+// and a line a command. Nothing when there is no such directory.
+fn ci_facts[&h, &f, &c](heap: &!h Heap, fs: &f Fs(""), checkout: &c [byte]) -> [heap, fs_read(""), dir_read, file_read] buffer.Buffer {
+    var o = buffer.empty(heap, 1024);
+    let wf = company_cmd.under(heap, checkout, ".github/workflows");
+    borrow wf as &wb in {
+        let dir = buffer.bytes(wb);
+        if journal_io.path_ok(fs, dir) {
+            match open_dir(fs, dir) {
+                DirOpened::Failed(e) => {
+                    o = buffer.append(heap, o, "");
+                }
+                DirOpened::Ok(opened) => {
+                    var d = opened;
+                    borrow d as &dh in {
+                        var listed = dirs.list(heap, dh, max_names());
+                        borrow listed as &ln in {
+                            var i = 0;
+                            while i < dirs.count(ln) {
+                                let name = dirs.name(ln, i);
+                                let n = len(name);
+                                let yml = n > 4 && bytes.equal(name[n - 4..n], ".yml") || n > 5 && bytes.equal(name[n - 5..n], ".yaml");
+                                if dirs.kind(ln, i) == dirs.kind_file() && yml {
+                                    let (text, why) = company_files.read_artifact(heap, fs, dir, name);
+                                    borrow text as &tb in {
+                                        let t = buffer.bytes(tb);
+                                        if why == 0 && len(t) <= product_init.max_file() {
+                                            o = buffer.append(heap, buffer.append(heap, o, "- What CI runs, from `.github/workflows/"), name);
+                                            o = buffer.append(heap, o, "`:\n");
+                                            region g {
+                                                let st = alloc_slice[g](4, 0);
+                                                st[1] = 0 - 1;
+                                                var k = 0;
+                                                while k < max_commands() && product_init.next_run(t, st) == 1 {
+                                                    var e = st[3];
+                                                    if e - st[2] > max_command() {
+                                                        e = st[2] + max_command();
+                                                    }
+                                                    o = buffer.append(heap, buffer.append(heap, o, "    - `` "), t[st[2]..e]);
+                                                    o = buffer.append(heap, o, " ``\n");
+                                                    k = k + 1;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    buffer.drop(heap, text);
+                                }
+                                i = i + 1;
+                            }
+                        }
+                        dirs.drop(heap, listed);
+                    }
+                    dir_close(d);
+                }
+            }
+        }
+    }
+    buffer.drop(heap, wf);
+    return o;
+}
+
+fn product_md[&h, &n, &p, &s, &c, &l](heap: &!h Heap, name: &n [byte], pin: &p [byte], pin_source: &s [byte], ci: &c [byte], lines: &l [byte]) -> [heap] buffer.Buffer {
+    var o = buffer.empty(heap, 4096);
+    o = buffer.append(heap, buffer.append(heap, buffer.append(heap, o, "# "), name), ": what Forge is told of this product\n\n");
+    o = buffer.append(heap, o, "Status: draft. Started by `forge product init` (cancho-forge `docs/product-folder.md` section 6). Nothing here is\n");
+    o = buffer.append(heap, o, "confirmed by the board, and Forge acts on no product whose status is draft.\n\n");
+    o = buffer.append(heap, o, "<!-- The drafted half goes here: what it is for, whom it serves, what it will not do, and the intents in order. -->\n\n");
+    o = buffer.append(heap, o, "## Facts\n\nDerived by the program from the repository's own files; each says where it came from.\n\n");
+    if len(pin) > 0 {
+        o = buffer.append(heap, buffer.append(heap, o, "- Compiler pin: `"), pin);
+        o = buffer.append(heap, buffer.append(heap, buffer.append(heap, o, "` (from `"), pin_source), "`).\n");
+    } else {
+        o = buffer.append(heap, o, "- Compiler pin: none (no `cancho = \"...\"` in `cancho.toml`, no `.cancho-rev`).\n");
+    }
+    if len(ci) > 0 {
+        o = buffer.append(heap, o, ci);
+    } else {
+        o = buffer.append(heap, o, "- What CI runs: no workflow in `.github/workflows`.\n");
+    }
+    o = buffer.append(heap, o, "- Siblings ([`siblings.tsv`](siblings.tsv)), each line and the file that gave it (a sibling's file is named within\n  that sibling's repository):\n");
+    var at = 0;
+    while at < len(lines) {
+        var e = at;
+        while e < len(lines) && int_of(lines[e]) != 10 {
+            e = e + 1;
+        }
+        o = buffer.append(heap, buffer.append(heap, o, "    - "), lines[at..e]);
+        o = buffer.push(heap, o, byte_of(10));
+        at = e + 1;
+    }
+    return o;
+}
+
+// Make `forge` beneath the checkout and put the four files in it. 0, or an errno (17 when a `forge` appeared since it was
+// looked for), or -1 when the checkout could not be opened.
+fn write_folder[&f, &c, &r, &p, &s](fs: &f Fs(""), checkout: &c [byte], readme_text: &r [byte], product_text: &p [byte], siblings_text: &s [byte]) -> [fs_read(""), dir_read, dir_write, file_write] int {
+    var rc = 0 - 1;
+    match open_dir(fs, checkout) {
+        DirOpened::Failed(e) => {
+            rc = 0 - 1;
+        }
+        DirOpened::Ok(opened) => {
+            var d = opened;
+            borrow d as &dr in {
+                match dir_mkdir(dr, "forge", 493) {
+                    Done::Failed(e) => {
+                        rc = e;
+                    }
+                    Done::Ok(n) => {
+                        match dir_enter(dr, "forge") {
+                            DirOpened::Failed(e) => {
+                                rc = e;
+                            }
+                            DirOpened::Ok(made) => {
+                                var fd = made;
+                                borrow fd as &fr in {
+                                    rc = company_files.put_beneath(fr, "README.md", readme_text);
+                                    if rc == 0 {
+                                        rc = company_files.put_beneath(fr, "product.md", product_text);
+                                    }
+                                    if rc == 0 {
+                                        rc = company_files.put_beneath(fr, "siblings.tsv", siblings_text);
+                                    }
+                                    if rc == 0 {
+                                        rc = company_files.put_beneath(fr, "features.tsv", "");
+                                    }
+                                }
+                                dir_close(fd);
+                            }
+                        }
+                    }
+                }
+            }
+            dir_close(d);
+        }
+    }
+    return rc;
+}
+
+// ---- the verb -------------------------------------------------------------------------------------------------------------
+
+fn refused[&i](io: &!i Io, code: int) -> [io_write] int {
+    company_cmd.refuse(io, product_init.rule_name(code));
+    return 1;
+}
+
+// Rules 1 and 2 from the product's `cancho.toml` text `t` (empty when there is none) and its `.cancho-rev`: the pin and its source
+// appended to `pin` and `pin_source`, the lines to `lines` and `sources`. 0, or init-toml-invalid's code.
+fn own_rules[&h, &f, &c, &t](heap: &!h Heap, fs: &f Fs(""), checkout: &c [byte], t: &t [byte], pin: buffer.Buffer, pin_source: buffer.Buffer, lines: buffer.Buffer, sources: buffer.Buffer) -> [heap, fs_read(""), dir_read, file_read] (int, buffer.Buffer, buffer.Buffer, buffer.Buffer, buffer.Buffer) {
+    var code = 0;
+    var p = pin;
+    var ps = pin_source;
+    var l = lines;
+    var s = sources;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        let q = product_init.pin(t, out);
+        if q < 0 {
+            code = product_init.init_toml_invalid();
+        } else if q == 1 {
+            p = buffer.append(heap, p, t[out[0]..out[1]]);
+            ps = buffer.append(heap, ps, "cancho.toml");
+        } else {
+            let (rev, why) = company_files.read_artifact(heap, fs, checkout, ".cancho-rev");
+            borrow rev as &rb in {
+                let r = buffer.bytes(rb);
+                if why == 0 && product_init.rev_line(r, out) == 1 {
+                    p = buffer.append(heap, p, r[out[0]..out[1]]);
+                    ps = buffer.append(heap, ps, ".cancho-rev");
+                }
+            }
+            buffer.drop(heap, rev);
+        }
+        var has_pin = false;
+        borrow p as &pb in {
+            has_pin = len(buffer.bytes(pb)) > 0;
+        }
+        if code == 0 && has_pin {
+            l = tsv_line(heap, l, "cancho", "needs");
+            borrow ps as &sb in {
+                s = source_line(heap, s, "cancho", "needs", buffer.bytes(sb));
+            }
+        }
+        var at = 0;
+        var going = code == 0;
+        while going {
+            let r = product_init.next_dep(t, at, out);
+            if r < 0 {
+                code = product_init.init_toml_invalid();
+                going = false;
+            } else if r == 0 {
+                going = false;
+            } else {
+                let dep = t[out[0]..out[1]];
+                var on = false;
+                borrow l as &lb in {
+                    on = has(buffer.bytes(lb), dep);
+                }
+                if on == false {
+                    l = tsv_line(heap, l, dep, "needs");
+                    s = source_line(heap, s, dep, "needs", "cancho.toml");
+                }
+                at = out[2];
+            }
+        }
+    }
+    return (code, p, ps, l, s);
+}
+
+// Rules 3 and 4: every directory beneath `sibdir` (bytewise order) but the product and cancho-forge that builds or tests with
+// the product is `feeds`; then cancho-forge `beside` (unless the product is cancho-forge). A name already on a line keeps it.
+fn sibling_rules[&h, &f, &d, &n](heap: &!h Heap, fs: &f Fs(""), sibdir: &d [byte], name: &n [byte], lines: buffer.Buffer, sources: buffer.Buffer) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, buffer.Buffer) {
+    var l = lines;
+    var s = sources;
+    match open_dir(fs, sibdir) {
+        DirOpened::Failed(e) => {
+            l = l;
+        }
+        DirOpened::Ok(opened) => {
+            var d = opened;
+            borrow d as &dh in {
+                var listed = dirs.list(heap, dh, max_names());
+                borrow listed as &ln in {
+                    var i = 0;
+                    while i < dirs.count(ln) {
+                        let sib = dirs.name(ln, i);
+                        var on = false;
+                        borrow l as &lb in {
+                            on = has(buffer.bytes(lb), sib);
+                        }
+                        let skip = on || bytes.equal(sib, name) || bytes.equal(sib, "cancho-forge") || product_init.name_ok(sib) == false;
+                        if dirs.kind(ln, i) == dirs.kind_directory() && skip == false {
+                            let path = company_cmd.under(heap, sibdir, sib);
+                            borrow path as &pb in {
+                                let got = feeds_source(heap, fs, buffer.bytes(pb), name);
+                                borrow got as &gb in {
+                                    if len(buffer.bytes(gb)) > 0 {
+                                        l = tsv_line(heap, l, sib, "feeds");
+                                        var at_file = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), sib), ": ");
+                                        at_file = buffer.append(heap, at_file, buffer.bytes(gb));
+                                        borrow at_file as &wb in {
+                                            s = source_line(heap, s, sib, "feeds", buffer.bytes(wb));
+                                        }
+                                        buffer.drop(heap, at_file);
+                                    }
+                                }
+                                buffer.drop(heap, got);
+                            }
+                            buffer.drop(heap, path);
+                        }
+                        i = i + 1;
+                    }
+                }
+                dirs.drop(heap, listed);
+            }
+            dir_close(d);
+        }
+    }
+    var forge_on = false;
+    borrow l as &lb in {
+        forge_on = has(buffer.bytes(lb), "cancho-forge");
+    }
+    if bytes.equal(name, "cancho-forge") == false && forge_on == false {
+        l = tsv_line(heap, l, "cancho-forge", "beside");
+        s = source_line(heap, s, "cancho-forge", "beside", "rule 4 (Forge works beside every product)");
+    }
+    return (l, s);
+}
+
+pub fn init_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), dir_read, dir_write, file_read, file_write, io_write] int {
+    if arg_count(args) != 6 {
+        return 2;
+    }
+    let checkout = arg(args, 3);
+    let name = arg(args, 4);
+    let sibdir = arg(args, 5);
+    if journal_io.path_ok(fs, checkout) == false || journal_io.path_ok(fs, sibdir) == false {
+        company_cmd.refuse(io, task.rule_name(task.Rule::PathInvalid));
+        return 2;
+    }
+    if product_init.name_ok(name) == false {
+        return refused(io, product_init.init_name_invalid());
+    }
+    if is_dir(fs, checkout) == false {
+        return refused(io, product_init.init_checkout_missing());
+    }
+    if present_in(fs, checkout, "forge") {
+        return refused(io, product_init.init_folder_exists());
+    }
+    if is_dir(fs, sibdir) == false {
+        return refused(io, product_init.init_siblings_missing());
+    }
+    var code = 0;
+    var pin = buffer.empty(heap, 64);
+    var pin_source = buffer.empty(heap, 16);
+    var lines = buffer.empty(heap, 512);
+    var sources = buffer.empty(heap, 512);
+    let (toml, why) = company_files.read_artifact(heap, fs, checkout, "cancho.toml");
+    borrow toml as &tb in {
+        let t = buffer.bytes(tb);
+        if why != 0 && why != 1 || why == 0 && len(t) > product_init.max_file() {
+            code = product_init.init_toml_invalid();
+        } else {
+            var text = t;
+            if why != 0 {
+                text = t[0..0];
+            }
+            let (c, p, ps, l, s) = own_rules(heap, fs, checkout, text, pin, pin_source, lines, sources);
+            code = c;
+            pin = p;
+            pin_source = ps;
+            lines = l;
+            sources = s;
+        }
+    }
+    buffer.drop(heap, toml);
+    if code == 0 {
+        let (l, s) = sibling_rules(heap, fs, sibdir, name, lines, sources);
+        lines = l;
+        sources = s;
+        borrow lines as &lb in {
+            region g {
+                let out = alloc_slice[g](3, 0);
+                if product_siblings.find(buffer.bytes(lb), "", out) != 0 {
+                    code = product_init.init_siblings_invalid();
+                }
+            }
+        }
+    }
+    var status = 0;
+    if code != 0 {
+        status = refused(io, code);
+    } else {
+        let ci = ci_facts(heap, fs, checkout);
+        let rd = readme(heap, name);
+        var md = buffer.empty(heap, 1);
+        borrow ci as &cb in {
+            borrow pin as &pb in {
+                borrow pin_source as &psb in {
+                    borrow sources as &sb in {
+                        buffer.drop(heap, md);
+                        md = product_md(heap, name, buffer.bytes(pb), buffer.bytes(psb), buffer.bytes(cb), buffer.bytes(sb));
+                    }
+                }
+            }
+        }
+        var rc = 0;
+        borrow rd as &rb in {
+            borrow md as &mb in {
+                borrow lines as &lb in {
+                    rc = write_folder(fs, checkout, buffer.bytes(rb), buffer.bytes(mb), buffer.bytes(lb));
+                }
+            }
+        }
+        if rc == 17 {
+            status = refused(io, product_init.init_folder_exists());
+        } else if rc != 0 {
+            status = refused(io, product_init.init_write_failed());
+        } else {
+            borrow sources as &sb in {
+                buffer.write(io, sb);
+            }
+            company_cmd.line(io, "wrote ", checkout);
+        }
+        buffer.drop(heap, ci);
+        buffer.drop(heap, rd);
+        buffer.drop(heap, md);
+    }
+    buffer.drop(heap, pin);
+    buffer.drop(heap, pin_source);
+    buffer.drop(heap, lines);
+    buffer.drop(heap, sources);
+    return status;
+}

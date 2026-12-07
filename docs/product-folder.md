@@ -104,8 +104,9 @@ camera case's files in cancho-os are the ones the runs of sections 38 to 45 of t
 
 ## 6. Starting the folder in a repository: `forge product init`
 
-> Designed 2026-12-07, at the owner's word ("merge both, then init"). Nothing in this section is built or measured.
-> Its pass rule (section 6.5) is committed before the first run and is not bent after it.
+> Designed 2026-12-07, at the owner's word ("merge both, then init"). The program is *(built)* (same day, at the
+> owner's word "yes, build it"); points 1 and 2 of its pass rule are measured (section 6.6), point 1 failed. The drafting
+> question (6.3) and the batches (6.4) are not built.
 
 Three repositories have the folder, each written by a session and read by the owner: cancho-os, cancho-tools and
 cancho-jpeg. The always-on loop (`docs/always-on.md`) can only watch a repository that says what it is for, so the
@@ -142,14 +143,23 @@ order, each `<name> alpibrusl/<name> <relation> draft`:
 4. **`cancho-forge beside`** always, and rule 3 never makes cancho-forge `feeds` (Forge's tests name every product
    it has worked on; that is Forge using the product as a subject, which is what `beside` means).
 
+*(Added while building, before any measured run.)* A name gets one line: the first rule that gives it keeps it (if the compiler's
+own tests name a product, cancho stays `needs` and is not also `feeds`). `scripts/` and `tests/` are searched six
+directories deep, and no link is followed: not a top directory reached through one (`dirs.enter`, no link at any component;
+the gate's check found the first build following a sibling's `tests` that was a link outside it), not a directory a
+listing calls a link, not a file. A file over 1 MiB is passed over. The directory of the product itself, and anything not a
+repository name, are not siblings.
+
 What the rules cannot see is said, not guessed: a planned use with no code yet (cancho-jpeg's `cancho-os feeds`: the
 decoder is for the camera, and no line of cancho-os names it) is added by the owner in the pull request. The program
 writes into the pull request's body, for each line, the file that gave it.
 
 Refusals, each a rule tag tested in the gate: `init-folder-exists` (a `forge/` is there: the command never overwrites
 one; cancho-os, cancho-tools and cancho-jpeg refuse), `init-checkout-missing`, `init-name-invalid` (not a repository
-name), `init-siblings-missing` (no siblings directory), `init-toml-invalid` (a `cancho.toml` it cannot read, which
-says which line).
+name), `init-siblings-missing` (no siblings directory), `init-toml-invalid` (a `cancho.toml` it cannot read: not one
+quoted string after `cancho =` or `git =`, not a regular file, over 1 MiB), and, added while building,
+`init-siblings-invalid` (the lines made are not a `siblings.tsv`: over 32, say) and `init-write-failed` (the folder could
+not be made). `docs/architecture.md` has the table, each with the case that reaches it.
 
 ### 6.3 The draft of `product.md`
 
@@ -189,3 +199,33 @@ cancho-db, cancho-ssh, cancho-gpu. Cap 0.25 USD. Later batches only after batch 
 6. **The gate.** The program is cancho in `src/`, its tests in the gate, every refusal of 6.2 reached by one.
 
 Points 1, 2 and 6 decide whether the program is done; 3 to 5 whether batches go on.
+
+### 6.6 Reading of points 1, 2 and 6 (2026-12-07, the session's)
+
+Built: `src/product_init.cho` (pure: the word rule, the pin, the sibling dependencies, `.cancho-rev`, what CI runs; 9 unit
+tests) and `src/product_init_cmd.cho` (the verb), wired as `forge product init`; `scripts/check_product_init.sh` in the
+gate (32 checks: every rule, links not followed, every refusal and that it writes nothing). The forge binary's authority
+report is unchanged. Siblings: shallow clones of the 43 public `cancho*` repositories at 2026-12-07T11:58 (`run1/heads.txt`
+for the three compared); the program takes 2.8 s over all of them. Evidence: `spike/product-init/run1/`.
+
+1. **Siblings agree with the hand: FAIL**, on both products, as the rule was committed.
+   * cancho-tools: every confirmed line made, and **9 more**. Seven are dependents the hand-written file missed: cancho-fetch,
+     cancho-flow, cancho-ml, cancho-mqtt, cancho-stats and cancho-table each pin cancho-tools in `cancho.toml`
+     (`git = "https://github.com/alpibrusl/cancho-tools"`), and cancho-rl fetches it in `scripts/tools.sh`. Two are false:
+     cancho-dns names it in a docstring of `scripts/manifest.py` ("cancho-tools' pattern"), and cancho-ui as data in a page
+     test (`scripts/check-islands.js`, a rock of the landing page). Rule 3 counts a word in a script as use; a comment and
+     a test's data are talk.
+   * cancho-jpeg: `cancho-forge beside` made; **two** confirmed lines missing, `cancho-os feeds` (named in 6.5) and
+     `cancho needs`: the repository has no `cancho.toml` and no `.cancho-rev` yet, so its compiler pin is a plan too. 6.5
+     named one planned line and should have named both.
+2. **Never overwrites: pass.** cancho-os, cancho-tools and cancho-jpeg refuse `init-folder-exists`; `git status` (ignored
+   files included) is the same before and after.
+6. **The gate:** the new section passes, 32 checks. On this Mac 42 checks fail in four sections this change does not touch (`cancho vcs` publishing, spike R-2, the gate runner's hang timing, the audit mutants harness); the same sections are run on `main` to compare, and CI on the pull request is the reference.
+
+What it says. The derived half found more than the hand did: seven real dependents of cancho-tools that no session had
+listed, against two words that are talk. So the confirmed `siblings.tsv` of cancho-tools is the weaker file, not the
+program's. The board decided the same day: the seven are added to cancho-tools' file (cancho-tools PR 82), the two false lines
+are not. Two changes would make the rule agree, and either needs the board's word before a second run, with a new pass
+rule: count a word only outside comments (which needs a comment syntax a file kind, so `.py`, `.sh`, `.js`, `.cho`), or
+count `scripts/` only where a line clones, fetches or pins (`git clone`, `fetch`, `_REF`, `_REV`), as cancho-os and
+cancho-rl do. Points 3 to 5 wait for the drafting question, which is not built.

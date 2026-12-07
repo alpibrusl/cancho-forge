@@ -1,0 +1,180 @@
+edition 9;
+
+import std.bytes;
+import std.test;
+import forge.product_init;
+
+// Unit tests for src/product_init.cho (docs/product-folder.md section 6): the word rule, the compiler pin, the sibling
+// dependencies, `.cancho-rev`, the commands of a workflow, and every refusal's tag. Run with `cancho test`.
+
+fn test_the_codes_have_their_tags() -> [] int {
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_folder_exists()), "init-folder-exists"));
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_checkout_missing()), "init-checkout-missing"));
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_name_invalid()), "init-name-invalid"));
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_siblings_missing()), "init-siblings-missing"));
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_toml_invalid()), "init-toml-invalid"));
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_siblings_invalid()), "init-siblings-invalid"));
+    test.assert(bytes.equal(product_init.rule_name(product_init.init_write_failed()), "init-write-failed"));
+    test.assert(bytes.equal(product_init.rule_name(99), "unknown"));
+    return 0;
+}
+
+fn test_names() -> [] int {
+    test.assert(product_init.name_ok("cancho-tools"));
+    test.assert(product_init.name_ok("a"));
+    test.assert(product_init.name_ok("") == false);
+    test.assert(product_init.name_ok("Cancho") == false);
+    test.assert(product_init.name_ok("a/b") == false);
+    test.assert(product_init.name_ok("a_b") == false);
+    test.assert(product_init.name_ok("0123456789012345678901234567890123456789"));
+    test.assert(product_init.name_ok("01234567890123456789012345678901234567890") == false);
+    return 0;
+}
+
+fn test_a_word_is_named_with_nothing_of_a_name_beside_it() -> [] int {
+    test.assert(product_init.names("git clone https://github.com/alpibrusl/cancho-tools /tmp/x", "cancho-tools"));
+    test.assert(product_init.names("cancho-tools", "cancho-tools"));
+    test.assert(product_init.names("TOOLS_MCP=<cancho-tools>/build/mcp", "cancho-tools"));
+    test.assert(product_init.names("\"cancho-tools\"", "cancho-tools"));
+    // part of a longer name, either side
+    test.assert(product_init.names("cancho-tools-extra", "cancho-tools") == false);
+    test.assert(product_init.names("my-cancho-tools", "cancho-tools") == false);
+    test.assert(product_init.names("cancho-toolsX", "cancho-tools") == false);
+    test.assert(product_init.names("Xcancho-tools", "cancho-tools") == false);
+    test.assert(product_init.names("cancho-tool", "cancho-tools") == false);
+    // the second place it is found counts when the first does not
+    test.assert(product_init.names("cancho-tools-x and cancho-tools.", "cancho-tools"));
+    test.assert(product_init.names("anything", "") == false);
+    test.assert(product_init.names("", "cancho-tools") == false);
+    return 0;
+}
+
+fn pin_of[&t](t: &t [byte]) -> [] int {
+    var r = 0;
+    region g {
+        let out = alloc_slice[g](2, 0);
+        let q = product_init.pin(t, out);
+        r = q * 1000 + (out[1] - out[0]);
+    }
+    return r;
+}
+
+fn test_the_compiler_pin() -> [] int {
+    test.assert(pin_of("[package]\nname = \"cancho-tools\"\ncancho = \"0.1.1\"   # the compiler\n") == 1005);
+    test.assert(pin_of("cancho = \"f4ead824f33b291a0ad7620a34a0c1346a7abe4f\"\n") == 1040);
+    test.assert(pin_of("  cancho=\"abc\"") == 1003);
+    test.assert(pin_of("[package]\nname = \"x\"\n") == 0);
+    // only before a table other than [package]
+    test.assert(pin_of("[package]\nname = \"x\"\n[dependencies.tls]\ncancho = \"1\"\n") == 0);
+    // a key that only begins with `cancho` is another key
+    test.assert(pin_of("cancho_rev = \"1\"\ncancho = \"2\"\n") == 1001);
+    test.assert(pin_of("") == 0);
+    // not one quoted string: refused
+    test.assert(pin_of("cancho = 0.1.1\n") == 0 - 1000);
+    test.assert(pin_of("cancho = \"0.1.1\n") == 0 - 1000);
+    test.assert(pin_of("cancho = \"0.1\" junk\n") == 0 - 1000);
+    test.assert(pin_of("cancho = \"a\\\"b\"\n") == 0 - 1000);
+    test.assert(pin_of("name = \"x\"\n\0\n") == 0 - 1000);
+    return 0;
+}
+
+fn test_the_compiler_pin_with_a_short_answer_place_is_refused() -> [] int {
+    region g {
+        let out = alloc_slice[g](1, 0);
+        test.assert(product_init.pin("cancho = \"1\"\n", out) == 0 - 1);
+    }
+    return 0;
+}
+
+fn toml() -> [] &static [byte] {
+    return "[package]\ncancho = \"1\"\n[dependencies.tls]\ngit = \"https://github.com/alpibrusl/cancho\"\n[dependencies.a]\ngit = \"https://gitlab.com/alpibrusl/cancho-db\"\n[dependencies.b]\ngit = \"https://github.com/alpibrusl/cancho-db.git\"\n[dependencies.c]\ngit = \"https://github.com/someone/cancho-web\"\n[dependencies.d]\n  git = \"https://github.com/alpibrusl/cancho-pg/\"   # pinned\n[dependencies.e]\ngit = \"https://github.com/alpibrusl/Bad_Name\"\n";
+}
+
+fn test_the_sibling_dependencies_in_order() -> [] int {
+    let t = toml();
+    region g {
+        let out = alloc_slice[g](3, 0);
+        test.assert(product_init.next_dep(t, 0, out) == 1);
+        test.assert(bytes.equal(t[out[0]..out[1]], "cancho"));
+        test.assert(product_init.next_dep(t, out[2], out) == 1);
+        test.assert(bytes.equal(t[out[0]..out[1]], "cancho-db"));
+        test.assert(product_init.next_dep(t, out[2], out) == 1);
+        test.assert(bytes.equal(t[out[0]..out[1]], "cancho-pg"));
+        test.assert(product_init.next_dep(t, out[2], out) == 0);
+        test.assert(product_init.next_dep("git = https://github.com/alpibrusl/x\n", 0, out) == 0 - 1);
+        test.assert(product_init.next_dep(t, 0 - 1, out) == 0 - 1);
+    }
+    test.assert(product_init.depends_on(t, "cancho-db"));
+    test.assert(product_init.depends_on(t, "cancho-pg"));
+    test.assert(product_init.depends_on(t, "cancho-web") == false);
+    test.assert(product_init.depends_on(t, "cancho-d") == false);
+    test.assert(product_init.depends_on("no toml at all", "cancho") == false);
+    return 0;
+}
+
+fn rev_of[&t](t: &t [byte]) -> [] int {
+    var r = 0;
+    region g {
+        let out = alloc_slice[g](2, 0);
+        r = product_init.rev_line(t, out) * 100 + (out[1] - out[0]);
+    }
+    return r;
+}
+
+fn test_the_rev_file() -> [] int {
+    test.assert(rev_of("d44389e2badad0cff5cb3b25b027f01e296b5f38\n") == 140);
+    test.assert(rev_of("  abcdef1  \nmore\n") == 107);
+    test.assert(rev_of("abc\n") == 0);
+    test.assert(rev_of("abc def ghi\n") == 0);
+    test.assert(rev_of("") == 0);
+    return 0;
+}
+
+fn workflow() -> [] &static [byte] {
+    return "name: ci\non: push\njobs:\n  gate:\n    steps:\n      - uses: actions/checkout@v4\n      - run: sh scripts/gate.sh\n      - name: build\n        run: |\n          cancho build\n\n          cancho test\n      - name: last\n        run: echo done\n";
+}
+
+fn test_what_ci_runs() -> [] int {
+    let t = workflow();
+    region g {
+        let st = alloc_slice[g](4, 0);
+        st[1] = 0 - 1;
+        test.assert(product_init.next_run(t, st) == 1);
+        test.assert(bytes.equal(t[st[2]..st[3]], "sh scripts/gate.sh"));
+        test.assert(product_init.next_run(t, st) == 1);
+        test.assert(bytes.equal(t[st[2]..st[3]], "cancho build"));
+        test.assert(product_init.next_run(t, st) == 1);
+        test.assert(bytes.equal(t[st[2]..st[3]], "cancho test"));
+        test.assert(product_init.next_run(t, st) == 1);
+        test.assert(bytes.equal(t[st[2]..st[3]], "echo done"));
+        test.assert(product_init.next_run(t, st) == 0);
+        test.assert(product_init.next_run(t, st) == 0);
+        let short = alloc_slice[g](3, 0);
+        test.assert(product_init.next_run(t, short) == 0);
+    }
+    return 0;
+}
+
+fn test_no_text_traps() -> [] int {
+    // short, odd and unfinished texts: every answer is a value
+    region g {
+        let out = alloc_slice[g](3, 0);
+        let st = alloc_slice[g](4, 0);
+        test.assert(product_init.pin("cancho", out) == 0);
+        test.assert(product_init.pin("cancho =", out) == 0 - 1);
+        test.assert(product_init.pin("[", out) == 0);
+        test.assert(product_init.next_dep("git", 0, out) == 0);
+        test.assert(product_init.next_dep("git = \"https://github.com/alpibrusl/\"", 0, out) == 0);
+        test.assert(product_init.next_dep("git = \"https://github.com/alpibrusl/x.git\"", 0, out) == 1);
+        test.assert(product_init.next_dep("x", 5, out) == 0);
+        st[1] = 0 - 1;
+        test.assert(product_init.next_run("run:", st) == 0);
+        st[0] = 0;
+        st[1] = 0 - 1;
+        test.assert(product_init.next_run("- run:", st) == 0);
+        st[0] = 0;
+        st[1] = 0 - 1;
+        test.assert(product_init.next_run("- run: x", st) == 1);
+    }
+    return 0;
+}

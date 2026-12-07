@@ -1000,6 +1000,20 @@ The siblings of a product (`forge.product_siblings`, `src/product_siblings.cho`,
 | `sibling-unknown` | the sibling asked for is on no line: the product has no business in that repository, and no issue is opened there | `test_a_name_on_no_line_is_sibling_unknown`; script: "sibling-unknown" |
 | `sibling-issues-closed` | the sibling's line says `none`: no issue is opened there for this product's work | script: "sibling-issues-closed" |
 
+Starting the folder (`forge.product_init`, `src/product_init.cho`, pure; `forge product init <checkout> <name> <siblings-dir>`,
+`src/product_init_cmd.cho`; `docs/product-folder.md` section 6). Each refusal writes nothing; the command prints its tag, or
+`path-invalid`:
+
+| rule | meaning | Reached by (`tests/product_init_test.cho` for the tag; `scripts/check_product_init.sh` for the command) |
+|---|---|---|
+| `init-folder-exists` | the checkout has a `forge` of any kind (a directory, a file, a link), or one appeared before the folder was made: a folder is never overwritten | script: "init-folder-exists" (three cases) |
+| `init-checkout-missing` | the checkout is not a directory | script: "init-checkout-missing" |
+| `init-name-invalid` | the product's name is not a repository name (1 to 40 bytes of a-z, 0-9, `-`) | script: "init-name-invalid" |
+| `init-siblings-missing` | the siblings directory is not a directory | script: "init-siblings-missing" |
+| `init-toml-invalid` | the product's `cancho.toml` cannot be read (not a regular file, a link, over 1 MiB) or has a `cancho =` or `git =` line whose value is not one quoted string | `test_the_compiler_pin`, `test_the_sibling_dependencies_in_order`; script: "init-toml-invalid" (three cases) |
+| `init-siblings-invalid` | the lines the rules made are not a `siblings.tsv` (`siblings-invalid`'s rules: over 32 lines, say) | script: "init-siblings-invalid: over 32 lines" |
+| `init-write-failed` | the folder could not be made or a file of it written; what was made is left for the operator to see | script: "init-write-failed" |
+
 The contract and the roadmap may add rules; none ships without its row
 here and a test.
 
