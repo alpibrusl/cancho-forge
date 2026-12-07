@@ -504,3 +504,21 @@ Haiku, thinking off, 8,000 tokens at most, cap **0.10 USD**, asked once.
 
 6.8 point 1 (an intent names a merged pull request) is not asked again here: 6.12 showed why it fails on a repository whose
 next work is open issues, and that is a question for the pass rule of a batch, not of this run.
+
+### 6.14 Reading of 6.13 (2026-12-07, the session's)
+
+Run 5 (`spike/product-init/batch1/run5/`): cancho-code at the merge of #147, asked once, nothing cut off or refused.
+
+1. **The new issues are seen: pass.** Intents 2 to 4 are #151, #150 and #149, in that order, after #131 (the acceptance check
+   that refuses every unit); #148 (measuring the selection) is not among the five.
+2. **The purpose stays the code's: pass.** Two of the five purpose lines cite `repo.patch` pull requests (#121, #122, #127;
+   #128, #129, #141); one line is marked README only, against five in run 4.
+3. **No self-marks: pass,** 0.
+4. **The format holds and every fact has a source: pass,** 0 of 15 struck for form.
+5. **Inside the cap: pass,** 0.0313 USD of 0.10.
+6. **The owner's.** Two lines corrected by hand at the session's review, before the pull request: "What it is for" 3 said
+   the narrowing (#128, #129, #141) limits what a change *changes*; it limits what the model is *shown*, and now says so. And
+   "What it is for" 5 (the compiler pinned at a release, #117 to #119) was struck: upkeep, not what the product is for. The
+   evidence keeps the folder as corrected; `reply` and `draft.out` are the model's and the program's.
+
+6.8 point 1, not asked under 6.13, would pass here (two intents cite pull requests merged in the 30 days, #121 and #138).
