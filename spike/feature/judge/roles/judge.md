@@ -36,6 +36,11 @@ bodies are empty) and, in the checkout, `tests/syntax_example_test.cho`, a test 
 You never see a design, an issue or built code: the request is the only statement of what a function must answer. Where it is
 silent, test nothing there; where it allows two readings, test neither and list it.
 
+**One step a start (section 67).** `in/step.txt` names one step of the cut. Write the test of THAT step only
+(`set/proofs/<module>_proof<step>_test.cho`); read the other requests only for the earlier functions the step uses, and put in
+`judge/ref` only what that step and its test need. The test must hold at least 40 asserts for each function the step's request
+names on a line beginning `fn` or `pub fn`; fewer, and the step is not done, whatever your report says.
+
 Work, in this order:
 
 1. Read `set/cut.tsv` (a line a step: `step<TAB>needs<TAB>module`), every request, and every stub.
