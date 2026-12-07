@@ -77,6 +77,30 @@ A file Forge writes from the journal, once a week and when something needs the b
 
 Nothing in it is a model's account of itself: every line is a journal entry or a record of a program Forge ran.
 
+### 3.1 The product's own folder, and its progress page
+
+Each owned product has `forge/` (`product-folder.md`: `product.md`, `features/`, `siblings.tsv`), as cancho-os has since
+cancho-os PR 187. **Neither cancho-tools nor cancho-jpeg has one yet**: writing it is the first change of slices B and D, made by a
+person's hand like cancho-os's, since the folder holds the mission and the intents, which are the board's.
+
+Forge keeps one more file there, its own: `forge/progress.json`, written at the end of every pass that changed something, from
+the journal alone (the same rule as the report: no model's words in it). It holds what a visitor of the product can be shown:
+
+- the intents in the board's order, each with its state (`next`, `in-progress`, `landed`, `stuck`) and its changes;
+- every landed change: date, title, link to the pull request, and its evidence (gate green, held-out asserts, mutants killed,
+  the authority row unchanged or widened);
+- for cancho-jpeg, the conformance families of section 7.1, each with pictures decoded bit-exact out of pictures tried;
+- health: main's CI over the last thirty days, the pins, the open issues by age.
+
+The product's landing page draws it: a section "Built by Forge" with the intents as a progress track, the landed changes as a
+timeline, and for cancho-jpeg a grid of the families. cancho-tools' site is made by its own cancho program (`dev/site`, in its
+pages workflow), which then reads `forge/progress.json`; cancho-jpeg's page is new and made the same way. Forge's
+`docs/feature-board.html` (feature-pipeline section 37) is the start of the drawing. The file changes through a pull request
+like any other, and under section 6 it lands by policy: it is not a protected path.
+
+What the page does not show is the board's: money, the questions asked of the board, and anything that is stuck for a reason
+the board has not seen (decision D6).
+
 ## 4. What stays the board's
 
 - The **mission and intents** of each product (`intents.md`): what to build next is chosen by Forge only among the intents the board
@@ -116,6 +140,7 @@ Each slice: design in `docs/` first, a pass rule fixed before its measured run, 
 | A | **The judge as a stage**: one question to a model that did not write the request, which writes a second implementation (Python, a test oracle), the held-out test from it, and runs mutants of the request's rules | on the camera steps already built (sections 54 to 64): its tests pass on the built code and kill the wrong variants the session's judge used |
 | B | **`forge company tick`** with the correction and pin-bump routes, on cancho-tools, shadow landing | a week on cancho-tools with defects seeded as issues by the board: found, built, proved, a pull request each, within the budget, nothing outside the owned repository touched |
 | C | **The board report** from the journal (#147 controller) | every number of the week's report recomputed from the journal by a second program |
+| C2 | **The progress page**: `forge/progress.json` from the journal, and the landing page that draws it, on cancho-tools first | every number on the page recomputed from the journal by a second program; the page rebuilt on a pass that lands nothing changes nothing |
 | D | **A new product from a brief**: `forge product new` makes the product folder, and the board creates the repository (an outward act); then the feature route on the JPEG brief | the first milestone (section 7.1) decodes bit-exact against Pillow on its picture set |
 | E | **Incident and revert**: a red main bisected, reverted, corrected | on a red main the board causes on purpose in cancho-tools |
 | F | **Policy landing** on cancho-tools, after D4's count | the agreements counted in the report |
@@ -157,6 +182,7 @@ owner may change any of them, and a change is a decision recorded here.
 | D3 | 5 USD a week per product (about 20 a month), 0.50 USD per change; the ceiling of a measured run of a slice is set in its own rule |
 | D4 | 10 changes in a row where Forge and the board agree, none where Forge would merge and the board would not |
 | D5 | the operator's Mac, under `launchd`, until the loop has run a month |
+| D6 | *open*: whether the progress page shows money (the cost of each landed change, the month's spend). Proposed: no; the board report keeps it |
 
 As proposed:
 
