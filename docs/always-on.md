@@ -1,6 +1,6 @@
 # Always on: Forge owns two products and reports to the board
 
-> **Status: design, nothing built, nothing measured.** Written 2026-12-07 at the owner's word ("lets do both tools and jpeg, so one
+> **Status: design, nothing built, nothing measured; the board's decisions taken (section 9).** Written 2026-12-07 at the owner's word ("lets do both tools and jpeg, so one
 > maintains and evolves something that exists and the other starts a new repo"). What Forge does now is taken from `company.md`,
 > `autonomy.md`, `feature-pipeline.md` and `product-folder.md` on `main` at f84351d. If this document and the code disagree, the code
 > is right and this document is corrected in place.
@@ -146,6 +146,19 @@ are out.
 - A policy for code that reaches hardware (an Mmio bound, a write to a servo): never merged by policy; always the board's.
 
 ## 9. Decisions for the board
+
+**Taken 2026-12-07: the owner accepted D1 to D5 as proposed.** Where the proposal named no number, the session filled one in; the
+owner may change any of them, and a change is a decision recorded here.
+
+| | taken |
+|---|---|
+| D1 | yes: inside the policy a merge is not asked, for cancho-tools and the JPEG repository, after the shadow stage; epic #135's rule stands for every other repository |
+| D2 | the brief of section 7.1; the repository `alpibrusl/cancho-jpeg`, public, EUPL-1.2 like cancho-tools; the owner creates it (or tells the session to) |
+| D3 | 5 USD a week per product (about 20 a month), 0.50 USD per change; the ceiling of a measured run of a slice is set in its own rule |
+| D4 | 10 changes in a row where Forge and the board agree, none where Forge would merge and the board would not |
+| D5 | the operator's Mac, under `launchd`, until the loop has run a month |
+
+As proposed:
 
 - **D1** Merges inside the policy are not asked (section 4), changing epic #135's rule for these two repositories, after shadow
   landing (section 6).
