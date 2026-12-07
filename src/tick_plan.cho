@@ -1,0 +1,121 @@
+edition 9;
+module forge.tick_plan;
+
+import std.bytes;
+import std.json;
+import forge.gate_task;
+
+// What `forge company tick` reads of the operator file (docs/company.md section 36, cancho-forge docs/tick.md slice B1): the `sense` object,
+// `{"<repos id>": {"issues": "/abs/issues.json"}}`, the files the operator's timer wrote with what Forge cannot fetch, and the tick's own refusal
+// tag. Pure: no row.
+
+pub fn rule_not_configured() -> [] &static [byte] {
+    return "tick-not-configured";
+}
+
+// At most this many repositories are sensed in one tick.
+pub fn max_repos() -> [] int {
+    return 64;
+}
+
+// Is `v` an absolute path `gate_task.path_ok` takes, of at most 4096 bytes?
+fn absolute_ok[&v](v: &v [byte]) -> [] bool {
+    return len(v) >= 2 && len(v) <= 4096 && int_of(v[0]) == 47 && gate_task.path_ok(v);
+}
+
+// Why the `sense` of the operator file is refused, or "" when there is none or it is of the shape: an object of 1 to 64 entries, each key a
+// `repos` row's id written plain, each value an object of exactly `issues`, an absolute path.
+pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let all = json.get(src, tp, 0, "sense");
+    if all < 0 {
+        return "";
+    }
+    if json.is_object(tp, all) == false || json.count(tp, all) == 0 || json.count(tp, all) > max_repos() {
+        return "sense: not an object of 1 to 64 repository ids";
+    }
+    let repos = json.get(src, tp, 0, "repos");
+    let n = json.count(tp, all);
+    var k = all + 1;
+    var j = 0;
+    while j < n {
+        if json.string_plain(tp, k) == false || len(json.string_view(src, tp, k)) == 0 {
+            return "sense: a key is not a repository id written plain";
+        }
+        let id = json.string_view(src, tp, k);
+        if json.get(src, tp, all, id) != k + 1 {
+            return "sense: a repository id is named twice";
+        }
+        if repos < 0 || json.get(src, tp, repos, id) < 0 {
+            return "sense: a key is not a row of repos";
+        }
+        let v = k + 1;
+        if json.is_object(tp, v) == false || json.count(tp, v) != 1 {
+            return "sense: each entry is an object of exactly issues";
+        }
+        let node = json.get(src, tp, v, "issues");
+        if node < 0 || json.is_string(tp, node) == false || json.string_plain(tp, node) == false {
+            return "sense: each entry is an object of exactly issues";
+        }
+        if absolute_ok(json.string_view(src, tp, node)) == false {
+            return "sense.issues: not an absolute path";
+        }
+        k = json.skip(tp, v);
+        j = j + 1;
+    }
+    return "";
+}
+
+pub fn ok[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return len(reason(src, tp)) == 0;
+}
+
+// How many repositories `sense` names (0 when there is none); for a file `ok` took.
+pub fn count[&s, &t](src: &s [byte], tp: &t [int]) -> [] int {
+    let all = json.get(src, tp, 0, "sense");
+    if all < 0 {
+        return 0;
+    }
+    return json.count(tp, all);
+}
+
+// The tape node of the `i`-th key of `sense` (0-based), or -1; for a file `ok` took.
+fn key_node[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] int {
+    let all = json.get(src, tp, 0, "sense");
+    if all < 0 || i < 0 || i >= json.count(tp, all) {
+        return 0 - 1;
+    }
+    var k = all + 1;
+    var j = 0;
+    while j < i {
+        k = json.skip(tp, k + 1);
+        j = j + 1;
+    }
+    return k;
+}
+
+// The `i`-th repository id of `sense`, or an empty slice.
+pub fn repo_at[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] &s [byte] {
+    let k = key_node(src, tp, i);
+    if k < 0 {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, k);
+}
+
+// The `i`-th entry's issues file, or an empty slice.
+pub fn issues_at[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] &s [byte] {
+    let k = key_node(src, tp, i);
+    if k < 0 {
+        return src[0..0];
+    }
+    let node = json.get(src, tp, k + 1, "issues");
+    if node < 0 {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, node);
+}
+
+// Does the operator file name a `notify` object (the tick runs `notify` only then)?
+pub fn notifies[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return json.get(src, tp, 0, "notify") >= 0;
+}

@@ -150,6 +150,7 @@ edit touches is hygiene, not a boundary. (A symbolic link from outside pointing 
 | `analyst_tools`, `granted_tools`, `analysts`, `tool_timeout_ms` | the analyst's tools, section 13 | each analyst step |
 | `publish`, `commit_trailer` | `forge company publish` (section 15): `publish` is `{"<step id>": {"repo": "<allow-list key>", "checkout": "/abs", "files": {"project.cho": "<place in the checkout>"}}}` and `commit_trailer` one printable line (at most 200 bytes) added to the commit message, e.g. a `Co-Authored-By:` line. Form is checked here (`operator-invalid`); the values are checked again by the publish | `forge company publish` only |
 | `repos` | `{"<repository id>": {"kind", "checkout", "compiler_rev", "publish_allow", "max_patch_files", "max_patch_lines", optionally "slug", "branch", "pins", "publish_deny", "authority", "vcs" with "compiler"}}`: the repositories a `repo.change` step may work on (section 16). Form is checked here (`operator-invalid` with a `reason:`); the values are checked again by what uses them | each `repo.change` step |
+| `sense` | `{"<repos id>": {"issues": "/abs/file.json"}}`, 1 to 64 entries: the issues file the operator's timer writes for each repository, read by `forge company tick` (section 36). Each key a `repos` row, each value exactly `issues`, an absolute path; otherwise `operator-invalid` with a `reason:` beginning `sense` | `forge company tick` only |
 | `build_timeout_ms`, `gate_timeout_ms`, `check_timeout_ms` | deadlines in ms, 10000 to 86400000; defaults 3600000, 900000, 600000 | optional |
 | `attempts`, `agent_seconds`, `rounds`, `plan_seconds`, `jobs` | `forge build`'s trailing `attempts=N` ... `jobs=N`: the build tool's ceilings for every builder or writer step (`--attempts`, `--agent-seconds`, ... in its argument vector, carried in the worker request). Whole numbers (`json.fits_int`: not `30.0`, not `"30"`) held at parse time to the ranges `build_task.operator_checked` holds them to: attempts 1 to 20, agent_seconds 1 to 3600, rounds 1 to 10, plan_seconds 1 to 7200, jobs 1 to 64; defaults 4, 30, 3, 900, 4 (`step_run.build_spec`). Out of range or of the wrong type is `operator-invalid` with `reason: <key> is not a whole number from <low> to <high>` (the first wrong one, in this order). `agent_seconds` is the deadline of ONE agent call: a model whose calls take longer than it (statuslite run arm-a-1: Haiku 5.5 calls of 64 to 121 s against the fixed 30) cannot finish a unit | optional; one value for every build step of the run |
 
@@ -1450,3 +1451,46 @@ ones the change step's runner had (docs/authority-repo-change.txt, docs/authorit
 **Where the design and the code differ.** review-retry.md section 9.1 (a builder mode in which "leave it" is an accepted, empty result) is not built:
 `cancho-build` refuses an unchanged tree (`empty-change`), so such a retry `stands`. Section 9.2 (the retry's bundle fit) is not built: a retry
 refused `bundle-too-large` `stands` with that reason, as any other refusal.
+
+## 36. One pass for a timer: `forge company tick` (slice B1 of `docs/tick.md`)
+
+**Status: built and tested, no model, no network** (unit tests `tests/tick_plan_test.cho`; end to end `tests/conformance/company_tick.sh`,
+run by `scripts/gate.sh`, which reaches every refusal below). Added 2026-12-07, at the owner's word ("Take both, build B1"); the design is
+`docs/tick.md` (slice B of `docs/always-on.md`).
+
+```
+forge company tick <company-dir> <operator-file> [now=YYYY-MM-DD]
+```
+
+One pass of what `cancho-company/tick.sh` did with three calls, in one process:
+
+1. **intake** (section 30) of each issues file the operator file's `sense` names, in the file's order. The operator's timer writes them
+   (`gh issue list ... > file`): Forge has no network, and this verb does not add one;
+2. **run** (section 5);
+3. **notify** (section 34), only when the operator file has a `notify` object.
+
+Each part is the verb that exists, called with the same arguments, and takes and lets go of the company lock as that verb does. A part that
+refuses does not stop the next: an intake that fails leaves the run to work on what is admitted. A run stopped by a signal (exit 16) ends the
+tick before notify. After each part's own lines the tick prints `tick: intake <repo> exit N`, `tick: run exit N`, and `tick: notify exit N`
+or `tick: notify not configured`. Its last line is `tick: done intake <ok>/<n> run <N> notify <N|->`.
+
+**Exit**: the run's (section 5's table: 0, 10 at a human gate, and so on). A notify that fails does not change it.
+
+**Refusals**, before any part runs, nothing written:
+- `tick-not-configured`: the operator file has no `sense` object (exit 1);
+- `operator-invalid`, with a `reason:` line: the file is inside the company directory, cannot be read, is over 64 KiB or is not a JSON
+  object; or it is not of section 4's shape, `sense` included (exit 1);
+- `clock-invalid` (exit 1);
+- `path-invalid` and usage (exit 2).
+
+**Authority: unchanged.** It uses the rows of the three verbs it calls, which the forge binary held already (`docs/authority.txt` is the
+same).
+
+**Where the design and the code differ.**
+1. `docs/tick.md` B1 says one process "under the company lock". Each part takes the lock itself, as the verbs do. So a second tick
+   started during the first is refused part by part (the lock's own refusal), not as a whole.
+2. B1's summary line was to count filed, accepted, opened and held changes, and the spend. It prints each part's exit: those counts are in
+   the parts' own lines and in `forge company status`, and B4's shadow record will read them from the journal.
+3. Opening pull requests is not a part of the tick. It is the `repo.pr` step a flow carries (section 31a), run by `run` when the operator
+   file's `auto_pr` grants it.
+
