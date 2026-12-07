@@ -101,3 +101,91 @@ answers `draft <repo>` for each of its six siblings and `sibling-unknown` for a 
 `start.sh` makes a run directory from it whose roles are byte for byte Forge's own copy, and `forge feature next`
 reads it. In the gate: 6 unit tests (`tests/product_siblings_test.cho`) and 11 checks (`scripts/check_product.sh`). The
 camera case's files in cancho-os are the ones the runs of sections 38 to 45 of the feature pipeline used, moved.
+
+## 6. Starting the folder in a repository: `forge product init`
+
+> Designed 2026-12-07, at the owner's word ("merge both, then init"). Nothing in this section is built or measured.
+> Its pass rule (section 6.5) is committed before the first run and is not bent after it.
+
+Three repositories have the folder, each written by a session and read by the owner: cancho-os, cancho-tools and
+cancho-jpeg. The always-on loop (`docs/always-on.md`) can only watch a repository that says what it is for, so the
+folder is the price of entry, and writing it by hand for each of the 45 public `cancho*` repositories is a session's
+day. Most of it is not judgment. The command starts the folder; the owner still confirms it.
+
+### 6.1 What is derived, what is drafted, what is decided
+
+| Part | Made by | From |
+|---|---|---|
+| `README.md` | the program, the same text for every product | Forge's own copy |
+| `siblings.tsv` | the program, by the rules of 6.2 | the product's checkout and a directory of its siblings' checkouts |
+| the facts in `product.md`: compiler pin, what CI runs | the program | `cancho.toml` (`cancho = ...`) or `.cancho-rev`; the `run:` lines of `.github/workflows/*.yml`, each with its file |
+| `features.tsv` | the program, empty | |
+| the rest of `product.md`: what it is for, whom it serves, what it will not do, the intents in order | one question to a model (6.3), marked `Status: draft` | the product's `README.md`, `cancho.toml`, its open issues' titles |
+| the order of the intents, and `draft` → confirmed | the owner, in the pull request | |
+
+Forge acts on no product whose `product.md` says `draft`. A sibling line is never `open` from the program: every line
+it writes says `draft`, and only the owner widens it.
+
+### 6.2 The sibling rules
+
+`forge product init <checkout> <name> <siblings-dir>` reads `<siblings-dir>/<repo>/`, one checkout a sibling, made by
+the operator (shallow clones of the public repositories; Forge holds no token and opens no connection). Lines, in this
+order, each `<name> alpibrusl/<name> <relation> draft`:
+
+1. **`cancho needs`** when the product pins a compiler (`cancho.toml`'s `cancho = ...` or `.cancho-rev`).
+2. **`<dep> needs`** for each `[dependencies.<x>]` whose `git` is `https://github.com/alpibrusl/<dep>` (other than
+   `cancho` itself, already on line 1).
+3. **`<sib> feeds`** for each sibling that *builds or tests with* the product: its `cancho.toml` has a dependency on
+   the product's repository, or a file under its `.github/workflows/`, `scripts/` or `tests/`, or its `build.sh`,
+   names the product as a word (`<name>` bounded by anything but a letter, a digit or `-`). Documents, `README.md`,
+   `spike/` and `forge/` do not count: a mention there is talk, not use.
+4. **`cancho-forge beside`** always, and rule 3 never makes cancho-forge `feeds` (Forge's tests name every product
+   it has worked on; that is Forge using the product as a subject, which is what `beside` means).
+
+What the rules cannot see is said, not guessed: a planned use with no code yet (cancho-jpeg's `cancho-os feeds`: the
+decoder is for the camera, and no line of cancho-os names it) is added by the owner in the pull request. The program
+writes into the pull request's body, for each line, the file that gave it.
+
+Refusals, each a rule tag tested in the gate: `init-folder-exists` (a `forge/` is there: the command never overwrites
+one; cancho-os, cancho-tools and cancho-jpeg refuse), `init-checkout-missing`, `init-name-invalid` (not a repository
+name), `init-siblings-missing` (no siblings directory), `init-toml-invalid` (a `cancho.toml` it cannot read, which
+says which line).
+
+### 6.3 The draft of `product.md`
+
+One question (`spike/feature/agent-ask.sh`'s kind, the stage of section 26 with one answer), on Haiku, a start a
+product, `STAGE_BUDGET=0.05`. Handed: the product's `README.md`, `cancho.toml`, the titles of its open issues (fetched
+by the operator's script, which holds the `gh` login; the program does not), the rules of section 2 of this document,
+and the two confirmed `product.md` files (cancho-tools and cancho-jpeg) as the shape. Asked: the four parts and at most
+five intents, each naming the issue or the file it comes from, an intent with no source being struck. Private
+repositories are not asked about at all: only a public repository's files go to a model's provider, and the operator's
+list of repositories is the public ones (`gh repo list --visibility public`).
+
+### 6.4 The pull request, and batches
+
+The operator's script (`spike/product-init/run.sh`, a measuring tool like `spike/feature/start.sh`) runs the program
+and the question on a batch, and opens one pull request a repository on a branch `forge-folder` with the folder only,
+the body listing each sibling line's source. Merging is the owner's word, as for every change to `forge/`
+(rule 5 of section 2). A batch has a whole cap set before it starts; a product whose question would pass the cap is
+left out and listed, never half written.
+
+Batch 1, five public repositories pushed in the week of 2026-12-07 and without the folder: cancho-agent, cancho-code,
+cancho-db, cancho-ssh, cancho-gpu. Cap 0.25 USD. Later batches only after batch 1's reading.
+
+### 6.5 Pass rule (committed before any run)
+
+1. **Siblings agree with the hand.** Run on cancho-tools and cancho-jpeg as they were before their folders (a copy
+   without `forge/`), the program's `siblings.tsv` equals the file the owner confirmed (both merged 2026-12-07), as
+   sets of lines, with one difference named now: cancho-jpeg's `cancho-os feeds`, a planned use (6.2). Any other
+   missing line, or any extra one, fails the point, and the extra line is reported, not dropped.
+2. **Never overwrites.** On cancho-os, cancho-tools and cancho-jpeg as they are, the command refuses
+   `init-folder-exists` and the checkout is unchanged (`git status` clean).
+3. **Every fact has a source.** In each of batch 1's folders, every line of `siblings.tsv` and every fact in
+   `product.md` names the file it came from, and a scan for the private patterns of rule 3 of section 2 finds none.
+4. **The drafts are worth reading.** Of batch 1's five `product.md` drafts, the owner confirms at least three with no
+   change beyond reordering the intents or striking one. Fewer than three, and the drafting question is redesigned
+   before batch 2; the derived half may still go on.
+5. **Inside the cap.** Batch 1's questions together spend at most 0.25 USD, read from the stages' own accounts.
+6. **The gate.** The program is cancho in `src/`, its tests in the gate, every refusal of 6.2 reached by one.
+
+Points 1, 2 and 6 decide whether the program is done; 3 to 5 whether batches go on.
