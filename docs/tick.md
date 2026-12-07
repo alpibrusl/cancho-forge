@@ -65,9 +65,16 @@ nothing of it is filed. gateway has no `forge/` today, so it leaves the loop unt
   - `disagreed: board closed`, with the board's closing comment as the reason (read, never followed).
 - This is the count D4 waits for.
 
-Until slice A passes, there is no `audit` record (the judge's held-out test). So section 4's `require` holds every pull request as
-`merge-evidence-missing: audit`, and B4 always writes `would merge: no`. That is right: no agreement toward D4 can accrue without a
-judge, and slice F cannot start from B's week alone.
+Until slice A passes, there is no `audit` record (the judge's held-out test). So section 4's `require` holds every pull request, and
+B4 always writes `would merge: no`. That is right: no agreement toward D4 can accrue without a judge, and slice F cannot start from B's
+week alone.
+- *(Corrected 2026-12-07, in place: this said the tag would be `merge-evidence-missing: audit`. Section 4 asks for each item a record
+  against the pull request's head commit, and Forge has none for any item: GitHub makes the head when the pull request opens, and the qa,
+  review and authority records name a step's patch or its published commit. The first item in order is `gate`, so B4 writes
+  `would merge: no (merge-evidence-missing: gate)`. Built: cancho-forge `company.md` section 37, PR on branch `tick-b4`.)*
+- Built as designed otherwise, with two choices the design left open: the verdict is a journal record (`company.pr.verdict`) beside
+  `company.pr.opened`, and the board's outcome is read from the `prs` key of the repository's `sense` entry. D4 counts only agreements
+  on `yes`; a close of a `no` is recorded as agreed, but it is not an agreement on a merge.
 
 The pin-bump route (always-on.md table, `autonomy.md` section 5) is **left out of B**. cancho-tools' pins are behind nothing today,
 and a route with no case in the week measures nothing. It is designed and waits for a compiler release.
