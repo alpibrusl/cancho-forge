@@ -117,7 +117,7 @@ the board has not seen (decision D6).
 inside the policy is not asked. That is decision D1 below; until the board takes it, step 6 of section 2 opens the pull request and
 the board merges, as now.
 
-### 4.1 Forge's own repositories: cancho-code and cancho-forge (D7, proposed)
+### 4.1 Forge's own repositories: cancho-code and cancho-forge (D7, taken 2026-12-07)
 
 cancho-code is Forge's hands (`repo.patch` writes every change Forge lands); cancho-forge is Forge. Changing them is
 self-improvement, and the record says it already works by hand: of the `repo.patch` pull requests of the month to 2026-12-07
@@ -217,7 +217,7 @@ owner may change any of them, and a change is a decision recorded here.
 | D4 | 10 changes in a row where Forge and the board agree, none where Forge would merge and the board would not |
 | D5 | the operator's Mac, under `launchd`, until the loop has run a month |
 | D6 | *open*: whether the progress page shows money (the cost of each landed change, the month's spend). Proposed: no; the board report keeps it |
-| D7 | *proposed 2026-12-07, at the owner's word*: Forge on its own repositories, cancho-code then cancho-forge, under the four rules of section 4.1 (the board merges, the previous release judges, protected parts, in order) |
+| D7 | *taken 2026-12-07, as proposed*: Forge on its own repositories, cancho-code then cancho-forge, under the four rules of section 4.1 (the board merges, the previous release judges, protected parts, in order) |
 
 As proposed:
 
