@@ -435,3 +435,34 @@ one to keep; the question should say the program marks, not the model.
 What it says. Handing the code's evidence works where the evidence speaks of the product's own work (gpu, db, ssh). Where the
 merged work is a tool the README does not name at all (cancho-code's `repo.patch`), the model kept to the README and the open
 issues; the program cannot see that, only mark it.
+
+### 6.11 Following the merged work (designed 2026-12-07, at the owner's word "redraft cancho-code from its repo.patch work")
+
+What 6.10 found, in cancho-code's question: the merged pull requests were there, a flat list of 23 titles, 15 of them on
+`repo.patch`, under a README 82 commits behind that never names it; the model wrote the purpose from the README. And the
+question's own line ("a line only the README supports is marked so for the board") made the model mark lines itself. Two
+changes to the question (`spike/product-init/ask.sh`), none to the program:
+
+1. **The work, by area.** When the README is 10 or more code commits behind (the bound of 6.8), the question adds a block,
+   *the work of the last 30 days by area*: the merged titles grouped by their first word before `:` or a space (lower case,
+   `-` read as `.`, so `repo-patch` and `repo.patch selection` are `repo.patch`), each area with its count and numbers, the
+   areas of three or more only. And one rule: each such area is named in "What it is for", cited by its pull requests; the
+   README is then a source for what it still says, not for what the product is.
+2. **The program marks, not the model.** The line becomes: the program marks a line only the README supports; write the item
+   and its sources, nothing else (no note to the board, no mark of your own).
+
+The reading adds two counts to `run.sh`'s line: `for-merged`, kept items of "What it is for" citing a pull request merged in
+the 30 days; `self-marks`, kept items whose text before `(from` says `README only`, `board to confirm` or `for the board`.
+
+**Pass rule (committed before the run).** cancho-code alone, its head on the day, a fresh `forge-folder-code2` branch (cancho-code#146
+closed and replaced, not stacked). Haiku, thinking off, 8,000 tokens at most, cap **0.10 USD**.
+
+1. **The purpose is the code's.** At least one kept item of "What it is for" cites a merged `repo.patch` pull request.
+2. **Current,** as 6.8 point 1: a kept intent names a pull request merged in the 30 days.
+3. **No self-marks:** `self-marks` is 0.
+4. **The format holds and every fact has a source,** as 6.8 points 3 and 4 (at most 1 in 10 struck for form).
+5. **Inside the cap.**
+6. **The owner's,** as 6.5 point 4, in the replacement pull request.
+
+Points 1 to 5 are the program's reading, reported the day of the run. A FAIL is reported as a FAIL, and nothing is re-asked
+under this rule.
