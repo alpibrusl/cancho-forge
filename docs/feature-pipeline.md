@@ -2812,3 +2812,33 @@ test it adds must fail on the code before the change) on a seed of the three che
 Reported either way: the returns and to whom; the readings Specify chose; anything Vet reports as a fault of the issue.
 
 What a pass does not say: that the kernel's pictures pass on the board. That needs the module in cancho-os and a run there.
+
+## 64. Section 63's run: the correction, built at the first attempt *(run 2026-12-07; evidence `spike/feature/markers/run1`; the reading is the session's)*
+
+**The run passes all seven points of section 63's rule.**
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 one start, nothing relayed or changed; the request written by neither the session nor the judge | yes | one start of `stages.sh`; the request the builder got is Specify's (`cmp`) |
+| 2 `finished` within 2 returns | yes | 2 starts, 0 returns: Vet handed on at once |
+| 3 the set `valid` | yes | `valid: 1 steps` (with the judge's test in place) |
+| 4 a held-out test from the request alone | yes | 416 asserts in 9 functions (202 chosen, 200 from a fixed seed); passes on the judge's own implementation, fails on the old rule (6 of 9 functions) and on one that takes the first FF D9 (4 of 9) |
+| 5 `accepted` in one build run, the held-out test passed, the module's tests still pass | yes | `--kind bug`, accepted at the first attempt; the builder added `test_markers_zero_padding`, which fails on the old code as the kind demands; the module's 6 tests and the held-out test pass |
+| 6 the issue's four tests | yes | written by the session from the issue (`build/issuecheck/`): pass on the built module, fail on the old one |
+| 7 at most 0.50 USD | yes | Specify 0.017, Vet 0.043, builder 0.002: **0.062** |
+
+**What the stages did.** Specify read the issue, the module and its tests, and wrote one request of 4.4 KB. It states the
+order of checks, searches for the last FF D9 from `n - 2` down to index 2 (so the start marker's FF never counts), and
+gives six worked answers, among them the issue's four. It also checks each present test against the new rule: none is made
+wrong. Two readings are said as chosen: only the last FF D9 counts, and padding cannot hold an FF D9. Its role told it to leave
+no "## The test" part; it left a two-line one, saying what the judge may test. Vet worked each rule from the issue, found
+nothing of kinds 1 to 5, and noted that the module's head comment ("ends with FF D9") is stale after the change. The built code
+leaves that comment as it was: the request did not name it.
+
+**The judge's notes** (`build/judge-list.md`). Three of them:
+- The search starting at index 2 cannot be tested on its own: after `pic[1]` is judged D8, no FF D9 can begin at 0 or 1.
+- An FF D9 inside the padding becomes the last one: `FF D8 FF D9 00 FF D9 00 00` passes. That follows from the rule as written.
+- Slices of length 0 are not tested.
+
+**What it does not say:** that more of the kernel's pictures are counted whole on the board. That needs the module in
+cancho-os and a run there.
