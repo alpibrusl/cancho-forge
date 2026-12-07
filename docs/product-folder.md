@@ -366,6 +366,23 @@ fresh `forge-folder` branch each (the five pull requests of 6.7 are closed and r
 
 Points 1 to 3 are the program's reading and are reported the day of the run; 5 is the owner's.
 
+*(Added while building, 2026-12-07, before the run.)*
+
+* **The effects report** is gathered by `spike/product-init/authority.sh`, in this order, because the five repositories hold
+  their authority three different ways: the product's own check, if it has one (`tests/authority.sh`,
+  `scripts/check-authority.sh`), run with the pinned compiler; the reports it commits (`authority*.json`, `authority*.txt`,
+  outside `tests/`); and only failing both, `cancho authority` over each `[[bin]]`'s sources (or `src/*.cho` and
+  `vendor/*.cho`). The pinned compilers of cancho-db (`1506cec8`) and cancho-ssh (`e9cbde86`) were built for it from the
+  compiler's repository (stage 0 `a49ea779`, each reproducing itself). cancho-agent's cannot be gathered: its sources import a
+  module its own test script fetches, so its facts say so and no line may cite `authority`.
+* **`<facts>`** is two lines: `readme` tab `<commit>` tab `<date>` tab `<count>` (or `readme` tab `none`), and `authority` tab
+  `yes` or `no`; anything else is `draft-facts-invalid`. A source `` `authority` `` is struck when the report was not handed.
+* **The file names** are listed in the question by the script (`git ls-files`, at most 400), not by the program; a path is
+  still a source only when the program finds it a regular file of the checkout.
+* **The pull request quotes the effects report**, so the board can check a line that cites it.
+* **The five pull requests of 6.7 are closed** with a link to their replacements, which are on a new branch,
+  `forge-folder-code` (a branch is never force-pushed).
+
 ### 6.9 Keeping the documents current (a pointer; designed in `docs/always-on.md`, not here)
 
 6.8 only stops the draft trusting a stale README; it does not make the README current. That is maintenance, so it is the

@@ -3,7 +3,10 @@
 # spike/feature/agent-ask.sh: it writes the question and asks once through spike/r1/ask.cho's binary. It never edits the folder;
 # `forge product draft` puts the answer in.
 # Usage: ask.sh <checkout> <name> <out dir>
-#   <out dir>/issues.tsv  the open issues, `<number>` tab `<title>` a line (made by run.sh, which holds the gh login)
+#   <out dir>/issues.tsv     open issues and pull requests merged in 30 days, `<number>` tab `open|merged` tab `<title>` (run.sh)
+#   <out dir>/facts          the README's last commit and the code commits after it, and whether the effects were gathered (run.sh)
+#   <out dir>/authority.txt  the effects report (spike/product-init/authority.sh), empty when it could not be gathered
+# Section 6.8: the question puts the code's evidence (the effects, the merged pull requests, the files) before the README's word.
 # Writes <out dir>/question, reply, usage, cost.json. Exit 0: a reply; 1: not asked (the cap) or the ask failed.
 # From the environment (the operator's):
 #   ASK_BIN    the ask binary          KEY_FILE   a file holding the key (the path goes to ask; this script never reads it)
@@ -33,12 +36,23 @@ heading, nothing after END.
 Rules:
 - In the first three parts every line is one item beginning \`- \`. In the intents every line is one item beginning \`1. \`,
   \`2. \` and so on, at most five, the most important first. One line an item: do not wrap.
-- Every item ends with its sources: \`(from <source>, <source>)\`. A source is an open issue, written \`#<number>\`, from the
-  list of open issues below, or a file shown below, its path in backquotes (\`README.md\`, \`cancho.toml\`). Nothing else is a
-  source. A claim you cannot tie to an issue or to a file shown below is left out: an item without a source is struck.
-- Say what the files say. Do not invent users, plans or limits. "What it will not do" is what the files say it does not or
-  will not do; if they say nothing, leave the part empty.
-- Intents are work to do next: an open issue, or a gap the README itself names. Keep each to one sentence.
+- Every item ends with its sources, "(from <source>, <source>)", and nothing after the closing parenthesis. A source is:
+  * #<number>: an open issue or a merged pull request from the lists below;
+  * \`authority\` (in backquotes): the effects report below (what the programs can do, checked by the compiler);
+  * a file shown below, its path in backquotes: \`README.md\`, \`cancho.toml\`.
+  Nothing else is a source. A claim you cannot tie to one is left out: an item without a source is struck.
+  Right:  - Serves the 27B over HTTP (from #40, \`README.md\`)
+  Wrong:  - Serves the 27B over HTTP (from README.md)       (no backquotes: struck)
+  Wrong:  - Serves the 27B over HTTP (from \`README.md\`).    (something after the parenthesis)
+- THE CODE BEFORE THE README. What the code does now is in the merged pull requests and the effects report. The README may be
+  behind the code; how far is given below. When a merged pull request and the README differ, the pull request is right. Prefer
+  a pull request or the effects report as a source; a line only the README supports is marked so for the board.
+- "What it will not do" is a DECISION: something the product refuses by design (a capability it never holds, a protocol it
+  will not speak). It is never a gap: a line with "yet", "not been", "not built" or "so far" is struck there. Gaps are
+  intents. Its sources must be the effects report, an issue or pull request, or a document (a \`.md\` file). If there is no
+  decision, leave the part empty.
+- Intents are work to do next. Follow the work: the pull requests merged in the last 30 days show where the product is going,
+  the open issues what is asked. Keep each to one sentence.
 - Decisions, not design: point at the product's own documents, do not copy them.
 - Nothing private: no serial number, hardware address, key, token, personal name or home detail.
 
@@ -47,11 +61,20 @@ EOF
   sed -n '/^## 2\. What is in it/,/^## 3\./p' "$DOC" | sed '$d'
   printf '\nTwo product.md files the board confirmed, for the shape and the tone only (their headings differ from yours a little;\nuse yours):\n'
   for x in cancho-tools cancho-jpeg; do printf '\n=== EXAMPLE %s forge/product.md ===\n' "$x"; cat "$CONFIRMED/$x/forge/product.md"; done
-  printf '\n\nThe repository alpibrusl/%s. Its files you may name as sources:\n' "$name"
+  printf '\n\nThe repository alpibrusl/%s.\n' "$name"
+  printf '\n=== HOW FAR THE README IS BEHIND THE CODE ===\n'
+  awk -F '\t' '$1 == "readme" && $2 == "none" { print "There is no README." } $1 == "readme" && $2 != "none" { printf "README.md was last changed at %s on %s; %s commits after it touch code (outside docs/ and *.md, merges not counted).\n", $2, $3, $4 }' "$o/facts"
+  printf '\n=== PULL REQUESTS MERGED IN THE LAST 30 DAYS (number, merged, title): what the code does now ===\n'
+  awk -F '\t' '$2 == "merged"' "$o/issues.tsv" | head -80
+  printf '\n=== EFFECTS REPORT (cite as `authority`) ===\n'
+  if [ -s "$o/authority.txt" ]; then head -c 12000 "$o/authority.txt"; else echo "Could not be gathered: do not cite authority."; fi
+  printf '\n\n=== THE FILES OF THE REPOSITORY, by name (only README.md and cancho.toml are shown; name another only as a path you see here) ===\n'
+  git -C "$co" ls-files | grep -v '^forge/' | head -400
+  printf '\nIts files you may name as sources:\n'
   file "$co" README.md
   file "$co" cancho.toml
-  printf '\n=== OPEN ISSUES (number, tab, title) ===\n'
-  cat "$o/issues.tsv"
+  printf '\n=== OPEN ISSUES (number, open, title) ===\n'
+  awk -F '\t' '$2 == "open"' "$o/issues.tsv"
   printf '\nWrite the four parts now, then END.\n'
 } > "$o/question"
 bytes=$(wc -c < "$o/question" | tr -d ' ')

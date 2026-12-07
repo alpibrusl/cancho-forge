@@ -33,6 +33,10 @@ pub fn draft_write_failed() -> [] int {
     return 6;
 }
 
+pub fn draft_facts_invalid() -> [] int {
+    return 7;
+}
+
 pub fn rule_name(code: int) -> [] &static [byte] {
     if code == 1 {
         return "draft-folder-missing";
@@ -51,6 +55,9 @@ pub fn rule_name(code: int) -> [] &static [byte] {
     }
     if code == 6 {
         return "draft-write-failed";
+    }
+    if code == 7 {
+        return "draft-facts-invalid";
     }
     return "unknown";
 }
@@ -353,8 +360,8 @@ pub fn path_ok[&p](p: &p [byte]) -> [] bool {
 
 // ---- the operator's issues ------------------------------------------------------------------------------------------------
 
-// The number at the start of the issue line `l`, before its tab; -1 when the line is not `<number>` tab `<title>` (a title that is
-// not blank and has no control byte).
+// The number at the start of the line `l` of the list (section 6.8: an open issue, or a pull request merged in the last 30 days),
+// or -1 when the line is not `<number>` tab `open` or `merged` tab `<title>` (a title that is not blank and has no control byte).
 fn issue_number[&l](l: &l [byte]) -> [] int {
     var d = 0;
     var n = 0;
@@ -365,7 +372,16 @@ fn issue_number[&l](l: &l [byte]) -> [] int {
     if d == 0 || d >= len(l) || int_of(l[d]) != 9 {
         return 0 - 1;
     }
-    let title = l[d + 1..len(l)];
+    let rest = l[d + 1..len(l)];
+    var s = 0;
+    if bytes.starts_with(rest, "open\t") {
+        s = 5;
+    } else if bytes.starts_with(rest, "merged\t") {
+        s = 7;
+    } else {
+        return 0 - 1;
+    }
+    let title = rest[s..len(rest)];
     if blank(title) || has_control(title) || bytes.count_byte(title, 9) > 0 {
         return 0 - 1;
     }
@@ -469,4 +485,172 @@ pub fn placeholders[&m](md: &m [byte]) -> [] int {
         at = e + 1;
     }
     return n;
+}
+
+// ---- the facts of section 6.8 ---------------------------------------------------------------------------------------------
+
+// How many code commits behind the README must be before a line only it says is marked.
+pub fn readme_bound() -> [] int {
+    return 10;
+}
+
+fn lower_hex(c: int) -> [] bool {
+    return c >= 48 && c <= 57 || c >= 97 && c <= 102;
+}
+
+// The facts file the operator's script writes (section 6.8): two lines,
+//   `readme` tab `<commit>` tab `<YYYY-MM-DD>` tab `<code commits after it>`   (or `readme` tab `none`)
+//   `authority` tab `yes` | `no`
+// the last line feed optional. `out[0..2]` the commit, `out[2..4]` the date (both 0 when none), `out[4]` the count (-1 when there
+// is no README), `out[5]` 1 when the effects report was handed. 0, or -1 when the file is not that. `out` holds at least 6.
+pub fn facts[&t, &o](t: &t [byte], out: &!o [int]) -> [] int {
+    if len(out) < 6 {
+        return 0 - 1;
+    }
+    let e1 = line_end(t, 0);
+    let l1 = t[0..e1];
+    if e1 >= len(t) {
+        return 0 - 1;
+    }
+    let e2 = line_end(t, e1 + 1);
+    let l2 = t[e1 + 1..e2];
+    if e2 < len(t) && e2 + 1 != len(t) {
+        return 0 - 1;
+    }
+    if bytes.equal(l2, "authority\tyes") {
+        out[5] = 1;
+    } else if bytes.equal(l2, "authority\tno") {
+        out[5] = 0;
+    } else {
+        return 0 - 1;
+    }
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    out[4] = 0 - 1;
+    if bytes.equal(l1, "readme\tnone") {
+        return 0;
+    }
+    if bytes.starts_with(l1, "readme\t") == false {
+        return 0 - 1;
+    }
+    // the commit: 7 to 40 lower-case hexadecimal digits
+    var c = 7;
+    while c < len(l1) && lower_hex(int_of(l1[c])) {
+        c = c + 1;
+    }
+    if c - 7 < 7 || c - 7 > 40 || c >= len(l1) || int_of(l1[c]) != 9 {
+        return 0 - 1;
+    }
+    // the date: YYYY-MM-DD
+    let ds = c + 1;
+    if ds + 11 > len(l1) || int_of(l1[ds + 10]) != 9 {
+        return 0 - 1;
+    }
+    var k = 0;
+    while k < 10 {
+        let b = int_of(l1[ds + k]);
+        if k == 4 || k == 7 {
+            if b != 45 {
+                return 0 - 1;
+            }
+        } else if bytes.is_digit(b) == false {
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    // the count
+    var n = 0;
+    var d = ds + 11;
+    if d >= len(l1) || d + 7 < len(l1) {
+        return 0 - 1;
+    }
+    while d < len(l1) {
+        if bytes.is_digit(int_of(l1[d])) == false {
+            return 0 - 1;
+        }
+        n = n * 10 + bytes.digit_of(int_of(l1[d]));
+        d = d + 1;
+    }
+    out[0] = 7;
+    out[1] = c;
+    out[2] = ds;
+    out[3] = ds + 10;
+    out[4] = n;
+    return 0;
+}
+
+// Are the sources `s` (each one already found to be there) only documents: every one a path ending `.md`?
+pub fn only_documents[&s](s: &s [byte]) -> [] bool {
+    var any = false;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        var at = 0;
+        var going = true;
+        while going {
+            let kind = next_source(s, at, out);
+            if kind == 0 {
+                going = false;
+            } else if kind == 2 && bytes.ends_with(s[out[0]..out[1]], ".md") {
+                any = true;
+                at = out[2];
+            } else {
+                return false;
+            }
+        }
+    }
+    return any;
+}
+
+// May the sources `s` stand behind a refusal ("What it will not do", section 6.8): every one an issue or pull request, the effects
+// report (`` `authority` ``) or a document (a path ending `.md`)?
+pub fn refusal_sources[&s](s: &s [byte]) -> [] bool {
+    var any = false;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        var at = 0;
+        var going = true;
+        while going {
+            let kind = next_source(s, at, out);
+            if kind == 0 {
+                going = false;
+            } else if kind == 1 {
+                any = true;
+                at = out[2];
+            } else if kind == 2 && (bytes.ends_with(s[out[0]..out[1]], ".md") || bytes.equal(s[out[0]..out[1]], "authority")) {
+                any = true;
+                at = out[2];
+            } else {
+                return false;
+            }
+        }
+    }
+    return any;
+}
+
+fn letter(c: int) -> [] bool {
+    return c >= 97 && c <= 122 || c >= 65 && c <= 90;
+}
+
+// Is `w` (lower case) in `t` as words, any case, with no letter on either side?
+fn has_words[&t, &w](t: &t [byte], w: &w [byte]) -> [] bool {
+    let m = len(w);
+    var i = 0;
+    while i + m <= len(t) {
+        var k = 0;
+        while k < m && bytes.to_lower(int_of(t[i + k])) == int_of(w[k]) {
+            k = k + 1;
+        }
+        if k == m && (i == 0 || letter(int_of(t[i - 1])) == false) && (i + m == len(t) || letter(int_of(t[i + m])) == false) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Does the text `t` of an item say a gap, not a decision (section 6.8): `yet`, `not been`, `not built` or `so far`?
+pub fn gap_words[&t](t: &t [byte]) -> [] bool {
+    return has_words(t, "yet") || has_words(t, "not been") || has_words(t, "not built") || has_words(t, "so far");
 }

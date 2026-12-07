@@ -14,6 +14,7 @@ fn test_the_codes_have_their_tags() -> [] int {
     test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_issues_invalid()), "draft-issues-invalid"));
     test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_private()), "draft-private"));
     test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_write_failed()), "draft-write-failed"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_facts_invalid()), "draft-facts-invalid"));
     test.assert(bytes.equal(product_draft.rule_name(0), "unknown"));
     return 0;
 }
@@ -122,19 +123,81 @@ fn test_a_path_to_look_for() -> [] int {
 }
 
 fn test_the_list_of_issues() -> [] int {
-    let t = "9\tAgent evaluation\n59\tBulk and glob\n";
+    let t = "9\topen\tAgent evaluation\n59\tmerged\tBulk and glob\n";
     test.assert(product_draft.issues_ok(t));
     test.assert(product_draft.issues_ok(""));
-    test.assert(product_draft.issues_ok("9\tno line feed"));
+    test.assert(product_draft.issues_ok("9\topen\tno line feed"));
     test.assert(product_draft.has_issue(t, 59));
     test.assert(product_draft.has_issue(t, 9));
     test.assert(product_draft.has_issue(t, 5) == false);
     test.assert(product_draft.has_issue("", 1) == false);
     test.assert(product_draft.issues_ok("9 Agent\n") == false);
-    test.assert(product_draft.issues_ok("x\tAgent\n") == false);
-    test.assert(product_draft.issues_ok("9\t \n") == false);
-    test.assert(product_draft.issues_ok("9\ta\tb\n") == false);
-    test.assert(product_draft.issues_ok("9\ta\n\n") == false);
+    test.assert(product_draft.issues_ok("9\tAgent\n") == false);
+    test.assert(product_draft.issues_ok("9\tclosed\tAgent\n") == false);
+    test.assert(product_draft.issues_ok("x\topen\tAgent\n") == false);
+    test.assert(product_draft.issues_ok("9\topen\t \n") == false);
+    test.assert(product_draft.issues_ok("9\topen\ta\tb\n") == false);
+    test.assert(product_draft.issues_ok("9\topen\ta\n\n") == false);
+    return 0;
+}
+
+fn test_the_facts_file() -> [] int {
+    region g {
+        let out = alloc_slice[g](6, 0);
+        let t = "readme\t4ddbf7e\t2026-12-05\t28\nauthority\tyes\n";
+        test.assert(product_draft.facts(t, out) == 0);
+        test.assert(bytes.equal(t[out[0]..out[1]], "4ddbf7e"));
+        test.assert(bytes.equal(t[out[2]..out[3]], "2026-12-05"));
+        test.assert(out[4] == 28);
+        test.assert(out[5] == 1);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tno", out) == 0);
+        test.assert(out[4] == 0 - 1);
+        test.assert(out[5] == 0);
+        // what is not one
+        test.assert(product_draft.facts("", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\tnone\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tmaybe\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tyes\nmore\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4DDBF7E\t2026-12-05\t28\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7\t2026-12-05\t28\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026/12/05\t28\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\t\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\t2x\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\t123456789\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\nauthority\tyes\n", out) == 0 - 1);
+        let short = alloc_slice[g](5, 0);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tno\n", short) == 0 - 1);
+        test.assert(product_draft.readme_bound() == 10);
+    }
+    return 0;
+}
+
+fn test_which_sources_a_line_has() -> [] int {
+    test.assert(product_draft.only_documents("`README.md`"));
+    test.assert(product_draft.only_documents("`README.md`, `docs/a.md`"));
+    test.assert(product_draft.only_documents("`README.md`, #3") == false);
+    test.assert(product_draft.only_documents("`src/a.cho`") == false);
+    test.assert(product_draft.only_documents("`authority`") == false);
+    test.assert(product_draft.only_documents("") == false);
+    test.assert(product_draft.refusal_sources("`authority`"));
+    test.assert(product_draft.refusal_sources("#12, `README.md`"));
+    test.assert(product_draft.refusal_sources("`cancho.toml`") == false);
+    test.assert(product_draft.refusal_sources("`README.md`, `src/x.cho`") == false);
+    test.assert(product_draft.refusal_sources("") == false);
+    return 0;
+}
+
+fn test_a_gap_is_not_a_decision() -> [] int {
+    test.assert(product_draft.gap_words("No AG-UI endpoint yet"));
+    test.assert(product_draft.gap_words("It has not been reviewed"));
+    test.assert(product_draft.gap_words("The shadow run is Not Built"));
+    test.assert(product_draft.gap_words("Only verify.py reads them so far"));
+    test.assert(product_draft.gap_words("Yet another"));
+    test.assert(product_draft.gap_words("No passwords: publickey only") == false);
+    test.assert(product_draft.gap_words("No port forwarding and no SFTP") == false);
+    test.assert(product_draft.gap_words("Not a speed project; yetis aside") == false);
+    test.assert(product_draft.gap_words("so") == false);
+    test.assert(product_draft.gap_words("") == false);
     return 0;
 }
 
@@ -143,7 +206,7 @@ fn test_the_patterns_of_rule_3() -> [] int {
     test.assert(product_draft.private_at("DC:A6:32:01:02:03") == 0);
     test.assert(product_draft.private_at("dc:a6:32:xx:xx:xx") < 0);
     test.assert(product_draft.private_at("a time 12:30:45") < 0);
-    test.assert(product_draft.private_at("ff:dc:a6:32:01:02:03") < 0);
+    test.assert(product_draft.private_at("x:dc:a6:32:01:02:03") < 0);
     test.assert(product_draft.private_at("x -----BEGIN OPENSSH") == 2);
     test.assert(product_draft.private_at("sk-ant-api03") == 0);
     test.assert(product_draft.private_at("ghp_abc") == 0);
