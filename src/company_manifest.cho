@@ -13,7 +13,7 @@ import std.json;
 //   { "id", "mission",
 //     "model":  { "provider", "name" },
 //     "budget": { "input", "output", "cache_write", "cache_read", "max_cost", "price_table",
-//                 "rolling"?: { "days", "max_cost" }, "per_change"?: { "max_cost"?, "max_attempts"? } },
+//                 "rolling"?: { "days", "max_cost" | "max_cents" }, "per_change"?: { "max_cost"? | "max_cents"?, "max_attempts"? } },
 //     "human_gates": [name...], "roles": [role...],
 //     "repos": [ { "id", "kind": "library" | "program" | "service" } ... ]?,
 //     "intake": { "max_per_window"?, "max_open_per_repo"? }?,
@@ -711,20 +711,50 @@ fn intake_shape_code[&s, &t](src: &s [byte], tp: &t [int], intake: int) -> [] in
     return 0;
 }
 
-// `rolling` (`days` 1 to 3660 and `max_cost`, both required) and `per_change` (`max_cost` and `max_attempts` 1 to 1000, at least one): closed objects of
-// whole numbers (docs/company.md section 23).
+// `rolling` (`days` 1 to 3660, and one of `max_cost` in whole dollars or `max_cents` in whole cents) and `per_change` (at most one of `max_cost` and
+// `max_cents`, and `max_attempts` 1 to 1000, at least one key): closed objects of whole numbers (docs/company.md section 23).
+// The node of a cap's ceiling: `max_cost` or `max_cents`, -1 when there is neither or both.
+fn cost_node[&s, &t](src: &s [byte], tp: &t [int], obj: int) -> [] int {
+    let d = json.get(src, tp, obj, "max_cost");
+    let c = json.get(src, tp, obj, "max_cents");
+    if d >= 0 && c >= 0 {
+        return 0 - 1;
+    }
+    if d >= 0 {
+        return d;
+    }
+    return c;
+}
+
+// A cap's ceiling in cents (a manifest `caps_shape_code` took): `max_cents`, or `max_cost` times 100, held below 10^15; -1 when there is none.
+fn cap_cents[&s, &t](src: &s [byte], tp: &t [int], obj: int) -> [] int {
+    let c = json.get(src, tp, obj, "max_cents");
+    if c >= 0 {
+        return json.to_int(src, tp, c);
+    }
+    let d = json.get(src, tp, obj, "max_cost");
+    if d < 0 {
+        return 0 - 1;
+    }
+    let dollars = json.to_int(src, tp, d);
+    if dollars > 10000000000000 {
+        return 1000000000000000;
+    }
+    return dollars * 100;
+}
+
 fn caps_shape_code[&s, &t](src: &s [byte], tp: &t [int], budget: int) -> [] int {
     let rolling = json.get(src, tp, budget, "rolling");
     if rolling >= 0 {
         if !json.is_object(tp, rolling) {
             return 1;
         }
-        let rk = keys_code(src, tp, rolling, "days max_cost");
+        let rk = keys_code(src, tp, rolling, "days max_cost max_cents");
         if rk != 0 {
             return rk;
         }
         let days = json.get(src, tp, rolling, "days");
-        let cost = json.get(src, tp, rolling, "max_cost");
+        let cost = cost_node(src, tp, rolling);
         if days < 0 || cost < 0 || !is_count(src, tp, days) || !is_count(src, tp, cost) || json.to_int(src, tp, days) < 1 || json.to_int(src, tp, days) > 3660 {
             return 1;
         }
@@ -734,14 +764,14 @@ fn caps_shape_code[&s, &t](src: &s [byte], tp: &t [int], budget: int) -> [] int 
         if !json.is_object(tp, each) {
             return 1;
         }
-        let ek = keys_code(src, tp, each, "max_cost max_attempts");
+        let ek = keys_code(src, tp, each, "max_cost max_cents max_attempts");
         if ek != 0 {
             return ek;
         }
-        if json.count(tp, each) < 1 {
+        if json.count(tp, each) < 1 || json.get(src, tp, each, "max_cost") >= 0 && json.get(src, tp, each, "max_cents") >= 0 {
             return 1;
         }
-        let cost = json.get(src, tp, each, "max_cost");
+        let cost = cost_node(src, tp, each);
         let tries = json.get(src, tp, each, "max_attempts");
         if cost >= 0 && !is_count(src, tp, cost) {
             return 1;
@@ -1342,7 +1372,7 @@ pub fn parse[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] ManifestResult {
         let rolling = json.get(text, tp, budget, "rolling");
         if rolling >= 0 {
             rolling_days = json.to_int(text, tp, json.get(text, tp, rolling, "days"));
-            rolling_cost = json.to_int(text, tp, json.get(text, tp, rolling, "max_cost"));
+            rolling_cost = cap_cents(text, tp, rolling);
         }
         let intake = json.get(text, tp, 0, "intake");
         if intake >= 0 {
@@ -1356,8 +1386,8 @@ pub fn parse[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] ManifestResult {
             }
         }
         let each = json.get(text, tp, budget, "per_change");
-        if json.get(text, tp, each, "max_cost") >= 0 {
-            change_cost = json.to_int(text, tp, json.get(text, tp, each, "max_cost"));
+        if each >= 0 {
+            change_cost = cap_cents(text, tp, each);
         }
         if json.get(text, tp, each, "max_attempts") >= 0 {
             change_attempts = json.to_int(text, tp, json.get(text, tp, each, "max_attempts"));
@@ -1423,18 +1453,18 @@ pub fn budget_max_cost[&m](m: &m Manifest) -> [] int {
     return m.max_cost;
 }
 
-// The rolling cap (`budget.rolling`): the days of its window and its ceiling in whole dollars; both 0 for a manifest without one.
+// The rolling cap (`budget.rolling`): the days of its window and its ceiling in cents; both 0 for a manifest without one.
 pub fn budget_rolling_days[&m](m: &m Manifest) -> [] int {
     return m.rolling_days;
 }
 
-pub fn budget_rolling_cost[&m](m: &m Manifest) -> [] int {
+pub fn budget_rolling_cents[&m](m: &m Manifest) -> [] int {
     return m.rolling_cost;
 }
 
-// The per-change caps (`budget.per_change`): the cost one change's steps may reach, in whole dollars (-1 for none; 0 is a cap of nothing), and how many
+// The per-change caps (`budget.per_change`): the cost one change's steps may reach, in cents (-1 for none; 0 is a cap of nothing), and how many
 // times its model steps may be admitted (0 for none).
-pub fn budget_change_cost[&m](m: &m Manifest) -> [] int {
+pub fn budget_change_cents[&m](m: &m Manifest) -> [] int {
     return m.change_cost;
 }
 
