@@ -2962,3 +2962,33 @@ as in section 65 (`agent-cancho.sh`, the same prices), at most 0.04 USD a start,
 5. every test meets the floor.
 
 What it does not say: anything about a judge that writes a set in one start, which section 66 already showed.
+
+## 68. Section 67's run: Haiku a step does not pass *(run 2026-12-07; evidence `spike/feature/judge/run2`; the reading is the session's)*
+
+Fifteen starts, one a step, all done by the operator's check (the test file there, the floor met): 3,960 asserts in all.
+Spent 0.3815 USD of the 0.60 bound; three starts went 0.0004 to 0.0010 USD past their 0.04 (the bound is read between
+answers, as section 66 found for Mistral).
+
+| set | steps | tests | not compiling on the accepted code | mutants the session's tests kill | of those, the stage's kill |
+|---|---|---|---|---|---|
+| markers | 1 | 1 | 0 | 64 | 63 (98.4%) |
+| webcam2 | 8 | 8 | 5 | 501 | 146 (29.1%) |
+| webcam3 | 6 | 6 | 2 | 677 | 432 (63.8%) |
+
+Against the rule:
+1. ≥95% of the session's kills on every set: **fail** (webcam2, webcam3).
+2. a test for every step: pass.
+3. every test passes on the accepted code: **fail**. Seven of fifteen do not compile against it (`invalid` in
+   `baseline.tsv`): calls with the wrong reference mode, for instance `uvc_check.markers(p, 6)` and `uvc_pay.take(s, ...)`
+   given a slice of another mode than the function takes. A test that does not compile kills nothing, which is most of the
+   gap in point 1. *(Corrected in place of the session's first report to the owner, which said these tests "fail" on the
+   accepted code: they do not compile.)*
+4. inside the bound: pass, 0.3815 USD.
+5. the floor: pass, every test.
+
+**Neither the floor nor the model's report is the hand-on.** The operator's check counted asserts and never compiled the test;
+seven tests met a floor of 40 asserts a function and checked nothing. What would have caught it is cheap and needs no model:
+compile each test against the accepted code (or, for a judge that runs before the code, against the request's signatures) and
+send it back to the stage when it does not, which is a return of section 26. Slice A stays open. The next run, if the owner
+asks for one, has that check in Forge and a rule fixed before it; the judge in the session (sections 46 to 64) remains the
+judge of record.
