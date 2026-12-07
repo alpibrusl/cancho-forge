@@ -1,0 +1,189 @@
+edition 9;
+module forge.merge_policy;
+
+import std.buffer;
+import std.bytes;
+
+// `autonomy.md` section 4's merge policy as a function (docs/company.md section 37, slice B4 of docs/tick.md). Pure: no row.
+//
+// The facts are a string of nine letters, one per item in this order: the evidence of `require` (`gate`, `authority-ceiling`, `audit`,
+// `review`), then the conditions that hold whatever `require` says (`protected`, `size`, `budget`, `checks`, `head`). Each letter is `p`
+// (present: the record is there, or the condition holds), `a` (absent: no record, or the condition fails) or `u` (unread: Forge did not
+// read it). The first item that is not `p` decides; a fact not read never counts as met. All nine `p`: would merge.
+
+pub fn items() -> [] int {
+    return 9;
+}
+
+// The evidence items come first; the rest are conditions.
+pub fn evidence_items() -> [] int {
+    return 4;
+}
+
+pub fn item_name(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "gate";
+    }
+    if i == 1 {
+        return "authority-ceiling";
+    }
+    if i == 2 {
+        return "audit";
+    }
+    if i == 3 {
+        return "review";
+    }
+    if i == 4 {
+        return "protected";
+    }
+    if i == 5 {
+        return "size";
+    }
+    if i == 6 {
+        return "budget";
+    }
+    if i == 7 {
+        return "checks";
+    }
+    if i == 8 {
+        return "head";
+    }
+    return "";
+}
+
+pub fn rule_evidence_missing() -> [] &static [byte] {
+    return "merge-evidence-missing";
+}
+
+pub fn rule_protected_path() -> [] &static [byte] {
+    return "merge-protected-path";
+}
+
+pub fn rule_too_large() -> [] &static [byte] {
+    return "merge-too-large";
+}
+
+pub fn rule_budget() -> [] &static [byte] {
+    return "merge-budget";
+}
+
+pub fn rule_check_unavailable() -> [] &static [byte] {
+    return "merge-check-unavailable";
+}
+
+pub fn rule_head_moved() -> [] &static [byte] {
+    return "merge-head-moved";
+}
+
+// Are the facts of the shape: nine letters, each `p`, `a` or `u`?
+pub fn facts_ok[&f](facts: &f [byte]) -> [] bool {
+    if len(facts) != items() {
+        return false;
+    }
+    var i = 0;
+    while i < len(facts) {
+        let c = int_of(facts[i]);
+        if c != 112 && c != 97 && c != 117 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The index of the item that holds the merge, or -1 when all nine are present. Facts not of the shape hold at item 0.
+pub fn held_at[&f](facts: &f [byte]) -> [] int {
+    if facts_ok(facts) == false {
+        return 0;
+    }
+    var i = 0;
+    while i < items() {
+        if int_of(facts[i]) != 112 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Would the policy merge?
+pub fn would_merge[&f](facts: &f [byte]) -> [] bool {
+    return held_at(facts) < 0;
+}
+
+// The tag that holds the merge, or "" when it would merge.
+pub fn tag[&f](facts: &f [byte]) -> [] &static [byte] {
+    let i = held_at(facts);
+    if i < 0 {
+        return "";
+    }
+    if facts_ok(facts) == false || int_of(facts[i]) == 117 {
+        return rule_check_unavailable();
+    }
+    if i < evidence_items() {
+        return rule_evidence_missing();
+    }
+    if i == 4 {
+        return rule_protected_path();
+    }
+    if i == 5 {
+        return rule_too_large();
+    }
+    if i == 6 {
+        return rule_budget();
+    }
+    if i == 7 {
+        return rule_check_unavailable();
+    }
+    return rule_head_moved();
+}
+
+// The item a tag is said with (`merge-evidence-missing: gate`, `merge-check-unavailable: budget`), or "" when the tag says it alone.
+pub fn tag_item[&f](facts: &f [byte]) -> [] &static [byte] {
+    let i = held_at(facts);
+    if i < 0 {
+        return "";
+    }
+    if facts_ok(facts) == false || int_of(facts[i]) == 117 || i < evidence_items() {
+        return item_name(i);
+    }
+    return "";
+}
+
+// What B4 reads (docs/company.md section 37): no record of any evidence item names a pull request's head commit, so each is absent; the
+// conditions are not read.
+pub fn shadow_facts() -> [] &static [byte] {
+    return "aaaauuuuu";
+}
+
+// Is `word` one of the six tags?
+pub fn known_tag[&w](word: &w [byte]) -> [] bool {
+    return bytes.equal(word, rule_evidence_missing()) || bytes.equal(word, rule_protected_path()) || bytes.equal(word, rule_too_large()) || bytes.equal(word, rule_budget()) || bytes.equal(word, rule_check_unavailable()) || bytes.equal(word, rule_head_moved());
+}
+
+// The words after `would merge: no (` and before `)`: the tag, and its item when it is said with one (`merge-evidence-missing: gate`).
+pub fn held_text[&h, &f](heap: &!h Heap, facts: &f [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, 48), tag(facts));
+    if len(tag_item(facts)) > 0 {
+        out = buffer.append(heap, buffer.append(heap, out, ": "), tag_item(facts));
+    }
+    return out;
+}
+
+// Is `held` what `held_text` writes: a known tag, alone or with `: ` and an item name?
+pub fn held_ok[&w](held: &w [byte]) -> [] bool {
+    let at = bytes.find(held, ": ");
+    if at < 0 {
+        return known_tag(held);
+    }
+    let rest = held[at + 2..len(held)];
+    var named = false;
+    var i = 0;
+    while i < items() {
+        if bytes.equal(rest, item_name(i)) {
+            named = true;
+        }
+        i = i + 1;
+    }
+    return named && known_tag(held[0..at]);
+}

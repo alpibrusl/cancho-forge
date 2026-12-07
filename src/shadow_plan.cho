@@ -1,0 +1,102 @@
+edition 9;
+module forge.shadow_plan;
+
+import std.bytes;
+import std.json;
+
+// What `forge company tick` reads of a `prs` file (docs/company.md section 37, slice B4 of docs/tick.md): the operator's timer wrote it with
+// `gh pr list --state all --json url,state,comments`, an array of objects. Which pull requests the board merged or closed, the last comment of
+// one it closed, and whether the board agreed with the verdict. Pure: no row.
+
+// At most this many pull requests are read from one file.
+pub fn max_prs() -> [] int {
+    return 1000;
+}
+
+// At most this much of the board's closing comment is kept.
+pub fn max_reason() -> [] int {
+    return 1000;
+}
+
+// Is the parsed file of the shape: an array of at most `max_prs` objects, each with a plain `url` and a `state` string?
+pub fn ok[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    if json.is_array(tp, 0) == false || json.count(tp, 0) > max_prs() {
+        return false;
+    }
+    var k = 0;
+    while k < json.count(tp, 0) {
+        let it = json.at(tp, 0, k);
+        if json.is_object(tp, it) == false || json.string_plain(tp, json.get(src, tp, it, "url")) == false || json.string_plain(tp, json.get(src, tp, it, "state")) == false {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The node of the pull request at `url` in a file `ok` took, or -1.
+pub fn find[&s, &t, &u](src: &s [byte], tp: &t [int], url: &u [byte]) -> [] int {
+    var k = 0;
+    while k < json.count(tp, 0) {
+        let it = json.at(tp, 0, k);
+        if bytes.equal(json.string_view(src, tp, json.get(src, tp, it, "url")), url) {
+            return it;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// What the board did with the pull request at `url`: `merged`, `closed`, or "" when it is open, of another state or not in the file.
+pub fn board[&s, &t, &u](src: &s [byte], tp: &t [int], url: &u [byte]) -> [] &static [byte] {
+    let it = find(src, tp, url);
+    if it < 0 {
+        return "";
+    }
+    let state = json.string_view(src, tp, json.get(src, tp, it, "state"));
+    if bytes.equal(state, "MERGED") {
+        return "merged";
+    }
+    if bytes.equal(state, "CLOSED") {
+        return "closed";
+    }
+    return "";
+}
+
+// The node of the body of the last comment of the pull request at `url`, or -1 when it has no comment with a string `body`.
+pub fn last_comment[&s, &t, &u](src: &s [byte], tp: &t [int], url: &u [byte]) -> [] int {
+    let it = find(src, tp, url);
+    if it < 0 {
+        return 0 - 1;
+    }
+    let all = json.get(src, tp, it, "comments");
+    if all < 0 || json.is_array(tp, all) == false || json.count(tp, all) == 0 {
+        return 0 - 1;
+    }
+    let c = json.at(tp, all, json.count(tp, all) - 1);
+    if json.is_object(tp, c) == false {
+        return 0 - 1;
+    }
+    let body = json.get(src, tp, c, "body");
+    if body < 0 || json.is_string(tp, body) == false {
+        return 0 - 1;
+    }
+    return body;
+}
+
+// Did the board do what the verdict said? `yes` and merged, or `no` and closed.
+pub fn agreed[&w, &b](would: &w [byte], board_word: &b [byte]) -> [] bool {
+    return bytes.equal(would, "yes") && bytes.equal(board_word, "merged") || bytes.equal(would, "no") && bytes.equal(board_word, "closed");
+}
+
+// The first `n` bytes of `text` or fewer, never ending inside a UTF-8 sequence.
+pub fn cut[&a](text: &a [byte], n: int) -> [] &a [byte] {
+    if len(text) <= n {
+        return text;
+    }
+    var e = n;
+    while e > 0 && int_of(text[e]) >= 128 && int_of(text[e]) < 192 {
+        e = e - 1;
+    }
+    return text[0..e];
+}

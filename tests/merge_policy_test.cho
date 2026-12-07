@@ -1,0 +1,129 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.merge_policy;
+import forge.shadow_plan;
+
+// Unit tests for the shadow record (docs/company.md section 37, slice B4): `autonomy.md` section 4's policy as a function of nine facts, and what
+// `forge company tick` reads of a `prs` file. Run with `cancho test`.
+
+fn held_is[&h, &f, &w](heap: &!h Heap, facts: &f [byte], want: &w [byte]) -> [heap] bool {
+    let t = merge_policy.held_text(heap, facts);
+    var same = false;
+    borrow t as &tb in {
+        same = bytes.equal(buffer.bytes(tb), want) && merge_policy.held_ok(buffer.bytes(tb));
+    }
+    buffer.drop(heap, t);
+    return same;
+}
+
+fn test_all_present_would_merge[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(merge_policy.would_merge("ppppppppp"));
+    test.assert(merge_policy.held_at("ppppppppp") < 0);
+    test.assert(len(merge_policy.tag("ppppppppp")) == 0);
+    test.assert(held_is(heap, "ppppppppp", "") == false);
+    return 0;
+}
+
+fn test_the_first_not_present_decides[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(held_is(heap, "aaaauuuuu", "merge-evidence-missing: gate"));
+    test.assert(held_is(heap, "paaapppp", "merge-check-unavailable: gate"));
+    test.assert(held_is(heap, "pppapppp", "merge-check-unavailable: gate"));
+    test.assert(held_is(heap, "ppapppppp", "merge-evidence-missing: audit"));
+    test.assert(held_is(heap, "pppappppp", "merge-evidence-missing: review"));
+    test.assert(held_is(heap, "ppppapppp", "merge-protected-path"));
+    test.assert(held_is(heap, "pppppappp", "merge-too-large"));
+    test.assert(held_is(heap, "ppppppapp", "merge-budget"));
+    test.assert(held_is(heap, "pppppppap", "merge-check-unavailable"));
+    test.assert(held_is(heap, "ppppppppa", "merge-head-moved"));
+    test.assert(held_is(heap, "ppupppppp", "merge-check-unavailable: audit"));
+    test.assert(held_is(heap, "ppppppupp", "merge-check-unavailable: budget"));
+    test.assert(held_is(heap, "ppppppppu", "merge-check-unavailable: head"));
+    test.assert(merge_policy.would_merge("pppppppPp") == false);
+    test.assert(merge_policy.would_merge("pppppppp") == false);
+    return 0;
+}
+
+fn test_what_b4_reads_holds_at_the_gate[&h](heap: &!h Heap) -> [heap] int {
+    let f = merge_policy.shadow_facts();
+    test.assert(merge_policy.facts_ok(f));
+    test.assert(merge_policy.would_merge(f) == false);
+    test.assert(held_is(heap, f, "merge-evidence-missing: gate"));
+    return 0;
+}
+
+fn test_held_ok_takes_only_what_held_text_writes() -> [] int {
+    test.assert(merge_policy.held_ok("merge-budget"));
+    test.assert(merge_policy.held_ok("merge-evidence-missing: authority-ceiling"));
+    test.assert(merge_policy.held_ok("merge-evidence-missing: nothing") == false);
+    test.assert(merge_policy.held_ok("merge-nothing") == false);
+    test.assert(merge_policy.held_ok("") == false);
+    test.assert(merge_policy.known_tag("merge-head-moved"));
+    test.assert(bytes.equal(merge_policy.item_name(8), "head"));
+    test.assert(len(merge_policy.item_name(9)) == 0);
+    return 0;
+}
+
+fn with_prs[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    test.assert(parsed);
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        test.assert(shadow_plan.ok(text, tp));
+        test.assert(bytes.equal(shadow_plan.board(text, tp, "https://github.com/o/r/pull/1"), "merged"));
+        test.assert(bytes.equal(shadow_plan.board(text, tp, "https://github.com/o/r/pull/2"), "closed"));
+        test.assert(len(shadow_plan.board(text, tp, "https://github.com/o/r/pull/3")) == 0);
+        test.assert(len(shadow_plan.board(text, tp, "https://github.com/o/r/pull/9")) == 0);
+        test.assert(shadow_plan.last_comment(text, tp, "https://github.com/o/r/pull/1") < 0);
+        let c = shadow_plan.last_comment(text, tp, "https://github.com/o/r/pull/2");
+        test.assert(c >= 0 && bytes.equal(json.string_view(text, tp, c), "second"));
+    }
+    unbox_slice(heap, tape);
+    return 0;
+}
+
+fn test_the_board_is_read_by_url[&h](heap: &!h Heap) -> [heap] int {
+    return with_prs(heap, "[{\"url\":\"https://github.com/o/r/pull/1\",\"state\":\"MERGED\",\"comments\":[]},{\"url\":\"https://github.com/o/r/pull/2\",\"state\":\"CLOSED\",\"comments\":[{\"body\":\"first\"},{\"body\":\"second\"}]},{\"url\":\"https://github.com/o/r/pull/3\",\"state\":\"OPEN\"}]");
+}
+
+fn ok_is[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] bool {
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var good = false;
+    borrow mut tape as &!tw in {
+        if json.parse(text, contents(tw)) > 0 {
+            good = shadow_plan.ok(text, contents(tw));
+        }
+    }
+    unbox_slice(heap, tape);
+    return good;
+}
+
+fn test_a_file_of_another_shape_is_not_ok[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(ok_is(heap, "[]"));
+    test.assert(ok_is(heap, "{}") == false);
+    test.assert(ok_is(heap, "[1]") == false);
+    test.assert(ok_is(heap, "[{\"state\":\"OPEN\"}]") == false);
+    test.assert(ok_is(heap, "[{\"url\":\"u\",\"state\":7}]") == false);
+    test.assert(ok_is(heap, "[{\"url\":\"u\\u0041\",\"state\":\"OPEN\"}]") == false);
+    return 0;
+}
+
+fn test_agreement_and_cut() -> [] int {
+    test.assert(shadow_plan.agreed("yes", "merged"));
+    test.assert(shadow_plan.agreed("no", "closed"));
+    test.assert(shadow_plan.agreed("no", "merged") == false);
+    test.assert(shadow_plan.agreed("yes", "closed") == false);
+    test.assert(shadow_plan.agreed("no", "") == false);
+    test.assert(bytes.equal(shadow_plan.cut("abc", 5), "abc"));
+    test.assert(bytes.equal(shadow_plan.cut("abcdef", 3), "abc"));
+    test.assert(bytes.equal(shadow_plan.cut("aéb", 2), "a"));
+    test.assert(shadow_plan.max_reason() == 1000);
+    return 0;
+}

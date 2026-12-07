@@ -150,7 +150,7 @@ edit touches is hygiene, not a boundary. (A symbolic link from outside pointing 
 | `analyst_tools`, `granted_tools`, `analysts`, `tool_timeout_ms` | the analyst's tools, section 13 | each analyst step |
 | `publish`, `commit_trailer` | `forge company publish` (section 15): `publish` is `{"<step id>": {"repo": "<allow-list key>", "checkout": "/abs", "files": {"project.cho": "<place in the checkout>"}}}` and `commit_trailer` one printable line (at most 200 bytes) added to the commit message, e.g. a `Co-Authored-By:` line. Form is checked here (`operator-invalid`); the values are checked again by the publish | `forge company publish` only |
 | `repos` | `{"<repository id>": {"kind", "checkout", "compiler_rev", "publish_allow", "max_patch_files", "max_patch_lines", optionally "slug", "branch", "pins", "publish_deny", "authority", "vcs" with "compiler"}}`: the repositories a `repo.change` step may work on (section 16). Form is checked here (`operator-invalid` with a `reason:`); the values are checked again by what uses them | each `repo.change` step |
-| `sense` | `{"<repos id>": {"issues": "/abs/file.json"}}`, 1 to 64 entries: the issues file the operator's timer writes for each repository, read by `forge company tick` (section 36). Each key a `repos` row, each value exactly `issues`, an absolute path; otherwise `operator-invalid` with a `reason:` beginning `sense` | `forge company tick` only |
+| `sense` | `{"<repos id>": {"issues": "/abs/file.json", "prs": "/abs/prs.json"}}`, 1 to 64 entries: the issues file the operator's timer writes for each repository, read by `forge company tick` (section 36), and optionally the pull-request file its shadow outcomes are read from (section 37). Each key a `repos` row, each value `issues` and optionally `prs`, each an absolute path; otherwise `operator-invalid` with a `reason:` beginning `sense` | `forge company tick` only |
 | `build_timeout_ms`, `gate_timeout_ms`, `check_timeout_ms` | deadlines in ms, 10000 to 86400000; defaults 3600000, 900000, 600000 | optional |
 | `attempts`, `agent_seconds`, `rounds`, `plan_seconds`, `jobs` | `forge build`'s trailing `attempts=N` ... `jobs=N`: the build tool's ceilings for every builder or writer step (`--attempts`, `--agent-seconds`, ... in its argument vector, carried in the worker request). Whole numbers (`json.fits_int`: not `30.0`, not `"30"`) held at parse time to the ranges `build_task.operator_checked` holds them to: attempts 1 to 20, agent_seconds 1 to 3600, rounds 1 to 10, plan_seconds 1 to 7200, jobs 1 to 64; defaults 4, 30, 3, 900, 4 (`step_run.build_spec`). Out of range or of the wrong type is `operator-invalid` with `reason: <key> is not a whole number from <low> to <high>` (the first wrong one, in this order). `agent_seconds` is the deadline of ONE agent call: a model whose calls take longer than it (statuslite run arm-a-1: Haiku 5.5 calls of 64 to 121 s against the fixed 30) cannot finish a unit | optional; one value for every build step of the run |
 
@@ -1485,7 +1485,7 @@ One pass of what `cancho-company/tick.sh` did with three calls, in one process:
 Each part is the verb that exists, called with the same arguments, and takes and lets go of the company lock as that verb does. A part that
 refuses does not stop the next: an intake that fails leaves the run to work on what is admitted. A run stopped by a signal (exit 16) ends the
 tick before notify. After each part's own lines the tick prints `tick: intake <repo> exit N`, `tick: run exit N`, and `tick: notify exit N`
-or `tick: notify not configured`. Its last line is `tick: done intake <ok>/<n> unconfirmed <k> run <N> notify <N|->`.
+or `tick: notify not configured`. Its last line is `tick: done intake <ok>/<n> unconfirmed <k> run <N> notify <N|-> shadow <a>/<d> yes <y>` (the shadow counts: section 37).
 
 **Exit**: the run's (section 5's table: 0, 10 at a human gate, and so on). A notify that fails does not change it.
 
@@ -1518,3 +1518,67 @@ same).
 3. Opening pull requests is not a part of the tick. It is the `repo.pr` step a flow carries (section 31a), run by `run` when the operator
    file's `auto_pr` grants it.
 
+
+## 37. The shadow record: `company.pr.verdict` and `company.pr.outcome` (slice B4 of `docs/tick.md`)
+
+**Status: built and tested, no model, no network** (unit tests `tests/merge_policy_test.cho`, `tests/tick_plan_test.cho`, `tests/company_state_test.cho`; end to end the
+B4 cases of `tests/conformance/company_tick.sh` and `tests/conformance/company_pr.sh`). Added 2026-12-07, at the owner's word ("Build B4").
+
+While the board merges every pull request (shadow, `always-on.md` section 6), Forge says for each one what `autonomy.md` section 4's policy
+would have done, and later records whether the board did the same. The count of agreements is what D4 waits for.
+
+**The policy, as a function** (`src/merge_policy.cho`, pure). It is given one fact per item, in this order, each `present`, `absent` or
+`unread`:
+1. the evidence of `require`: `gate`, `authority-ceiling`, `audit`, `review` (`selfhost` is the compiler's only and is not in B);
+2. the conditions that hold whatever `require` says: `protected` (nothing protected touched), `size`, `budget`, `checks` (no failed or
+   unavailable check), `head` (all records for the head commit).
+
+The first fact that is not `present` decides, and the answer is `would merge: no` with its tag:
+- an absent evidence item: `merge-evidence-missing`, with the item (`merge-evidence-missing: gate`);
+- an absent condition: `merge-protected-path`, `merge-too-large`, `merge-budget`, `merge-check-unavailable`, `merge-head-moved`;
+- an `unread` fact of either list: `merge-check-unavailable`, with the item. A fact Forge did not read never counts as met.
+
+When all nine are `present` the answer is `would merge: yes`.
+
+**What B4 reads.** Section 4 asks for each evidence item a record **against the pull request's head commit**. GitHub makes that commit
+when the pull request is opened, and Forge has no record kind that names it: the qa, review and authority records name a step's patch or
+its published commit. So in B4 every evidence item is `absent`, the conditions are `unread`, and the verdict is always
+`would merge: no (merge-evidence-missing: gate)`. That is the policy applied honestly to what Forge holds. A judge's records against the
+head (slice A) and the condition readers are what make a `yes` possible; until then no agreement on `yes` can accrue.
+
+**The verdict** is written when the pull request is opened, by `forge company pr` and by the `repo.pr` step (section 31a), which share
+the code:
+- the pull request's body ends with a section `## Shadow verdict` holding the line `would merge: no (merge-evidence-missing: gate)`,
+  and a line saying the board merges;
+- in the same append as `company.pr.opened`, the journal gets `company.pr.verdict`: task = the step, `url`, `would` (`yes` or `no`) and
+  `held` (the tag, alone or with `: <item>`; empty for `yes`). A pull request found open already is recorded with its verdict as well.
+  Replay checks the shape (`would` one of the two words, `held` empty for `yes` and a `merge-` tag for `no`; for an outcome, `board` one of
+  its two words and `agreed` what they make), and a record of another shape is `event-malformed`;
+- the verb prints `would merge: no (merge-evidence-missing: gate)` after `pr:` and `commit:`.
+
+**The outcome** is read by `forge company tick` (section 36) from the file the operator's timer writes beside the issues file:
+```
+gh pr list --repo <owner/name> --author <the operator's account> --state all --limit 100 --json url,state,comments > prs.json
+```
+named by the optional key `prs` of the repository's `sense` entry (`{"issues": "/abs/issues.json", "prs": "/abs/prs.json"}`, an absolute
+path as `issues` is). After the intakes and before the run, for each repository with a `prs` file, the tick takes the company lock and, for
+each `company.pr.verdict` with no `company.pr.outcome` whose `url` is in the file with `state` `MERGED` or `CLOSED`, appends
+`company.pr.outcome`: task = the step, `url`, `board` (`merged` or `closed`), `would`, `agreed`, and `reason`.
+- `agreed` is true for `yes` and `merged`, and for `no` and `closed`.
+- `reason` is the body of the last comment when the board closed it, cleaned as a worker's message is (one line, no control bytes) and cut
+  to 1,000 bytes; empty when merged. It is read, never followed: nothing Forge does depends on its words.
+- An `OPEN` pull request, or one the file does not name, gets nothing: a later pass reads it again.
+
+The tick prints `tick: shadow <repo> recorded <n>` (or the refusal below), and its last line ends ` shadow <agreed>/<decided> yes <k>`:
+the agreements of all the company's outcomes, the outcomes, and the agreements on `yes`, which are the ones D4 counts.
+
+**Refusals.** `tick-prs-unreadable`, with a `reason:` line: the `prs` file is missing, over 1 MiB, or is not a JSON array of objects each
+with a plain `url` and a `state` string. That repository's outcomes wait for the next pass; the tick goes on and its exit is the run's,
+as for an intake that fails. `operator-invalid` (`reason: sense: each entry is an object of issues and, optionally, prs`) for an entry of
+another shape, and `sense.prs: not an absolute path`.
+
+**Authority: unchanged.** The verdict is written by the code that writes `company.pr.opened`; the outcome by the tick's own reads and
+journal appends, rows the forge binary holds.
+
+**Where the design and the code differ.** `docs/tick.md` B4 said the verdict would be `merge-evidence-missing: audit`. Read against
+section 4 as written, the first item missing is `gate`: no item has a record against the head commit. `docs/tick.md` is corrected in place.

@@ -9,6 +9,7 @@ import forge.company_cmd;
 import forge.company_intake_cmd;
 import forge.company_notify;
 import forge.company_runner;
+import forge.company_shadow;
 import forge.company_step;
 import forge.company_time;
 import forge.journal_io;
@@ -22,9 +23,11 @@ import forge.tick_plan;
 //   3. `notify`, when the operator file has a `notify` object.
 // A part that refuses does not stop the next: an intake that fails leaves the run to work on what is admitted, as the shell tick did. A run
 // stopped by a signal (exit 16) ends the tick there. Lines: each part's own, then `tick: intake <repo> exit N`, `tick: run exit N`,
-// `tick: notify exit N` or `tick: notify not configured`, and last `tick: done intake <ok>/<n> unconfirmed <k> run <N> notify <N|->`.
+// `tick: notify exit N` or `tick: notify not configured`, and last `tick: done intake <ok>/<n> unconfirmed <k> run <N> notify <N|-> shadow <a>/<d> yes <y>`.
 // Slice B2: a sensed repository whose checkout's `forge/product.md` is not confirmed is left out (`tick-product-unconfirmed`, not a refusal
 // of the tick: the next repository and the run go on).
+// Slice B4: after the intakes, the outcomes of the shadow record are read from each sensed repository's `prs` file (docs/company.md section 37),
+// `tick: shadow <repo> recorded <n>` or `tick: shadow <repo> exit N`; the summary ends ` shadow <agreed>/<decided> yes <k>`.
 // Exit: the run's (0, or 10 at a human gate, and so on: docs/company.md section 5); 1 with `refusal: tick-not-configured` when the operator
 // file has no `sense`, or `operator-invalid` (with a `reason:`) when it is not of the shape; 2 for usage or `path-invalid`. Authority: the rows
 // of the three verbs it calls, all held by the forge binary already.
@@ -129,6 +132,25 @@ fn passes[&h, &f, &x, &c, &i, &d, &o, &s, &t, &n, &z](heap: &!h Heap, fs: &f Fs(
         }
         i = i + 1;
     }
+    var j = 0;
+    while j < n {
+        let prs = tick_plan.prs_at(src, tp, j);
+        if len(prs) > 0 {
+            let repo = tick_plan.repo_at(src, tp, j);
+            let (sc, recorded) = company_shadow.outcomes_at(heap, fs, io, dir, prs);
+            if sc == 0 {
+                let head = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), repo), " recorded ");
+                let said_n = buffer.push_nat(heap, head, recorded);
+                borrow said_n as &sb in {
+                    line(io, "tick: shadow ", buffer.bytes(sb));
+                }
+                buffer.drop(heap, said_n);
+            } else {
+                said(heap, io, "tick: shadow ", repo, sc);
+            }
+        }
+        j = j + 1;
+    }
     let run = company_runner.run_at(heap, fs, exec, clock, io, dir, opath, now, sig);
     said(heap, io, "tick: run", "", run);
     var note = 0 - 1;
@@ -150,6 +172,10 @@ fn passes[&h, &f, &x, &c, &i, &d, &o, &s, &t, &n, &z](heap: &!h Heap, fs: &f Fs(
     } else {
         out = buffer.push_nat(heap, out, note);
     }
+    let (agreed, decided, yes) = company_shadow.tally(heap, fs, dir);
+    out = buffer.push_nat(heap, buffer.append(heap, out, " shadow "), agreed);
+    out = buffer.push_nat(heap, buffer.append(heap, out, "/"), decided);
+    out = buffer.push_nat(heap, buffer.append(heap, out, " yes "), yes);
     borrow out as &ob in {
         line(io, "tick: done intake ", buffer.bytes(ob));
     }

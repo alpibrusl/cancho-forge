@@ -159,8 +159,10 @@ check "the remote commit's message is the local one" [ "$(git -C "$state/remote.
 check "the executable and the link kept their modes" sh -c "git -C '$state/remote.git' ls-tree refs/heads/forge/co-s | grep -q '^100755 blob .*	run.sh' && git -C '$state/remote.git' ls-tree refs/heads/forge/co-s | grep -q '^120000 blob .*	link'"
 check "the deleted file is gone" sh -c "! git -C '$state/remote.git' ls-tree refs/heads/forge/co-s | grep -q '	b.txt'"
 check "the pull request has the title, the head and the base" sh -c "$PY -c 'import json,sys; p=json.load(open(sys.argv[1]))[0]; sys.exit(0 if (p[\"title\"],p[\"head\"],p[\"base\"])==(\"Apply the change of step s (company co)\",\"forge/co-s\",\"main\") else 1)' '$state/pulls.json'"
-check "the body's Not done paragraph is replaced" sh -c "$PY -c 'import json,sys; b=json.load(open(sys.argv[1]))[0][\"body\"]; sys.exit(0 if \"Not done\" not in b and \"Pushed by \`forge company pr\`\" in b and b.startswith(\"The patch of an accepted step.\") and b.endswith(\"The end.\\n\") else 1)' '$state/pulls.json'"
+check "the body's Not done paragraph is replaced" sh -c "$PY -c 'import json,sys; b=json.load(open(sys.argv[1]))[0][\"body\"]; sys.exit(0 if \"Not done\" not in b and \"Pushed by \`forge company pr\`\" in b and b.startswith(\"The patch of an accepted step.\") and \"The end.\\n\\n## Shadow verdict\\n\\nwould merge: no (merge-evidence-missing: gate)\\n\" in b and b.endswith(\"recorded against this line.\\n\") else 1)' '$state/pulls.json'"
 check "the journal records the pull request" grep -q '"kind":"company.pr.opened","task":"s","number":1,"url":"https://github.com/alpibrusl/cancho-diff/pull/1"' "$co/company.journal"
+check "the journal records the shadow verdict after it (section 37)" grep -q '"kind":"company.pr.verdict","task":"s","url":"https://github.com/alpibrusl/cancho-diff/pull/1","would":"no","held":"merge-evidence-missing: gate"' "$co/company.journal"
+check "the verb prints the verdict" grep -q "^would merge: no (merge-evidence-missing: gate)" "$w/out"
 "$F" company status "$co" > "$w/status" 2>&1
 check "the journal with the record replays (status exits 0)" [ $? -eq 0 ]
 : > "$state/log"
@@ -169,6 +171,7 @@ check "the third run sent nothing" [ ! -s "$state/log" ]
 mkco "$w/co-again" "$CM" forge/co-s
 run "$w/co-again" "$O" s;                                              expect "a company with no record finds the pull request" 0 "found:"
 check "the found pull request is recorded, number 1" grep -q '"number":1' "$w/co-again/company.journal"
+check "the found pull request has its verdict" grep -q '"kind":"company.pr.verdict","task":"s"' "$w/co-again/company.journal"
 check "no second pull request was opened" sh -c "[ \$($PY -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' '$state/pulls.json') = 1 ]"
 
 exit "$fail"
