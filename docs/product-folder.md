@@ -399,3 +399,39 @@ always-on loop's (slice B, `forge company tick`), as three things it does each t
 
 And the same for this folder: the derived facts of `product.md` are derived again each tick, and a folder whose facts differ
 from its code is stale, which Forge says before acting on it.
+
+### 6.10 Reading of 6.8 on batch 1 (2026-12-07, the session's)
+
+Run 3 (`spike/product-init/batch1/run3/`): the five repositories at their heads of that afternoon, Haiku, thinking off, 8,000
+tokens at most. Each question asked once; none cut off, none refused. *(Correction, in place: the commit that built 6.8,
+`5c04fee`, says 13 unit tests and 33 checks; they are 12 and 32.)*
+
+| repository | README behind (code commits) | effects gathered | merged in 30 days cited by an intent | items written | struck for form | gaps struck | marked README only | USD |
+|---|---|---|---|---|---|---|---|---|
+| cancho-agent | 1 | no | 2 | 14 | 0 | 0 | 0 | 0.0232 |
+| cancho-code | 82 | yes | **0** | 15 | 0 | 0 | 5 | 0.0291 |
+| cancho-db | 2 | yes | 5 | 15 | 2 | 0 | 0 | 0.0410 |
+| cancho-ssh | 1 | yes | 2 | 14 | 0 | 0 | 0 | 0.0397 |
+| cancho-gpu | 28 | yes | 6 | 16 | 0 | 0 | 2 | 0.0595 |
+
+1. **Current: FAIL**, four of five. cancho-gpu's draft is now of its code: Qwen4-35B at 32,768 positions (#334, #335), the
+   front with one runner a model (#314, #333), Kolibri for cancho-code's agent loop (#300, #305); none of it was in run 2's.
+   cancho-code merged ten pull requests in the 30 days, every one on `repo.patch` (#134 to #143), and no line of its draft
+   names one: its intents are open issues, its purpose the README's, five lines marked README only (82 commits behind). The
+   mark did its work there; the draft did not follow the code.
+2. **Decisions, not gaps: pass.** No gap kept in "What it will not do" in any of the five (the program struck none: the
+   question's rule held), and each keeps three or four decisions, a third of them from the effects report (cancho-gpu's front
+   on 127.0.0.1 only, cancho-code's board with no network).
+3. **The format holds: pass.** 2 of 74 items struck for form (cancho-db, two lines with no sources); in run 1 it was 31 of 74.
+4. **Every fact has a source: pass**, all five.
+5. **The owner's,** in the five new pull requests.
+6. **Inside the cap: pass.** 0.1925 USD of 0.25.
+
+Found, not in the pass rule: the question told the model that a README-only line is marked for the board, and it marked lines
+itself, in the text: cancho-agent's nine lines begin `Board to confirm:` (its README is 1 commit behind, so the program marked
+none), and three lines elsewhere carry `[README only, for the board]` beside the program's own mark. The program's mark is the
+one to keep; the question should say the program marks, not the model.
+
+What it says. Handing the code's evidence works where the evidence speaks of the product's own work (gpu, db, ssh). Where the
+merged work is a tool the README does not name at all (cancho-code's `repo.patch`), the model kept to the README and the open
+issues; the program cannot see that, only mark it.
