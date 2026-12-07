@@ -2773,3 +2773,42 @@ cannot be seen. Mutants: 756 of 774 killed; the 18 alive are each the reference 
 
 **What it does not say:** that the pieces are right on the VL805 (M1 to M8 are the board's, cancho-os issue 198),
 or that the stages could have made the design: here they restated one.
+
+## 63. A correction from an issue: two stages, Specify and Vet *(designed 2026-12-07, at the owner's word, bound 0.50 USD; the rule fixed here, before the run)*
+
+Every case before this one made new functions. This one corrects a built one. cancho-os issue 221: `uvc_check.markers`
+(section 60's piece C, in cancho-os since its issue 200) asks for FF D9 as a picture's last two bytes, and the robot's camera
+pads most of its pictures with zeros after FF D9, so most whole pictures are refused. The issue states the rule, the
+answers that stay, and four tests. Nothing is left to design or to cut, so the flow is two stages (`spike/feature/markers`):
+**Specify** (the small model with tools and the compiler, as in section 59) and **Vet** (one question to the larger model).
+The cut is given (`in/cut.tsv`, one step in `uvc_check`) and Specify is the first stage, so it has no one to ask: where the
+issue is silent it chooses and says so. Vet may ask Specify only; a fault of the issue itself it reports.
+
+**What the stages are handed.** `in/issue.md` (the issue's text, the only statement of the rules), the cut, two requests of
+section 59 as the pattern, and the checkout: cancho-os at 13a2c9b (`src/uvc_check.cho`, `src/uvc_frame.cho`,
+`tests/uvc_check_test.cho`), read, never written.
+
+**The run.** `stages.sh` started once from an empty run directory (`start.sh`), the Forge binary of sections 59 to 62, a
+bound of 2 returns. Specify as section 61 (`agent-cancho.sh`, the same model and prices) at most 0.15 USD a start; Vet as
+section 61 (`agent-ask.sh`, effort low) with at most 12,000 tokens an answer; `STAGE_TOTAL` 0.42. Then the session's judge
+(an agent of the session, as before) writes a held-out test from the request alone, with a second implementation of its own
+(Python, a test oracle). `run.sh` builds it with `KIND=bug` (new here: the build tool is told the change is a bug, so the
+test it adds must fail on the code before the change) on a seed of the three checkout files, ceiling 0.07 USD.
+
+**The rule.** The run passes when all hold:
+1. The session starts the loop once, relays nothing, and changes no file under the run directory after the start; the
+   request is written or changed by neither the session nor the judge.
+2. Forge ends `finished` (Vet handed on) within 2 returns.
+3. The set is `valid` by `forge feature check` (bound 12,000).
+4. The judge writes a held-out test from the request alone; a request it cannot write one from, or that contradicts
+   itself, counts against point 5.
+5. The step ends `accepted` in one build run, its held-out test passes, and every test of the module that the request does
+   not name as wrong still passes.
+6. The built function answers the issue's four tests as the issue says (the session checks this after the build, from the
+   issue, apart from the judge).
+7. Spending as the programs count it: the stages at most 0.42 USD, the builder at most 0.07, so at most 0.50 USD; no start
+   made whose worst cost is over what is left.
+
+Reported either way: the returns and to whom; the readings Specify chose; anything Vet reports as a fault of the issue.
+
+What a pass does not say: that the kernel's pictures pass on the board. That needs the module in cancho-os and a run there.
