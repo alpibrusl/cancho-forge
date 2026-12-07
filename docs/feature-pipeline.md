@@ -2907,3 +2907,39 @@ next run changes the role, not the rule.
 
 What a pass does not say: that a judge stage is strong on a request of a kind these fifteen are not (code with state over time,
 code that reaches hardware), or on a product other than the camera's.
+
+## 66. Section 65's runs: neither model passes *(run 2026-12-07; evidence `spike/feature/judge/run1`; the reading is the session's)*
+
+**Neither judge passes section 65's rule.** The rule stands; the next run changes the role (as section 65 says).
+
+| point | Haiku (`claude-haiku-5-5`) | Mistral Large 4 (`mistral-large-4`) |
+|---|---|---|
+| 1 a proof for every step, each set `valid` | **no**: 8 of 8 in `webcam2`, 1 of 1 in `markers`, **0 of 6 in `webcam3`** | **no**: 1 of 15 (`markers`); no start handed on |
+| 2 every proof passes on the accepted code | yes (all 9 written) | yes (the one written) |
+| 3 at least 95% of the session's kills, each set | **no**: `markers` 64 of 64 (100%), `webcam2` 447 of 501 (**89.2%**), `webcam3` none | **no**: `markers` 64 of 64 (100%); the others none |
+| 4 spending | yes: 0.228 USD of 0.60 | **no**: 1.615 USD of 1.50 |
+
+**Haiku.** On `webcam2` it wrote the oracle, its own reference of all four modules, and eight tests (1,128 asserts), every one
+run against its reference. Two tests are thin, 8 asserts each: step 05 (`uvc_pay.take`) and step 08 (`uvc_check.judge`). The
+54 mutants the session's tests kill and Haiku's do not are in those two functions and in `setup` (33 in `judge`, 15 in `take`,
+6 in `setup`). On `markers` it matched the session's judge. On `webcam3` it stopped after 7 answers, 0.018 USD: an oracle of 396
+lines and no test. **Its `write` file says so** ("INCOMPLETE, not handed on"). Forge took the file's presence as a hand-on, as
+section 26's rule 4 does: whether a stage's work is complete is now the stage's word alone. A finding for Forge, not for the
+model: a judge's hand-on should be checked by Forge (every step of the cut has a proof, `feature check` says `valid`) before it
+counts.
+
+**Mistral Large 4.** The one real ask before the run passed (a file written through the tools, 0.0045 USD). In the runs, every
+start ended on its budget, once with its answer cut off. No start handed on, so Forge stopped each set as `stage-silent`
+after two starts. It wrote one test, for `markers` (120 asserts), which matched the session's judge. Through the agent's `openai`
+kind no input is read from a cache (the usage's cache columns are 0 on every answer), so every answer pays for the whole
+conversation again: about 0.03 USD an answer by the end of a set, against Haiku's about 0.002. It spent 0.115 USD over the bound,
+because a start's bound is checked between answers and one answer passed it. That is a fault of the measuring scripts' bound, not
+the model's, and is counted against point 4 all the same.
+
+**What the next run changes (the role, and the way a set is cut):**
+- One start a step, not a set. Haiku did one or eight steps well and stopped on six harder ones.
+- A step's test is not done below a count of asserts the role states, scaled by the functions it adds. Both thin tests were 8.
+- Forge checks a judge's hand-on, as said above. That is a change to Forge, and is designed before it is built.
+- Mistral again only with input read from a cache, or with a bound on each answer that the script checks before the answer.
+
+Spent on section 65's runs: **1.85 USD** (Haiku 0.228, Mistral 1.615, the ask before 0.0045).
