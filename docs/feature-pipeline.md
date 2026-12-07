@@ -2919,7 +2919,7 @@ code that reaches hardware), or on a product other than the camera's.
 | 3 at least 95% of the session's kills, each set | **no**: `markers` 64 of 64 (100%), `webcam2` 447 of 501 (**89.2%**), `webcam3` none | **no**: `markers` 64 of 64 (100%); the others none |
 | 4 spending | yes: 0.228 USD of 0.60 | **no**: 1.615 USD of 1.50 |
 
-**Haiku.** On `webcam2` it wrote the oracle, its own reference of all four modules, and eight tests (1,128 asserts), every one
+**Haiku.** On `webcam2` it wrote the oracle, its own reference of all four modules, and eight tests (1,158 asserts), every one
 run against its reference. Two tests are thin, 8 asserts each: step 05 (`uvc_pay.take`) and step 08 (`uvc_check.judge`). The
 54 mutants the session's tests kill and Haiku's do not are in those two functions and in `setup` (33 in `judge`, 15 in `take`,
 6 in `setup`). On `markers` it matched the session's judge. On `webcam3` it stopped after 7 answers, 0.018 USD: an oracle of 396
