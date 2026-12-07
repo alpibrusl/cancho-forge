@@ -483,3 +483,24 @@ The area block named one area, `repo.patch`, 15 merged.
 4. **The format holds and every fact has a source: pass,** 0 of 14 struck for form, every line sourced.
 5. **Inside the cap: pass,** 0.0285 USD of 0.10.
 6. **The owner's,** in the replacement pull request.
+
+### 6.13 A redraft once the folder is merged (designed 2026-12-07, at the owner's word "redraft cancho-code after #147 merges")
+
+6.12 found no open `repo.patch` issue in cancho-code; the owner had four opened (cancho-code#148 to #151, each from what
+`docs/repo-patch.md` says it does not do yet). The question is unchanged (6.11's). `run.sh` takes `REDRAFT=1`: a repository whose
+`forge/` is merged has it removed in the clone before `forge product init`, so the commit, and the pull request, is the change to
+the merged folder. The program is unchanged: a merged `product.md` with its placeholder gone is refused as before
+(`draft-not-a-draft`); a redraft starts from init.
+
+**Pass rule (committed before the run).** cancho-code alone, at its head after #147 merged, a fresh `forge-folder-code3` branch.
+Haiku, thinking off, 8,000 tokens at most, cap **0.10 USD**, asked once.
+
+1. **The new issues are seen:** at least one kept intent cites one of #148 to #151.
+2. **The purpose stays the code's,** as 6.11 point 1.
+3. **No self-marks,** as 6.11 point 3.
+4. **The format holds and every fact has a source,** as 6.8 points 3 and 4.
+5. **Inside the cap.**
+6. **The owner's,** in the pull request.
+
+6.8 point 1 (an intent names a merged pull request) is not asked again here: 6.12 showed why it fails on a repository whose
+next work is open issues, and that is a question for the pass rule of a batch, not of this run.

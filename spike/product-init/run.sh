@@ -3,7 +3,8 @@
 # `forge product init`, its open issues and the pull requests merged in the last 30 days (the operator's gh login, not Forge's),
 # how far the README is behind the code, the effects report (authority.sh), the question (ask.sh), `forge product draft`, and the
 # reading of points 1 to 4 of 6.8. A measuring tool. It leaves each folder in its clone, committed on the branch named by BRANCH
-# (default forge-folder); it pushes nothing and opens nothing (pr.sh does, after the session has read the results).
+# (default forge-folder); it pushes nothing and opens nothing (pr.sh does, after the session has read the results). REDRAFT=1:
+# a repository whose forge/ is merged is drafted again (6.13).
 # Usage: run.sh <forge binary> <siblings dir> <out dir> <repository>...
 # The environment of ask.sh (ASK_BIN, KEY_FILE, CONFIRMED, DOC, CAP), COMPILERS for authority.sh; LEDGER is <out dir>/ledger.
 set -u
@@ -20,6 +21,8 @@ for r in "$@"; do
   git clone -q --filter=blob:none "https://github.com/alpibrusl/$r" "$w/checkout" || { echo "$r: clone failed"; continue; }
   co="$w/checkout"
   git -C "$co" rev-parse HEAD > "$w/head"
+  # 6.13: REDRAFT=1 drafts a folder that is merged again: forge/ is removed from the clone first, so the commit is the change
+  if [ -e "$co/forge" ] && [ "${REDRAFT:-0}" = 1 ]; then git -C "$co" rm -rq forge || { echo "$r: forge/ not removed"; continue; }; fi
   if [ -e "$co/forge" ]; then echo "$r: has forge/ already: left out"; continue; fi
   "$F" product init "$co" "$r" "$S" > "$w/init.out" 2>&1 || { echo "$r: init refused: $(cat "$w/init.out")"; continue; }
   # the lists: open issues, and pull requests merged in the last 30 days
