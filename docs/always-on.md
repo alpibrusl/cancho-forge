@@ -117,6 +117,40 @@ the board has not seen (decision D6).
 inside the policy is not asked. That is decision D1 below; until the board takes it, step 6 of section 2 opens the pull request and
 the board merges, as now.
 
+### 4.1 Forge's own repositories: cancho-code and cancho-forge (D7, proposed)
+
+cancho-code is Forge's hands (`repo.patch` writes every change Forge lands); cancho-forge is Forge. Changing them is
+self-improvement, and the record says it already works by hand: of the `repo.patch` pull requests of the month to 2026-12-07
+(cancho-code #122 to #143), all but two that were checked (#123, #134) cite Forge or one of its measured runs (R-13 to R-19,
+`docs/request-writer.md`). The
+risk is that Forge judges changes to its own judges: a change that loosens a check lets through the next change it should have
+stopped. So the two are products with four rules no other product has:
+
+1. **Forge proposes, the board merges.** D1 does not apply: no merge here is ever by policy, after any count of agreements.
+   Epic #135's rule ("a person decides every act that leaves the company") stands for both. Forge's part is the finding (an
+   issue filed from a failed run, with the run's evidence), the change and its proof, up to an open pull request.
+2. **The previous release judges.** A change to either repository is built, gated and judged by the release the operator
+   runs (the pinned `forge` and the pinned cancho-code build), never by the change itself, as a compiler is bootstrapped by
+   the one before it. A change is used by Forge only once it is released and pinned, which is the board's act.
+3. **Protected parts.** Forge does not write, and refuses a change that touches:
+   - the gate scripts and CI workflows (`scripts/gate.sh`, `scripts/check_*.sh`, `scripts/test-repo-patch.sh` and its
+     mutants, `.github/workflows/`);
+   - the judges and the pass rules (`docs/` sections that fix a pass rule; the judge stage's role and oracles);
+   - the money: the caps and the ledger rules;
+   - the refusal tags (the refusals table of `docs/architecture.md`, cancho-code's documented tags);
+   - the compiler pin (`.cancho-rev`, the pin in `cancho.toml`);
+   - the committed effects reports (`docs/authority*.json`), and any change that widens a program's authority (section 4).
+
+   The list is in each repository's `forge/product.md`, under "What it will not do", as decisions, not gaps. A change that
+   touches one is refused before it reaches the board, with a rule tag (a name of the form `self-protected-path`, documented
+   and tested when it is built, #150).
+4. **In order.** cancho-code first, after slices A to F have run on cancho-tools: it has the strongest checks of the two
+   (the `repo.patch` mutants in CI) and open issues of its own (cancho-code #148 to #151). cancho-forge last, and only after a
+   month of cancho-code without a disagreement where Forge would have merged and the board would not.
+
+What this does not settle: whether a finding Forge files against itself is worth the board's reading (the shadow stage's
+reasons will show), and whether the protected list is complete (a path it misses is found by the board at review, and added).
+
 ## 5. Money
 
 Each product has a month's ceiling and a ceiling per change; a start is not made whose worst cost is over what is left (the rule of
@@ -183,6 +217,7 @@ owner may change any of them, and a change is a decision recorded here.
 | D4 | 10 changes in a row where Forge and the board agree, none where Forge would merge and the board would not |
 | D5 | the operator's Mac, under `launchd`, until the loop has run a month |
 | D6 | *open*: whether the progress page shows money (the cost of each landed change, the month's spend). Proposed: no; the board report keeps it |
+| D7 | *proposed 2026-12-07, at the owner's word*: Forge on its own repositories, cancho-code then cancho-forge, under the four rules of section 4.1 (the board merges, the previous release judges, protected parts, in order) |
 
 As proposed:
 
