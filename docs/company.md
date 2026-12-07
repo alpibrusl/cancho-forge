@@ -1121,6 +1121,19 @@ The manifest's `budget` gains two optional closed objects, beside the lifetime k
 `rolling` needs both keys (`days` 1 to 3660, `max_cost` whole dollars); `per_change` needs at least one of `max_cost` (whole dollars; `0` is a cap of nothing) and
 `max_attempts` (1 to 1000). Anything else is `manifest-malformed`, an extra key `manifest-unknown-field`. A manifest with neither is read exactly as before.
 
+**A ceiling in cents (added 2026-12-07, slice B3 of `docs/tick.md`).** In `rolling` and in `per_change`, `max_cents` (whole cents, 0 or more) may stand in place
+of `max_cost`, so `docs/always-on.md`'s D3 can be written:
+
+```json
+"rolling": { "days": 7, "max_cents": 500 }, "per_change": { "max_cents": 50 }
+```
+
+- **Only one of the two.** Both `max_cost` and `max_cents` in one object is `manifest-malformed`. So is a `max_cents` that is not a whole number of 0 or more.
+- **Stored in cents.** The manifest keeps both caps in cents (`max_cost` times 100) and the run compares them as micro-dollars, as before. A cap in dollars means
+  exactly what it meant.
+- **Tested.** The unit tests (`tests/company_caps_test.cho`) cover the arithmetic. End to end (the `caps:` cases of `tests/conformance/company_change.sh`), a cap
+  of 0 cents holds, per change and rolling. The stand-in agent records no spend, so no run there reaches a cap of some cents.
+
 **Checked where the lifetime cap is: before a model step starts** (`company_run.next_action`), so a running step can pass a cap by one step, as it can the lifetime one.
 - **Rolling.** The cost recorded on the `days` days up to and including the journal's last day (`company.clock.set`, section 22) may not reach `max_cost`: at or over it
   every model step is held, `refusal: budget-exhausted`, `window: rolling`, exit 12. A spend record written before any day is in **no** window (it still counts in the

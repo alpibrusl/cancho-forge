@@ -42,7 +42,7 @@ fn test_a_budget_without_caps_is_valid_and_has_none[&h](heap: &!h Heap) -> [heap
             company_manifest.ManifestResult::Held(m) => {
                 borrow m as &mr in {
                     test.assert_eq(company_manifest.budget_rolling_days(mr), 0);
-                    test.assert_eq(company_manifest.budget_change_cost(mr), 0 - 1);
+                    test.assert_eq(company_manifest.budget_change_cents(mr), 0 - 1);
                     test.assert_eq(company_manifest.budget_change_attempts(mr), 0);
                 }
                 company_manifest.drop(heap, m);
@@ -63,8 +63,8 @@ fn test_the_caps_are_read[&h](heap: &!h Heap) -> [heap] int {
             company_manifest.ManifestResult::Held(m) => {
                 borrow m as &mr in {
                     test.assert_eq(company_manifest.budget_rolling_days(mr), 30);
-                    test.assert_eq(company_manifest.budget_rolling_cost(mr), 40);
-                    test.assert_eq(company_manifest.budget_change_cost(mr), 3);
+                    test.assert_eq(company_manifest.budget_rolling_cents(mr), 4000);
+                    test.assert_eq(company_manifest.budget_change_cents(mr), 300);
                     test.assert_eq(company_manifest.budget_change_attempts(mr), 6);
                 }
                 company_manifest.drop(heap, m);
@@ -96,6 +96,57 @@ fn test_caps_that_are_not_what_they_say_are_malformed[&h](heap: &!h Heap) -> [he
     test.assert(bytes.equal(rule_of(heap, ",\"per_change\":{\"max_cost\":-1}"), "manifest-malformed"));
     test.assert(bytes.equal(rule_of(heap, ",\"per_change\":{\"max_cost\":1,\"other\":2}"), "manifest-unknown-field"));
     test.assert(bytes.equal(rule_of(heap, ",\"rolling\":{\"days\":1,\"max_cost\":1,\"x\":2}"), "manifest-unknown-field"));
+    return 0;
+}
+
+// The cents of a cap read from `budget_extra`, as (rolling cents, change cents); (-2, -2) when the manifest is refused.
+fn cents_of[&h, &b](heap: &!h Heap, budget_extra: &b [byte]) -> [heap] (int, int) {
+    let d = manifest_with(heap, budget_extra);
+    var out = (0 - 2, 0 - 2);
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    out = (company_manifest.budget_rolling_cents(mr), company_manifest.budget_change_cents(mr));
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    return out;
+}
+
+fn test_a_cap_in_cents_is_read_as_cents[&h](heap: &!h Heap) -> [heap] int {
+    // D3 of docs/always-on.md: 5 dollars a week, 50 cents a change
+    let (r, c) = cents_of(heap, ",\"rolling\":{\"days\":7,\"max_cents\":500},\"per_change\":{\"max_cents\":50}");
+    test.assert_eq(r, 500);
+    test.assert_eq(c, 50);
+    let (r2, c2) = cents_of(heap, ",\"rolling\":{\"days\":7,\"max_cost\":5},\"per_change\":{\"max_cost\":1}");
+    test.assert_eq(r2, 500);
+    test.assert_eq(c2, 100);
+    let (r3, c3) = cents_of(heap, ",\"per_change\":{\"max_cents\":0,\"max_attempts\":2}");
+    test.assert_eq(r3, 0);
+    test.assert_eq(c3, 0);
+    let (r4, c4) = cents_of(heap, ",\"rolling\":{\"days\":1,\"max_cost\":99999999999999999}");
+    test.assert_eq(r4, 1000000000000000);
+    test.assert_eq(c4, 0 - 1);
+    test.assert_eq(company_budget.cents_to_micro(50), 500000);
+    test.assert_eq(company_budget.cents_to_micro(0), 0);
+    test.assert_eq(company_budget.cents_to_micro(0 - 5), 0);
+    test.assert_eq(company_budget.cents_to_micro(1000000000000000), company_budget.dollars_to_micro(10000000000000));
+    return 0;
+}
+
+fn test_a_cap_with_both_or_neither_ceiling_is_malformed[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(bytes.equal(rule_of(heap, ",\"rolling\":{\"days\":7,\"max_cost\":5,\"max_cents\":500}"), "manifest-malformed"));
+    test.assert(bytes.equal(rule_of(heap, ",\"per_change\":{\"max_cost\":1,\"max_cents\":50}"), "manifest-malformed"));
+    test.assert(bytes.equal(rule_of(heap, ",\"rolling\":{\"days\":7,\"max_cents\":-1}"), "manifest-malformed"));
+    test.assert(bytes.equal(rule_of(heap, ",\"rolling\":{\"days\":7,\"max_cents\":0.5}"), "manifest-malformed"));
+    test.assert(bytes.equal(rule_of(heap, ",\"per_change\":{\"max_cents\":\"50\"}"), "manifest-malformed"));
+    test.assert(bytes.equal(rule_of(heap, ",\"rolling\":{\"days\":7,\"max_cents\":500}"), ""));
     return 0;
 }
 

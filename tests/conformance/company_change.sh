@@ -195,6 +195,22 @@ check "caps: a rolling cap of nothing, with the day given, holds every model ste
 run "$w/cap3" "$w/opcap3.json"
 check "caps: the day stays in the journal, so a run without now= is held too" sh -c "[ \$(cat '$w/rc') = 12 ] && grep -qx 'window: rolling' '$w/out'"
 
+# a cap in cents (D3 of docs/always-on.md: 50 cents a change) is wired through as `max_cost` is. The stand-in agent records no spend, so a cap of
+# 0 cents is the one a run can be seen to reach here; the arithmetic of a cap of some cents is the unit tests' (company_caps_test.cho)
+mkcap cap5 ',"per_change":{"max_cents":0}' "$TWO"
+run "$w/cap5" "$w/opcap5.json"
+"$F" company change add "$w/cap5" repo=diff kind=bug justification=defect "title=noisy output" "file=$w/cap-request.txt" > "$w/out" 2>&1
+run "$w/cap5" "$w/opcap5.json"
+check "caps: a per-change cap of 0 cents holds the change's model steps (budget-exhausted, window: change, exit 12)" sh -c "[ \$(cat '$w/rc') = 12 ] && grep -qx 'window: change' '$w/out' && grep -qx 'change: chg-0001' '$w/out' && ! grep -q 'chg-0001.fix' '$w/cap5/company.journal'"
+mkcap cap6 ',"per_change":{"max_cents":1000}' "$TWO"
+run "$w/cap6" "$w/opcap6.json"
+"$F" company change add "$w/cap6" repo=diff kind=bug justification=defect "title=noisy output" "file=$w/cap-request.txt" > "$w/out" 2>&1
+run "$w/cap6" "$w/opcap6.json"
+check "caps: the same change under a cap of 1000 cents it does not reach runs both model steps (exit 0)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"task\":\"chg-0001.fix2\"' '$w/cap6/company.journal'"
+mkcap cap7 ',"rolling":{"days":7,"max_cents":0}' "$TWO"
+"$F" company run "$w/cap7" "$w/opcap7.json" now=2026-11-02 > "$w/out" 2> "$w/err"; echo $? > "$w/rc"
+check "caps: a rolling cap of 0 cents, with the day given, holds every model step (window: rolling, exit 12)" sh -c "[ \$(cat '$w/rc') = 12 ] && grep -qx 'window: rolling' '$w/out' && ! grep -q 'company.step.admitted' '$w/cap7/company.journal'"
+
 mkcap cap4 ',"rolling":{"days":7,"max_cost":0}' "$TWO"
 run "$w/cap4" "$w/opcap4.json"
 check "caps: a rolling cap with no day anywhere in the journal has no window: the run goes on (exit 0)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out'"
