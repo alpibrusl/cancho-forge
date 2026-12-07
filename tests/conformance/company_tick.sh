@@ -5,8 +5,9 @@
 # operator-invalid (inside the company directory, not JSON, a `sense` of the wrong shape with its reason), tick-not-configured; and the good
 # paths: two repositories sensed in order, each intake's lines and exit, an intake that fails not stopping the run, the run's exit being the
 # tick's and what `forge company run` gives alone on a copy, the journal of a tick equal to that of intake then run by hand, notify not
-# configured, notify configured and refusing without changing the tick's exit, a second tick that files nothing, and a tick after the
-# human gate is approved that exits 0.
+# configured, notify configured and refusing without changing the tick's exit, a second tick that files nothing, a tick after the
+# human gate is approved that exits 0; and slice B2: a repository whose forge/product.md is missing, a draft, without a Status line, Confirmed
+# with a capital, over 64 KiB or a directory is skipped as tick-product-unconfirmed with its reason, nothing of it filed, the rest going on.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or the build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_tick.sh <scratch directory, empty>
 set -u
@@ -44,10 +45,16 @@ mk() { # company dir
   printf '{"id":"co","mission":"m",%s,"repos":[{"id":"diff","kind":"library"},{"id":"api","kind":"service"}],"flows":{"bug":[%s],"feature":[%s]},"steps":[{"id":"ship","role":"product","task_type":"none","needs":[],"input":"x","gate":"go"}]}' "$head" "$step" "$step" > "$1/company.json"
   printf '{"_note":"test","stand":{"m1":{"in":1.0,"cache_write":1.0,"cache_read":1.0,"out":1.0}}}' > "$1/prices.json"
 }
-row() { # slug
-  printf '{"kind":"library","slug":"%s","checkout":"/nowhere/ck","compiler_rev":"0123456789abcdef0123456789abcdef01234567","publish_allow":["src/**"],"max_patch_files":3,"max_patch_lines":9}' "$1"
+row() { # slug, checkout
+  printf '{"kind":"library","slug":"%s","checkout":"%s","compiler_rev":"0123456789abcdef0123456789abcdef01234567","publish_allow":["src/**"],"max_patch_files":3,"max_patch_lines":9}' "$1" "$2"
 }
-repos="\"repos\":{\"diff\":$(row a/diff),\"api\":$(row a/api)}"
+confirm() { # checkout: a forge/product.md the board confirmed (slice B2)
+  mkdir -p "$1/forge" || exit 1
+  printf '# x\n\n**Status: confirmed by the board** (2026-12-07). Forge works only on the intents below.\n' > "$1/forge/product.md"
+}
+confirm "$w/ck-diff"
+confirm "$w/ck-api"
+repos="\"repos\":{\"diff\":$(row a/diff "$w/ck-diff"),\"api\":$(row a/api "$w/ck-api")}"
 U=https://github.com
 L_BUG='[{"name":"bug"}]'
 cat > "$w/diff.json" <<EOF
@@ -104,20 +111,20 @@ has "the second repository's bug is filed: chg-0002" "issue $U/a/api/issues/3 fi
 has "its intake's exit is printed" "tick: intake api exit 0"
 check "diff is taken before api" sh -c "[ \$(grep -n 'tick: intake diff exit' '$w/out' | cut -d: -f1) -lt \$(grep -n 'tick: intake api\$' '$w/out' | cut -d: -f1) ]"
 has "with no notify object, notify is not run" "tick: notify not configured"
-has "the last line sums the pass" "tick: done intake 2/2 run $hand_run notify -"
-check "the last line is the summary" sh -c "tail -1 '$w/out' | grep -q '^tick: done intake 2/2 run $hand_run notify -\$'"
+has "the last line sums the pass" "tick: done intake 2/2 unconfirmed 0 run $hand_run notify -"
+check "the last line is the summary" sh -c "tail -1 '$w/out' | grep -q '^tick: done intake 2/2 unconfirmed 0 run $hand_run notify -\$'"
 check "the journal is the one intake and run make by hand" sh -c "sed 's/\"at\":\"[^\"]*\"//g' '$co/company.journal' > '$w/j1'; sed 's/\"at\":\"[^\"]*\"//g' '$hand/company.journal' > '$w/j2'; cmp -s '$w/j1' '$w/j2'"
 check "the request files are the ones intake makes by hand" diff -r "$co/changes" "$hand/changes"
 
 # a second tick files nothing new
 tick "$co" "$w/op.json" "now=2026-12-07"
 has "a second tick files nothing" "intake: 0 filed, 2 skipped"
-has "and sums the same" "tick: done intake 2/2 run $hand_run notify -"
+has "and sums the same" "tick: done intake 2/2 unconfirmed 0 run $hand_run notify -"
 
 check "the pass stops at the open gate, exit 10, as the run alone" sh -c "[ $hand_run = 10 ]"
 "$F" company decide "$co" go approved "the board's word" > /dev/null 2>&1
 tick "$co" "$w/op.json" "now=2026-12-07"
-expect "after the gate is approved a tick exits 0" 0 "tick: done intake 2/2 run 0 notify -"
+expect "after the gate is approved a tick exits 0" 0 "tick: done intake 2/2 unconfirmed 0 run 0 notify -"
 
 # an intake that fails does not stop the run
 co2="$w/co2"
@@ -128,7 +135,7 @@ has "a missing issues file is the intake's own refusal" "refusal: intake-file-ma
 has "that intake's exit is printed" "tick: intake diff exit 1"
 has "the next repository is still taken" "tick: intake api exit 0"
 has "the run still runs" "tick: run exit"
-has "the summary counts one intake of two" "tick: done intake 1/2"
+has "the summary counts one intake of two" "tick: done intake 1/2 unconfirmed 0"
 
 # notify configured: run, its exit printed, the tick's exit still the run's
 co3="$w/co3"
@@ -143,6 +150,27 @@ else
   rc3=$(cat "$w/rc")
   check "the tick's exit is the run's, not notify's" grep -qF "tick: run exit $rc3" "$w/out"
 fi
+
+# slice B2: only a repository whose forge/product.md is confirmed is sensed
+unconf() { # name, setup of $w/ck-x (a shell line), reason
+  co5="$w/co5-$(printf %s "$1" | tr -c 'a-z' '_')"
+  rm -rf "$w/ck-x"; mkdir -p "$w/ck-x"
+  sh -c "$2"
+  mk "$co5"
+  printf '{"workers":"/nowhere/workers","repos":{"diff":%s,"api":%s},"sense":{"diff":{"issues":"%s"},"api":{"issues":"%s"}}}' "$(row a/diff "$w/ck-x")" "$(row a/api "$w/ck-api")" "$w/diff.json" "$w/api.json" > "$w/op-x.json"
+  tick "$co5" "$w/op-x.json" "now=2026-12-07"
+  has "$1: skipped as tick-product-unconfirmed" "tick: intake diff skipped: tick-product-unconfirmed"
+  has "$1: the reason" "reason: $3"
+  check "$1: nothing of it is filed" sh -c "! grep -q 'a/diff/issues' '$co5/company.journal'"
+  has "$1: the next repository is still taken" "tick: intake api exit 0"
+  has "$1: the summary counts it" "tick: done intake 1/1 unconfirmed 1 run"
+}
+unconf "no forge folder (gateway today)" ":" "its checkout has no forge/product.md of at most 64 KiB that can be read"
+unconf "a draft" "mkdir -p '$w/ck-x/forge' && printf 'Status: draft. Set it to Status: confirmed with the date.\n' > '$w/ck-x/forge/product.md'" "its forge/product.md says Status: draft"
+unconf "no Status line" "mkdir -p '$w/ck-x/forge' && printf '# a product\nconfirmed\n' > '$w/ck-x/forge/product.md'" "its forge/product.md has no Status: with a word after it"
+unconf "Confirmed with a capital" "mkdir -p '$w/ck-x/forge' && printf 'Status: Confirmed\n' > '$w/ck-x/forge/product.md'" "its forge/product.md says Status: Confirmed"
+unconf "over 64 KiB" "mkdir -p '$w/ck-x/forge' && { printf 'Status: confirmed\n'; head -c 65536 /dev/zero | tr '\\0' 'x'; } > '$w/ck-x/forge/product.md'" "its checkout has no forge/product.md of at most 64 KiB that can be read"
+unconf "product.md a directory" "mkdir -p '$w/ck-x/forge/product.md'" "its checkout has no forge/product.md of at most 64 KiB that can be read"
 
 if [ "$fail" -eq 0 ]; then echo "company tick: PASS"; else echo "company tick: FAIL"; fi
 exit "$fail"

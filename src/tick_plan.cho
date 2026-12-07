@@ -7,10 +7,20 @@ import forge.gate_task;
 
 // What `forge company tick` reads of the operator file (docs/company.md section 36, cancho-forge docs/tick.md slice B1): the `sense` object,
 // `{"<repos id>": {"issues": "/abs/issues.json"}}`, the files the operator's timer wrote with what Forge cannot fetch, and the tick's own refusal
-// tag. Pure: no row.
+// tag; and whether a repository's `forge/product.md` says it is confirmed (slice B2). Pure: no row.
 
 pub fn rule_not_configured() -> [] &static [byte] {
     return "tick-not-configured";
+}
+
+// A sensed repository whose `forge/product.md` is missing or not confirmed: its issues file is not read (docs/tick.md B2).
+pub fn rule_product_unconfirmed() -> [] &static [byte] {
+    return "tick-product-unconfirmed";
+}
+
+// At most this much of a `forge/product.md` is read.
+pub fn max_product() -> [] int {
+    return 65536;
 }
 
 // At most this many repositories are sensed in one tick.
@@ -118,4 +128,63 @@ pub fn issues_at[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] &s [byte] {
 // Does the operator file name a `notify` object (the tick runs `notify` only then)?
 pub fn notifies[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
     return json.get(src, tp, 0, "notify") >= 0;
+}
+
+// The `i`-th entry's checkout, from its `repos` row (a file `ok` and `company_step.operator_ok` took), or an empty slice.
+pub fn checkout_at[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] &s [byte] {
+    let id = repo_at(src, tp, i);
+    let repos = json.get(src, tp, 0, "repos");
+    if len(id) == 0 || repos < 0 {
+        return src[0..0];
+    }
+    let row = json.get(src, tp, repos, id);
+    if row < 0 {
+        return src[0..0];
+    }
+    let node = json.get(src, tp, row, "checkout");
+    if node < 0 || json.is_string(tp, node) == false {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, node);
+}
+
+// Where `Status:` first occurs in `text`, or -1.
+fn status_at[&a](text: &a [byte]) -> [] int {
+    let n = len(text);
+    var i = 0;
+    while i + 7 <= n {
+        if bytes.equal(text[i..i + 7], "Status:") {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn letter(b: int) -> [] bool {
+    return b >= 97 && b <= 122 || b >= 65 && b <= 90;
+}
+
+// The word after the first `Status:` of a `forge/product.md`, spaces and `*` before it skipped, letters only: `confirmed`, `draft`, ...;
+// an empty slice when there is no `Status:` or no word after it.
+pub fn status_word[&a](text: &a [byte]) -> [] &a [byte] {
+    let at = status_at(text);
+    if at < 0 {
+        return text[0..0];
+    }
+    let n = len(text);
+    var i = at + 7;
+    while i < n && (int_of(text[i]) == 32 || int_of(text[i]) == 42) {
+        i = i + 1;
+    }
+    var j = i;
+    while j < n && letter(int_of(text[j])) {
+        j = j + 1;
+    }
+    return text[i..j];
+}
+
+// Does the `forge/product.md` `text` say the product is confirmed? The first `Status:` decides, and its word is `confirmed`, written so.
+pub fn confirmed[&a](text: &a [byte]) -> [] bool {
+    return bytes.equal(status_word(text), "confirmed");
 }

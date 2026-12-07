@@ -1472,9 +1472,20 @@ One pass of what `cancho-company/tick.sh` did with three calls, in one process:
 Each part is the verb that exists, called with the same arguments, and takes and lets go of the company lock as that verb does. A part that
 refuses does not stop the next: an intake that fails leaves the run to work on what is admitted. A run stopped by a signal (exit 16) ends the
 tick before notify. After each part's own lines the tick prints `tick: intake <repo> exit N`, `tick: run exit N`, and `tick: notify exit N`
-or `tick: notify not configured`. Its last line is `tick: done intake <ok>/<n> run <N> notify <N|->`.
+or `tick: notify not configured`. Its last line is `tick: done intake <ok>/<n> unconfirmed <k> run <N> notify <N|->`.
 
 **Exit**: the run's (section 5's table: 0, 10 at a human gate, and so on). A notify that fails does not change it.
+
+**Only confirmed products (slice B2, added 2026-12-07).** Before a sensed repository's intake, the tick reads `forge/product.md` in the
+checkout its `repos` row names, at most 64 KiB.
+- **The rule.** The first `Status:` in the file decides. The word after it, with spaces and `*` skipped, must be `confirmed`, written so.
+  `Status: confirmed by the board` and `**Status: confirmed**` pass. `Status: draft`, `Status: Confirmed`, no `Status:` at all, no file,
+  or a file over 64 KiB do not.
+- **When it is not confirmed,** the repository is left out of this pass. The tick prints
+  `tick: intake <repo> skipped: tick-product-unconfirmed` and a `reason:` line, and reads nothing of its issues file and files nothing.
+  The tag is `tick-product-unconfirmed`. This is not a refusal of the tick: the next repository and the run go on, and the summary counts it under `unconfirmed`.
+- **What this does not do.** It filters intake only. A change of that repository admitted earlier is still worked on by `run`: the
+  journal is the company's, not a repository's.
 
 **Refusals**, before any part runs, nothing written:
 - `tick-not-configured`: the operator file has no `sense` object (exit 1);
