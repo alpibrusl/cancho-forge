@@ -43,9 +43,16 @@ A pass prints one summary line at the end, `tick: filed N, accepted N, opened N,
 nothing of it is filed. gateway has no `forge/` today, so it leaves the loop until it has one. Its open changes stay in the journal.
 
 **B3. The budget of D3.**
-- The manifest's budget becomes a rolling week of 5 USD per repository and 0.50 USD per change.
-- The mechanism is section 23's rolling and per-change budget, already built; only the numbers and the per-repository split are new.
-- A change whose worst cost would pass either ceiling is not started (`budget-exhausted`, as now).
+- The manifest's budget becomes a rolling week of 5 USD and 0.50 USD per change:
+  `"rolling": {"days": 7, "max_cents": 500}, "per_change": {"max_cents": 50}`.
+- The mechanism is section 23's rolling and per-change budget, already built. A change whose worst cost would pass either ceiling is not
+  started (`budget-exhausted`, as now).
+- **Built** (cancho-forge `company.md` section 23): `max_cents`, a ceiling in whole cents beside `max_cost` in whole dollars, which could
+  not say 0.50.
+- *(Corrected 2026-12-07, in place: this said the per-repository split of the budget is new code. It is not built. One company
+  directory per product makes the company's budget the product's: cancho-tools gets its own company directory and timer, and a later
+  product gets its own. The company's rolling ledger is a day's cost, not a repository's, and splitting it would mean a new replay
+  ledger in `company_state` for a case one directory per product does not have.)*
 
 **B4. The shadow record.** When a pull request is opened, Forge evaluates `autonomy.md` section 4's policy against its head commit.
 - It writes the verdict in the journal and as the PR body's last section:
