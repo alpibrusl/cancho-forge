@@ -122,6 +122,8 @@ that fails is reported as failed, and nothing is re-run under this rule.
 
 ## 7. Decisions for the board
 
+**Taken 2026-12-07: the owner took D8 and D9 as proposed** ("Take both, build B1"). The charter gate `go` is not decided.
+
 - **D8** Admission by author and label (section 4), for the board's account only. Proposed: yes.
 - **D9** Run B's week before slice A passes. Proposed: yes. While shadow lasts nothing merges unasked, and B4 writes `would merge:
   no` until there is a judge, so no step toward policy landing is taken on the session's proofs. The alternative is to fix A first
