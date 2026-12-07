@@ -306,4 +306,79 @@ owner sees the struck lines in the pull request.
 What it says. The program, not the model, kept the folder honest: an answer that broke the format lost its lines and said
 why, and nothing unsourced reached a file. The format is where the model failed, not the content: of five answers, two broke
 6.3's line shape (the full stop; one of them also the backquotes) and one ran past its bound. A second question, or a format the model breaks less (sources as a closing
-`Sources:` list, say), is the board's call before batch 2, with point 4's count.
+`Sources:` list, say), is the board's call before batch 2, with point 4's count. *(The owner read the drafts' trouble as deeper: the READMEs
+ are behind the code. Section 6.8 is the answer, designed the same day.)*
+
+### 6.8 The code before the documents (designed 2026-12-07, at the owner's word; nothing built)
+
+Batch 1's drafts said what the READMEs said, and a README is a claim about the code, not the code. cancho-gpu's README was last
+changed on 2026-12-05 at `4ddbf7e`; by 2026-12-07 37 commits had landed after it (merges not counted), 28 of them touching
+files outside `docs/` and `*.md`, among them Qwen4's mixture of experts, EuroLLM 22B and serving 32,768 positions. Its draft
+named none of it: its intents were two open issues of the README's time. And four of five drafts filled "What it will not do"
+with what is *not yet* done (a gap) in place of what is decided against (a refusal).
+
+**What the question is handed, besides 6.3's files** (each gathered by the operator's script, as the issues are, and each a
+source the program checks):
+
+| source | gathered by | names in an item |
+|---|---|---|
+| the effects of each program: `cancho authority <entry> --std`, for each `[[bin]]` of `cancho.toml` (or, with none, `src/*.cho`) | `ask.sh`, with the compiler at the product's pin | `` `authority` `` |
+| pull requests merged in the last 30 days: number, date, title | `run.sh`, `gh pr list --state merged` | `#<n>` |
+| the files of `src/` and the other top directories with code, by name only | the program (it reads the checkout already) | a path, as now |
+| how far the README is behind: its last commit, and the commits after it that touch files outside `docs/` and `*.md` (merges not counted) | `run.sh`, from a clone with its history (`--filter=blob:none`, not `--depth 1`) | not a source: a fact |
+
+The program takes `<issues>` as two lists in one file, the open issues and the merged pull requests (a third column `open` or
+`merged`, so a line is `<n>` tab `<state>` tab `<title>`); `#<n>` is a source when it is on either. `forge product draft` gains
+one argument, `<facts>`: the README's last commit and the count after it, written into `product.md`'s Facts with where they
+came from.
+
+**What the program does with them:**
+
+* **A README-only line is marked.** When the README is 10 or more code commits behind, an item whose sources are only files
+  ending `.md` is kept with ` — README only; the README is <k> code commits behind` after its sources, and printed
+  `kept ... (readme-only)`. The owner sees at a glance which lines to doubt.
+* **A refusal needs a refusal's source.** In "What it will not do", an item is kept only with `authority`, an issue or pull
+  request, or a document; and an item with the words `yet`, `not been`, `not built` or `so far` is struck there
+  (`struck will-not <k>: a gap, not a decision`). Gaps belong to the intents.
+* Nothing else of 6.3 changes: the four parts, the placeholder, the refusals, the private patterns.
+
+**What the question says, besides 6.3's rules:** what the code does now is in the merged pull requests and the authority
+report; the README may be behind (the count is given); a line the code or a pull request shows comes before one only the
+README says; intents follow the work merged in the last 30 days and the open issues; "will not do" is a decision, never a gap;
+and one example of a sources ending done right (`` (from `README.md`, #12) ``) and two done wrong (`(from README.md)`,
+`` (from `README.md`). ``).
+
+**Pass rule (committed before any run).** Batch 1 again, the same five repositories at their heads on the day of the run, a
+fresh `forge-folder` branch each (the five pull requests of 6.7 are closed and replaced, not stacked). Haiku, thinking off,
+8,000 tokens at most, whole-run cap **0.25 USD**.
+
+1. **Current.** In each repository that merged a pull request in the last 30 days, at least one kept intent names one of them.
+2. **Decisions, not gaps.** No kept item of "What it will not do", in any of the five, says `yet`, `not been`, `not built` or
+   `so far` (the program strikes them; the point is that the drafts are left with something: each of the five keeps at least
+   one item there or says it has none).
+3. **The format holds.** Across the five, items struck for their form (`no sources`, `not an item`, a source not `#<n>` or a
+   path in backquotes) are at most 1 in 10 of the items written.
+4. **Every fact has a source,** as 6.5 point 3, the new facts included.
+5. **The drafts are worth reading,** as 6.5 point 4: the owner confirms at least three of five with no change beyond reordering
+   or striking.
+6. **Inside the cap,** read from each ask's usage.
+7. **The gate,** with the new refusals and markings reached by tests.
+
+Points 1 to 3 are the program's reading and are reported the day of the run; 5 is the owner's.
+
+### 6.9 Keeping the documents current (a pointer; designed in `docs/always-on.md`, not here)
+
+6.8 only stops the draft trusting a stale README; it does not make the README current. That is maintenance, so it is the
+always-on loop's (slice B, `forge company tick`), as three things it does each tick, to be designed there:
+
+* **Drift is counted.** The same count as 6.8, the README's code commits behind, for every product the loop watches; past a
+  bound (to be set there) a `README` intent is opened in the product, a `draft` for the board like any other.
+* **The rewrite is checked against the code.** A stage rewrites the README from the code, the authority report and the pull
+  requests merged since; a judge checks each claim it makes against them. The owner's rule is that a README is rewritten,
+  not added to, on every merge.
+* **Numbers are generated, not typed.** A figure the README quotes from a measurement (tokens a second, a test count) comes
+  from a file a script writes and CI checks with `--check`, as cancho-tools checks its schemas and manifest; a number cannot
+  go stale when CI writes it.
+
+And the same for this folder: the derived facts of `product.md` are derived again each tick, and a folder whose facts differ
+from its code is stale, which Forge says before acting on it.
