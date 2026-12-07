@@ -106,7 +106,8 @@ camera case's files in cancho-os are the ones the runs of sections 38 to 45 of t
 
 > Designed 2026-12-07, at the owner's word ("merge both, then init"). The program is *(built)* (same day, at the
 > owner's word "yes, build it"); points 1 and 2 of its pass rule are measured (section 6.6), point 1 failed. The drafting
-> question (6.3) and the batches (6.4) are not built.
+> step (6.3) and batch 1 (6.4) are *(built)* and measured (section 6.7, at the word "build the draft first"): points 3 and 5
+> pass; point 4 is the owner's, in the pull requests.
 
 Three repositories have the folder, each written by a session and read by the owner: cancho-os, cancho-tools and
 cancho-jpeg. The always-on loop (`docs/always-on.md`) can only watch a repository that says what it is for, so the
@@ -259,4 +260,50 @@ program's. The board decided the same day: the seven are added to cancho-tools' 
 are not. Two changes would make the rule agree, and either needs the board's word before a second run, with a new pass
 rule: count a word only outside comments (which needs a comment syntax a file kind, so `.py`, `.sh`, `.js`, `.cho`), or
 count `scripts/` only where a line clones, fetches or pins (`git clone`, `fetch`, `_REF`, `_REV`), as cancho-os and
-cancho-rl do. Points 3 to 5 wait for the drafting question, which is not built.
+cancho-rl do. Points 3 to 5 wait for the drafting question, which is not built. *(Built the same day: section 6.7.)*
+
+### 6.7 Batch 1: reading of points 3 and 5 (2026-12-07, the session's)
+
+Built: `forge product draft` (6.3; `src/product_draft.cho`, pure, 9 unit tests; `src/product_draft_cmd.cho`;
+`scripts/check_product_draft.sh` in the gate, every refusal reached and each shown to leave `product.md` unchanged). The forge
+binary's effects are unchanged (`cancho authority`: the same `performs` list, 29 more pure functions). `spike/product-init/ask.sh`
+and `run.sh` as 6.3 and 6.4 say. The five repositories of 6.4, shallow clones at the heads in `batch1/run1/<repo>/head`; Haiku
+(`claude-haiku-5-5`), thinking off, 1 and 5 USD a million tokens in and out. Evidence: `spike/product-init/batch1/`.
+
+**Run 1** (4,000 tokens of answer at most). Two of five drafts came out empty and one was refused:
+
+* cancho-agent (12 items) and cancho-code (19) wrote every item `... (from <source>).`, a full stop after the sources. 6.3
+  says an item *ends* with its sources, so the program struck all 31, rightly by its rule, and wrote three empty parts and no
+  intent for each.
+* cancho-gpu's answer stopped at the bound, 4,000 tokens, before `END`: `draft-answer-invalid`, nothing written.
+* cancho-db (14 items) and cancho-ssh (13) were kept whole.
+
+**Changed after run 1, said here, not hidden.** (a) The program takes one full stop after the sources as the sentence's, and
+drops it (`product_draft.item`, a test of it). (b) cancho-gpu was asked again with 8,000 tokens at most. **Run 2**
+(`run.sh` with `REDO=1`: the same clones at the same heads; the folder made again; a reply that ended with `END` kept, not asked
+again, so only cancho-gpu was asked):
+
+| repository | open issues | items kept | struck | intents | asked, USD |
+|---|---|---|---|---|---|
+| cancho-agent | 0 | 12 | 0 | 4 | 0.0167 |
+| cancho-code | 25 | 8 | 11 | 5 | 0.0227 |
+| cancho-db | 2 | 14 | 0 | 5 | 0.0253 |
+| cancho-ssh | 0 | 13 | 0 | 4 | 0.0181 |
+| cancho-gpu | 24 | 16 | 0 | 5 | 0.0414 (run 1, cut off) + 0.0419 |
+
+cancho-code's 11 struck items all name `(from README.md)` with no backquotes, which 6.3 does not take as a source; the 8 kept
+are those that name an issue. Left as the rule says: what the README says of cancho-code is missing from its draft, and the
+owner sees the struck lines in the pull request.
+
+3. **Every fact has a source: pass**, all five (run 2). Every sibling line printed with the file that gave it, every item of
+   the drafted parts ends `(from ...)` with a source the program found, and no pattern of rule 3 in any folder (`run.sh`'s
+   check, and `draft-private` in the program). In run 1 too, but only because the program struck what had none.
+5. **Inside the cap: pass.** Both runs together, read from each ask's own usage line: **0.1662 USD of 0.25** (run 1 0.1243,
+   run 2 0.0419). The worst any single question could have cost was 0.0658.
+4. **The drafts are worth reading:** the owner's, in the five pull requests opened from `run.sh`'s branches (`forge-folder`).
+   Not read yet.
+
+What it says. The program, not the model, kept the folder honest: an answer that broke the format lost its lines and said
+why, and nothing unsourced reached a file. The format is where the model failed, not the content: of five answers, two broke
+6.3's line shape (the full stop; one of them also the backquotes) and one ran past its bound. A second question, or a format the model breaks less (sources as a closing
+`Sources:` list, say), is the board's call before batch 2, with point 4's count.
