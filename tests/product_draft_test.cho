@@ -1,0 +1,243 @@
+edition 9;
+
+import std.bytes;
+import std.test;
+import forge.product_draft;
+
+// Unit tests for src/product_draft.cho (docs/product-folder.md section 6.3): the answer's four parts, an item and its sources, the
+// operator's list of issues, the patterns of rule 3, the placeholder, and every refusal's tag. Run with `cancho test`.
+
+fn test_the_codes_have_their_tags() -> [] int {
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_folder_missing()), "draft-folder-missing"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_not_a_draft()), "draft-not-a-draft"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_answer_invalid()), "draft-answer-invalid"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_issues_invalid()), "draft-issues-invalid"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_private()), "draft-private"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_write_failed()), "draft-write-failed"));
+    test.assert(bytes.equal(product_draft.rule_name(product_draft.draft_facts_invalid()), "draft-facts-invalid"));
+    test.assert(bytes.equal(product_draft.rule_name(0), "unknown"));
+    return 0;
+}
+
+fn test_the_four_parts() -> [] int {
+    region g {
+        let out = alloc_slice[g](8, 0);
+        let t = "\n## What it is for\n- a (from `README.md`)\n## Whom it serves first\n## What it will not do\nx\n## Intents, in order (draft)\n1. y (from #3)\nEND\n\n";
+        test.assert(product_draft.parts(t, out) == 0);
+        test.assert(bytes.equal(t[out[0]..out[1]], "- a (from `README.md`)\n"));
+        test.assert(out[2] == out[3]);
+        test.assert(bytes.equal(t[out[4]..out[5]], "x\n"));
+        test.assert(bytes.equal(t[out[6]..out[7]], "1. y (from #3)\n"));
+        // trailing spaces on a heading or END are allowed; END with no line feed after it
+        test.assert(product_draft.parts("## What it is for \n## Whom it serves first\n## What it will not do\n## Intents, in order (draft)\nEND", out) == 0);
+        // text before the first heading
+        test.assert(product_draft.parts("Here it is:\n## What it is for\n## Whom it serves first\n## What it will not do\n## Intents, in order (draft)\nEND\n", out) == 0 - 1);
+        // out of order, one missing, no END, END early, text after END
+        test.assert(product_draft.parts("## Whom it serves first\n## What it is for\n## What it will not do\n## Intents, in order (draft)\nEND\n", out) == 0 - 1);
+        test.assert(product_draft.parts("## What it is for\n## What it will not do\n## Intents, in order (draft)\nEND\n", out) == 0 - 1);
+        test.assert(product_draft.parts("## What it is for\n## Whom it serves first\n## What it will not do\n## Intents, in order (draft)\n1. a (from #1)\n", out) == 0 - 1);
+        test.assert(product_draft.parts("## What it is for\nEND\n## Whom it serves first\n## What it will not do\n## Intents, in order (draft)\n", out) == 0 - 1);
+        test.assert(product_draft.parts("## What it is for\n## Whom it serves first\n## What it will not do\n## Intents, in order (draft)\nEND\nmore\n", out) == 0 - 1);
+        test.assert(product_draft.parts("", out) == 0 - 1);
+        let short = alloc_slice[g](7, 0);
+        test.assert(product_draft.parts("## What it is for\n## Whom it serves first\n## What it will not do\n## Intents, in order (draft)\nEND\n", short) == 0 - 1);
+    }
+    return 0;
+}
+
+fn test_an_item_and_its_sources() -> [] int {
+    region g {
+        let out = alloc_slice[g](4, 0);
+        let l = "- Small tools for agents (from `README.md`, #9)  ";
+        test.assert(product_draft.item(l, false, out) == 1);
+        test.assert(bytes.equal(l[out[0]..out[1]], "Small tools for agents"));
+        test.assert(bytes.equal(l[out[2]..out[3]], "`README.md`, #9"));
+        let i = "12. Split the archive (from #59)";
+        test.assert(product_draft.item(i, true, out) == 1);
+        test.assert(bytes.equal(i[out[0]..out[1]], "Split the archive"));
+        // one full stop after the sources is allowed, and is not part of them; two are not
+        let f = "- Agents (from `README.md`).";
+        test.assert(product_draft.item(f, false, out) == 1);
+        test.assert(bytes.equal(f[out[2]..out[3]], "`README.md`"));
+        test.assert(product_draft.item("- Agents (from `README.md`)..", false, out) == 0 - 2);
+        test.assert(product_draft.item("- Agents.", false, out) == 0 - 2);
+        test.assert(product_draft.item("   ", false, out) == 0);
+        test.assert(product_draft.item("", true, out) == 0);
+        // no sources, sources not at the end, empty sources
+        test.assert(product_draft.item("- Small tools", false, out) == 0 - 2);
+        test.assert(product_draft.item("- Small (from #1) tools", false, out) == 0 - 2);
+        test.assert(product_draft.item("- Small tools (from )", false, out) == 0 - 2);
+        // not an item: the wrong mark for the part, no text, prose
+        test.assert(product_draft.item("1. a (from #1)", false, out) == 0 - 1);
+        test.assert(product_draft.item("- a (from #1)", true, out) == 0 - 1);
+        test.assert(product_draft.item("1234. a (from #1)", true, out) == 0 - 1);
+        test.assert(product_draft.item("- (from #1)", false, out) == 0 - 1);
+        test.assert(product_draft.item("Some prose (from #1)", false, out) == 0 - 1);
+        test.assert(product_draft.item("-", false, out) == 0 - 1);
+        let short = alloc_slice[g](3, 0);
+        test.assert(product_draft.item("- a (from #1)", false, short) == 0 - 1);
+    }
+    return 0;
+}
+
+fn test_the_sources_one_by_one() -> [] int {
+    region g {
+        let out = alloc_slice[g](3, 0);
+        let s = "#12, `docs/a b.md`,`README.md`";
+        test.assert(product_draft.next_source(s, 0, out) == 1);
+        test.assert(out[0] == 12);
+        let a = out[2];
+        test.assert(product_draft.next_source(s, a, out) == 2);
+        test.assert(bytes.equal(s[out[0]..out[1]], "docs/a b.md"));
+        let b = out[2];
+        test.assert(product_draft.next_source(s, b, out) == 2);
+        test.assert(bytes.equal(s[out[0]..out[1]], "README.md"));
+        test.assert(product_draft.next_source(s, out[2], out) == 0);
+        test.assert(product_draft.next_source("README.md", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("#", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("#1234567890", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("``", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("`a", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("#1 #2", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("#1,", 0, out) == 0 - 1);
+        test.assert(product_draft.next_source("#1", 0 - 1, out) == 0 - 1);
+    }
+    return 0;
+}
+
+fn test_a_path_to_look_for() -> [] int {
+    test.assert(product_draft.path_ok("README.md"));
+    test.assert(product_draft.path_ok("docs/a.md"));
+    test.assert(product_draft.path_ok("forge.md"));
+    test.assert(product_draft.path_ok("") == false);
+    test.assert(product_draft.path_ok("/etc/passwd") == false);
+    test.assert(product_draft.path_ok("../x") == false);
+    test.assert(product_draft.path_ok("a/../x") == false);
+    test.assert(product_draft.path_ok("./x") == false);
+    test.assert(product_draft.path_ok("a//b") == false);
+    test.assert(product_draft.path_ok("a/") == false);
+    test.assert(product_draft.path_ok("a b") == false);
+    test.assert(product_draft.path_ok("forge/product.md") == false);
+    test.assert(product_draft.path_ok("forge") == false);
+    return 0;
+}
+
+fn test_the_list_of_issues() -> [] int {
+    let t = "9\topen\tAgent evaluation\n59\tmerged\tBulk and glob\n";
+    test.assert(product_draft.issues_ok(t));
+    test.assert(product_draft.issues_ok(""));
+    test.assert(product_draft.issues_ok("9\topen\tno line feed"));
+    test.assert(product_draft.has_issue(t, 59));
+    test.assert(product_draft.has_issue(t, 9));
+    test.assert(product_draft.has_issue(t, 5) == false);
+    test.assert(product_draft.has_issue("", 1) == false);
+    test.assert(product_draft.issues_ok("9 Agent\n") == false);
+    test.assert(product_draft.issues_ok("9\tAgent\n") == false);
+    test.assert(product_draft.issues_ok("9\tclosed\tAgent\n") == false);
+    test.assert(product_draft.issues_ok("x\topen\tAgent\n") == false);
+    test.assert(product_draft.issues_ok("9\topen\t \n") == false);
+    test.assert(product_draft.issues_ok("9\topen\ta\tb\n") == false);
+    test.assert(product_draft.issues_ok("9\topen\ta\n\n") == false);
+    return 0;
+}
+
+fn test_the_facts_file() -> [] int {
+    region g {
+        let out = alloc_slice[g](6, 0);
+        let t = "readme\t4ddbf7e\t2026-12-05\t28\nauthority\tyes\n";
+        test.assert(product_draft.facts(t, out) == 0);
+        test.assert(bytes.equal(t[out[0]..out[1]], "4ddbf7e"));
+        test.assert(bytes.equal(t[out[2]..out[3]], "2026-12-05"));
+        test.assert(out[4] == 28);
+        test.assert(out[5] == 1);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tno", out) == 0);
+        test.assert(out[4] == 0 - 1);
+        test.assert(out[5] == 0);
+        // what is not one
+        test.assert(product_draft.facts("", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\tnone\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tmaybe\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tyes\nmore\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4DDBF7E\t2026-12-05\t28\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7\t2026-12-05\t28\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026/12/05\t28\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\t\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\t2x\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\t123456789\nauthority\tyes\n", out) == 0 - 1);
+        test.assert(product_draft.facts("readme\t4ddbf7e\t2026-12-05\nauthority\tyes\n", out) == 0 - 1);
+        let short = alloc_slice[g](5, 0);
+        test.assert(product_draft.facts("readme\tnone\nauthority\tno\n", short) == 0 - 1);
+        test.assert(product_draft.readme_bound() == 10);
+    }
+    return 0;
+}
+
+fn test_which_sources_a_line_has() -> [] int {
+    test.assert(product_draft.only_documents("`README.md`"));
+    test.assert(product_draft.only_documents("`README.md`, `docs/a.md`"));
+    test.assert(product_draft.only_documents("`README.md`, #3") == false);
+    test.assert(product_draft.only_documents("`src/a.cho`") == false);
+    test.assert(product_draft.only_documents("`authority`") == false);
+    test.assert(product_draft.only_documents("") == false);
+    test.assert(product_draft.refusal_sources("`authority`"));
+    test.assert(product_draft.refusal_sources("#12, `README.md`"));
+    test.assert(product_draft.refusal_sources("`cancho.toml`") == false);
+    test.assert(product_draft.refusal_sources("`README.md`, `src/x.cho`") == false);
+    test.assert(product_draft.refusal_sources("") == false);
+    return 0;
+}
+
+fn test_a_gap_is_not_a_decision() -> [] int {
+    test.assert(product_draft.gap_words("No AG-UI endpoint yet"));
+    test.assert(product_draft.gap_words("It has not been reviewed"));
+    test.assert(product_draft.gap_words("The shadow run is Not Built"));
+    test.assert(product_draft.gap_words("Only verify.py reads them so far"));
+    test.assert(product_draft.gap_words("Yet another"));
+    test.assert(product_draft.gap_words("No passwords: publickey only") == false);
+    test.assert(product_draft.gap_words("No port forwarding and no SFTP") == false);
+    test.assert(product_draft.gap_words("Not a speed project; yetis aside") == false);
+    test.assert(product_draft.gap_words("so") == false);
+    test.assert(product_draft.gap_words("") == false);
+    return 0;
+}
+
+fn test_the_patterns_of_rule_3() -> [] int {
+    test.assert(product_draft.private_at("the board is dc:a6:32:01:02:03 here") == 13);
+    test.assert(product_draft.private_at("DC:A6:32:01:02:03") == 0);
+    test.assert(product_draft.private_at("dc:a6:32:xx:xx:xx") < 0);
+    test.assert(product_draft.private_at("a time 12:30:45") < 0);
+    test.assert(product_draft.private_at("x:dc:a6:32:01:02:03") < 0);
+    test.assert(product_draft.private_at("x -----BEGIN OPENSSH") == 2);
+    test.assert(product_draft.private_at("sk-ant-api03") == 0);
+    test.assert(product_draft.private_at("ghp_abc") == 0);
+    test.assert(product_draft.private_at("github_pat_abc") == 0);
+    test.assert(product_draft.private_at("AKIAABCDEFGHIJKLMNOP") == 0);
+    test.assert(product_draft.private_at("AKIA is a word") < 0);
+    test.assert(product_draft.private_at("Small tools that agents can rely on.") < 0);
+    test.assert(product_draft.private_at("") < 0);
+    return 0;
+}
+
+fn test_lines_and_control_bytes() -> [] int {
+    test.assert(product_draft.has_control("a\tb\nc") == false);
+    test.assert(product_draft.has_control("a\rb"));
+    test.assert(product_draft.has_control("a\0b"));
+    test.assert(product_draft.blank(" \t"));
+    test.assert(product_draft.blank(""));
+    test.assert(product_draft.blank(" x") == false);
+    test.assert(product_draft.line_end("ab\ncd", 0) == 2);
+    test.assert(product_draft.line_end("ab\ncd", 3) == 5);
+    return 0;
+}
+
+fn test_the_placeholder_once() -> [] int {
+    let p = product_draft.placeholder();
+    test.assert(product_draft.placeholders(p) == 1);
+    test.assert(product_draft.placeholders("# x\n\nStatus: draft.\n") == 0);
+    test.assert(product_draft.placeholders("a\n<!-- The drafted half goes here: what it is for, whom it serves, what it will not do, and the intents in order. -->\nb\n") == 1);
+    test.assert(product_draft.placeholders("<!-- The drafted half goes here: what it is for, whom it serves, what it will not do, and the intents in order. -->\n<!-- The drafted half goes here: what it is for, whom it serves, what it will not do, and the intents in order. -->\n") == 2);
+    test.assert(product_draft.placeholders("  <!-- The drafted half goes here: what it is for, whom it serves, what it will not do, and the intents in order. -->\n") == 0);
+    test.assert(bytes.equal(product_draft.heading(3), "## Intents, in order (draft)"));
+    test.assert(product_draft.max_intents() == 5);
+    return 0;
+}

@@ -1,0 +1,656 @@
+edition 9;
+module forge.product_draft;
+
+import std.bytes;
+
+// The pure half of `forge product draft` (docs/product-folder.md, section 6.3): the model's answer read into parts and items, each
+// item's sources, the operator's list of issues, and the patterns of rule 3 of section 2 a program can see. Text in, positions and
+// numbers out, no capability, and no text reaches a trap. `forge.product_draft_cmd` reads the files and writes `product.md`.
+
+// ---- the refusals (section 6.3) -------------------------------------------------------------------------------------------
+
+pub fn draft_folder_missing() -> [] int {
+    return 1;
+}
+
+pub fn draft_not_a_draft() -> [] int {
+    return 2;
+}
+
+pub fn draft_answer_invalid() -> [] int {
+    return 3;
+}
+
+pub fn draft_issues_invalid() -> [] int {
+    return 4;
+}
+
+pub fn draft_private() -> [] int {
+    return 5;
+}
+
+pub fn draft_write_failed() -> [] int {
+    return 6;
+}
+
+pub fn draft_facts_invalid() -> [] int {
+    return 7;
+}
+
+pub fn rule_name(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "draft-folder-missing";
+    }
+    if code == 2 {
+        return "draft-not-a-draft";
+    }
+    if code == 3 {
+        return "draft-answer-invalid";
+    }
+    if code == 4 {
+        return "draft-issues-invalid";
+    }
+    if code == 5 {
+        return "draft-private";
+    }
+    if code == 6 {
+        return "draft-write-failed";
+    }
+    if code == 7 {
+        return "draft-facts-invalid";
+    }
+    return "unknown";
+}
+
+// The largest answer read; a larger one is draft-answer-invalid.
+pub fn max_answer() -> [] int {
+    return 65536;
+}
+
+// The most intents kept; the sixth and after are struck.
+pub fn max_intents() -> [] int {
+    return 5;
+}
+
+// The line `forge product init` writes where the drafted half goes.
+pub fn placeholder() -> [] &static [byte] {
+    return "<!-- The drafted half goes here: what it is for, whom it serves, what it will not do, and the intents in order. -->";
+}
+
+// What a part left with no item says.
+pub fn nothing_line() -> [] &static [byte] {
+    return "- Nothing in the files this was drafted from.";
+}
+
+// The heading of part `k` (0 to 3), as the answer must write it and as `product.md` gets it.
+pub fn heading(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "## What it is for";
+    }
+    if k == 1 {
+        return "## Whom it serves first";
+    }
+    if k == 2 {
+        return "## What it will not do";
+    }
+    return "## Intents, in order (draft)";
+}
+
+// A short name of part `k`, for the printed lines.
+pub fn part_name(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "for";
+    }
+    if k == 1 {
+        return "serves";
+    }
+    if k == 2 {
+        return "will-not";
+    }
+    return "intent";
+}
+
+// ---- lines ----------------------------------------------------------------------------------------------------------------
+
+// One past the end of the line that begins at `at` (its line feed excluded).
+pub fn line_end[&t](t: &t [byte], at: int) -> [] int {
+    var e = at;
+    while e < len(t) && int_of(t[e]) != 10 {
+        e = e + 1;
+    }
+    return e;
+}
+
+// Is the line only spaces and tabs (or nothing)?
+pub fn blank[&l](l: &l [byte]) -> [] bool {
+    var i = 0;
+    while i < len(l) {
+        let c = int_of(l[i]);
+        if c != 32 && c != 9 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Is there a byte below 32 that is not a tab or a line feed, or the byte 127?
+pub fn has_control[&t](t: &t [byte]) -> [] bool {
+    var i = 0;
+    while i < len(t) {
+        let c = int_of(t[i]);
+        if c < 32 && c != 9 && c != 10 || c == 127 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The end of `l` with its trailing spaces and tabs taken off.
+fn trimmed_end[&l](l: &l [byte], from: int) -> [] int {
+    var e = len(l);
+    while e > from && (int_of(l[e - 1]) == 32 || int_of(l[e - 1]) == 9) {
+        e = e - 1;
+    }
+    return e;
+}
+
+// ---- the answer's parts ---------------------------------------------------------------------------------------------------
+
+// The four parts of the answer `t`: `out[2k]`, `out[2k+1]` the bytes of part `k`'s body (after its heading's line, up to the next
+// heading or the `END` line). Before the first heading and after `END` only blank lines. 0, or -1 when the headings are not the
+// four in order or there is no `END` after them. `out` holds at least 8.
+pub fn parts[&t, &o](t: &t [byte], out: &!o [int]) -> [] int {
+    if len(out) < 8 {
+        return 0 - 1;
+    }
+    var at = 0;
+    var k = 0;
+    var ended = false;
+    while at < len(t) {
+        let e = line_end(t, at);
+        let l = t[at..e];
+        var next = e + 1;
+        if next > len(t) {
+            next = len(t);
+        }
+        if ended {
+            if blank(l) == false {
+                return 0 - 1;
+            }
+        } else if k < 4 && bytes.equal(t[at..trimmed_end(l, 0) + at], heading(k)) {
+            if k > 0 {
+                out[2 * k - 1] = at;
+            }
+            out[2 * k] = next;
+            k = k + 1;
+        } else if bytes.equal(t[at..trimmed_end(l, 0) + at], "END") {
+            if k != 4 {
+                return 0 - 1;
+            }
+            out[7] = at;
+            ended = true;
+        } else if k == 0 && blank(l) == false {
+            return 0 - 1;
+        }
+        at = next;
+    }
+    if ended {
+        return 0;
+    }
+    return 0 - 1;
+}
+
+// ---- items ----------------------------------------------------------------------------------------------------------------
+
+// One line `l` of a part: 0 blank; 1 an item with sources, its text `l[out[0]..out[1]]` and its sources `l[out[2]..out[3]]` (inside
+// `(from ` and `)`); -1 not an item (no `- ` in the first three parts, no `<n>. ` in the intents, or no text); -2 an item with no
+// `(from ...)` at its end. `intent` says which kind of part. `out` holds at least 4.
+pub fn item[&l, &o](l: &l [byte], intent: bool, out: &!o [int]) -> [] int {
+    if len(out) < 4 {
+        return 0 - 1;
+    }
+    if blank(l) {
+        return 0;
+    }
+    var start = 0;
+    if intent {
+        var d = 0;
+        while d < len(l) && d < 3 && bytes.is_digit(int_of(l[d])) {
+            d = d + 1;
+        }
+        if d == 0 || d + 2 > len(l) || int_of(l[d]) != 46 || int_of(l[d + 1]) != 32 {
+            return 0 - 1;
+        }
+        start = d + 2;
+    } else {
+        if len(l) < 2 || int_of(l[0]) != 45 || int_of(l[1]) != 32 {
+            return 0 - 1;
+        }
+        start = 2;
+    }
+    var e = trimmed_end(l, start);
+    if e <= start {
+        return 0 - 1;
+    }
+    // one full stop after the sources is the sentence's, not theirs (section 6.7: run 1's answers ended so)
+    if e - start >= 2 && int_of(l[e - 1]) == 46 && int_of(l[e - 2]) == 41 {
+        e = e - 1;
+    }
+    // the last `(from ` of the line, which must close the line
+    var p = 0 - 1;
+    var i = start;
+    while i + 6 <= e {
+        if bytes.equal(l[i..i + 6], "(from ") {
+            p = i;
+        }
+        i = i + 1;
+    }
+    if p < 0 || int_of(l[e - 1]) != 41 || p + 6 >= e - 1 {
+        return 0 - 2;
+    }
+    let te = trimmed_end(l[0..p], start);
+    if te <= start {
+        return 0 - 1;
+    }
+    out[0] = start;
+    out[1] = te;
+    out[2] = p + 6;
+    out[3] = e - 1;
+    return 1;
+}
+
+// The next source of the sources `s` from `from`: 0 when there are none left; 1 an issue, its number in `out[0]`; 2 a path,
+// `s[out[0]..out[1]]`; -1 anything else. `out[2]` is where the one after begins. Sources are apart by `,` and spaces. `out` holds
+// at least 3.
+pub fn next_source[&s, &o](s: &s [byte], from: int, out: &!o [int]) -> [] int {
+    if len(out) < 3 || from < 0 {
+        return 0 - 1;
+    }
+    var i = from;
+    while i < len(s) && int_of(s[i]) == 32 {
+        i = i + 1;
+    }
+    if i >= len(s) {
+        return 0;
+    }
+    var kind = 0 - 1;
+    var after = i;
+    if int_of(s[i]) == 35 {
+        var n = 0;
+        var d = i + 1;
+        while d < len(s) && bytes.is_digit(int_of(s[d])) && d - i <= 9 {
+            n = n * 10 + bytes.digit_of(int_of(s[d]));
+            d = d + 1;
+        }
+        if d == i + 1 || d - i > 9 {
+            return 0 - 1;
+        }
+        out[0] = n;
+        kind = 1;
+        after = d;
+    } else if int_of(s[i]) == 96 {
+        var c = i + 1;
+        while c < len(s) && int_of(s[c]) != 96 {
+            c = c + 1;
+        }
+        if c >= len(s) || c == i + 1 {
+            return 0 - 1;
+        }
+        out[0] = i + 1;
+        out[1] = c;
+        kind = 2;
+        after = c + 1;
+    } else {
+        return 0 - 1;
+    }
+    while after < len(s) && int_of(s[after]) == 32 {
+        after = after + 1;
+    }
+    if after < len(s) {
+        if int_of(s[after]) != 44 {
+            return 0 - 1;
+        }
+        after = after + 1;
+        // a `,` must have a source after it
+        var j = after;
+        while j < len(s) && int_of(s[j]) == 32 {
+            j = j + 1;
+        }
+        if j >= len(s) {
+            return 0 - 1;
+        }
+    }
+    out[2] = after;
+    return kind;
+}
+
+// Is `p` a path the program may look for in a checkout: relative, components that are names (no empty one, no `.` or `..`), no
+// space or control byte, at most 255 bytes, and not in `forge/` (the folder being written is not a source).
+pub fn path_ok[&p](p: &p [byte]) -> [] bool {
+    if len(p) == 0 || len(p) > 255 {
+        return false;
+    }
+    var i = 0;
+    while i < len(p) {
+        let c = int_of(p[i]);
+        if c <= 32 || c == 127 || c == 96 {
+            return false;
+        }
+        i = i + 1;
+    }
+    var at = 0;
+    while at <= len(p) {
+        var e = at;
+        while e < len(p) && int_of(p[e]) != 47 {
+            e = e + 1;
+        }
+        let c = p[at..e];
+        if len(c) == 0 || bytes.equal(c, ".") || bytes.equal(c, "..") {
+            return false;
+        }
+        if at == 0 && bytes.equal(c, "forge") {
+            return false;
+        }
+        at = e + 1;
+    }
+    return true;
+}
+
+// ---- the operator's issues ------------------------------------------------------------------------------------------------
+
+// The number at the start of the line `l` of the list (section 6.8: an open issue, or a pull request merged in the last 30 days),
+// or -1 when the line is not `<number>` tab `open` or `merged` tab `<title>` (a title that is not blank and has no control byte).
+fn issue_number[&l](l: &l [byte]) -> [] int {
+    var d = 0;
+    var n = 0;
+    while d < len(l) && d < 9 && bytes.is_digit(int_of(l[d])) {
+        n = n * 10 + bytes.digit_of(int_of(l[d]));
+        d = d + 1;
+    }
+    if d == 0 || d >= len(l) || int_of(l[d]) != 9 {
+        return 0 - 1;
+    }
+    let rest = l[d + 1..len(l)];
+    var s = 0;
+    if bytes.starts_with(rest, "open\t") {
+        s = 5;
+    } else if bytes.starts_with(rest, "merged\t") {
+        s = 7;
+    } else {
+        return 0 - 1;
+    }
+    let title = rest[s..len(rest)];
+    if blank(title) || has_control(title) || bytes.count_byte(title, 9) > 0 {
+        return 0 - 1;
+    }
+    return n;
+}
+
+// Is `t` a list of issues: lines `<number>` tab `<title>`, the last one with or without its line feed, or nothing at all?
+pub fn issues_ok[&t](t: &t [byte]) -> [] bool {
+    var at = 0;
+    while at < len(t) {
+        let e = line_end(t, at);
+        if issue_number(t[at..e]) < 0 {
+            return false;
+        }
+        at = e + 1;
+    }
+    return true;
+}
+
+// Is issue `n` on the list `t` (one `issues_ok` took)?
+pub fn has_issue[&t](t: &t [byte], n: int) -> [] bool {
+    var at = 0;
+    while at < len(t) {
+        let e = line_end(t, at);
+        if issue_number(t[at..e]) == n {
+            return true;
+        }
+        at = e + 1;
+    }
+    return false;
+}
+
+// ---- rule 3 of section 2 --------------------------------------------------------------------------------------------------
+
+fn hex(c: int) -> [] bool {
+    return c >= 48 && c <= 57 || c >= 97 && c <= 102 || c >= 65 && c <= 70;
+}
+
+fn upper_or_digit(c: int) -> [] bool {
+    return c >= 65 && c <= 90 || c >= 48 && c <= 57;
+}
+
+// Six pairs of hexadecimal digits joined by `:` at `i`, with no hexadecimal digit or `:` before them.
+fn mac_at[&t](t: &t [byte], i: int) -> [] bool {
+    if i + 17 > len(t) {
+        return false;
+    }
+    if i > 0 && (hex(int_of(t[i - 1])) || int_of(t[i - 1]) == 58) {
+        return false;
+    }
+    var k = 0;
+    while k < 6 {
+        let a = i + 3 * k;
+        if hex(int_of(t[a])) == false || hex(int_of(t[a + 1])) == false {
+            return false;
+        }
+        if k < 5 && int_of(t[a + 2]) != 58 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Where in `t` the first pattern of rule 3 a program can see begins (section 6.3), or -1: a hardware address (six pairs of
+// hexadecimal digits joined by `:`), a PEM block (`-----BEGIN`), an Anthropic key (`sk-ant-`), a GitHub token (`ghp_`,
+// `github_pat_`), an AWS key (`AKIA` and 16 capitals or digits).
+pub fn private_at[&t](t: &t [byte]) -> [] int {
+    var i = 0;
+    while i < len(t) {
+        if mac_at(t, i) {
+            return i;
+        }
+        let rest = t[i..len(t)];
+        if bytes.starts_with(rest, "-----BEGIN") || bytes.starts_with(rest, "sk-ant-") || bytes.starts_with(rest, "ghp_") || bytes.starts_with(rest, "github_pat_") {
+            return i;
+        }
+        if bytes.starts_with(rest, "AKIA") && len(rest) >= 20 {
+            var k = 4;
+            while k < 20 && upper_or_digit(int_of(rest[k])) {
+                k = k + 1;
+            }
+            if k == 20 {
+                return i;
+            }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// How many times the placeholder line is in `md`, as a whole line.
+pub fn placeholders[&m](md: &m [byte]) -> [] int {
+    var n = 0;
+    var at = 0;
+    while at < len(md) {
+        let e = line_end(md, at);
+        if bytes.equal(md[at..e], placeholder()) {
+            n = n + 1;
+        }
+        at = e + 1;
+    }
+    return n;
+}
+
+// ---- the facts of section 6.8 ---------------------------------------------------------------------------------------------
+
+// How many code commits behind the README must be before a line only it says is marked.
+pub fn readme_bound() -> [] int {
+    return 10;
+}
+
+fn lower_hex(c: int) -> [] bool {
+    return c >= 48 && c <= 57 || c >= 97 && c <= 102;
+}
+
+// The facts file the operator's script writes (section 6.8): two lines,
+//   `readme` tab `<commit>` tab `<YYYY-MM-DD>` tab `<code commits after it>`   (or `readme` tab `none`)
+//   `authority` tab `yes` | `no`
+// the last line feed optional. `out[0..2]` the commit, `out[2..4]` the date (both 0 when none), `out[4]` the count (-1 when there
+// is no README), `out[5]` 1 when the effects report was handed. 0, or -1 when the file is not that. `out` holds at least 6.
+pub fn facts[&t, &o](t: &t [byte], out: &!o [int]) -> [] int {
+    if len(out) < 6 {
+        return 0 - 1;
+    }
+    let e1 = line_end(t, 0);
+    let l1 = t[0..e1];
+    if e1 >= len(t) {
+        return 0 - 1;
+    }
+    let e2 = line_end(t, e1 + 1);
+    let l2 = t[e1 + 1..e2];
+    if e2 < len(t) && e2 + 1 != len(t) {
+        return 0 - 1;
+    }
+    if bytes.equal(l2, "authority\tyes") {
+        out[5] = 1;
+    } else if bytes.equal(l2, "authority\tno") {
+        out[5] = 0;
+    } else {
+        return 0 - 1;
+    }
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    out[4] = 0 - 1;
+    if bytes.equal(l1, "readme\tnone") {
+        return 0;
+    }
+    if bytes.starts_with(l1, "readme\t") == false {
+        return 0 - 1;
+    }
+    // the commit: 7 to 40 lower-case hexadecimal digits
+    var c = 7;
+    while c < len(l1) && lower_hex(int_of(l1[c])) {
+        c = c + 1;
+    }
+    if c - 7 < 7 || c - 7 > 40 || c >= len(l1) || int_of(l1[c]) != 9 {
+        return 0 - 1;
+    }
+    // the date: YYYY-MM-DD
+    let ds = c + 1;
+    if ds + 11 > len(l1) || int_of(l1[ds + 10]) != 9 {
+        return 0 - 1;
+    }
+    var k = 0;
+    while k < 10 {
+        let b = int_of(l1[ds + k]);
+        if k == 4 || k == 7 {
+            if b != 45 {
+                return 0 - 1;
+            }
+        } else if bytes.is_digit(b) == false {
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    // the count
+    var n = 0;
+    var d = ds + 11;
+    if d >= len(l1) || d + 7 < len(l1) {
+        return 0 - 1;
+    }
+    while d < len(l1) {
+        if bytes.is_digit(int_of(l1[d])) == false {
+            return 0 - 1;
+        }
+        n = n * 10 + bytes.digit_of(int_of(l1[d]));
+        d = d + 1;
+    }
+    out[0] = 7;
+    out[1] = c;
+    out[2] = ds;
+    out[3] = ds + 10;
+    out[4] = n;
+    return 0;
+}
+
+// Are the sources `s` (each one already found to be there) only documents: every one a path ending `.md`?
+pub fn only_documents[&s](s: &s [byte]) -> [] bool {
+    var any = false;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        var at = 0;
+        var going = true;
+        while going {
+            let kind = next_source(s, at, out);
+            if kind == 0 {
+                going = false;
+            } else if kind == 2 && bytes.ends_with(s[out[0]..out[1]], ".md") {
+                any = true;
+                at = out[2];
+            } else {
+                return false;
+            }
+        }
+    }
+    return any;
+}
+
+// May the sources `s` stand behind a refusal ("What it will not do", section 6.8): every one an issue or pull request, the effects
+// report (`` `authority` ``) or a document (a path ending `.md`)?
+pub fn refusal_sources[&s](s: &s [byte]) -> [] bool {
+    var any = false;
+    region g {
+        let out = alloc_slice[g](3, 0);
+        var at = 0;
+        var going = true;
+        while going {
+            let kind = next_source(s, at, out);
+            if kind == 0 {
+                going = false;
+            } else if kind == 1 {
+                any = true;
+                at = out[2];
+            } else if kind == 2 && (bytes.ends_with(s[out[0]..out[1]], ".md") || bytes.equal(s[out[0]..out[1]], "authority")) {
+                any = true;
+                at = out[2];
+            } else {
+                return false;
+            }
+        }
+    }
+    return any;
+}
+
+fn letter(c: int) -> [] bool {
+    return c >= 97 && c <= 122 || c >= 65 && c <= 90;
+}
+
+// Is `w` (lower case) in `t` as words, any case, with no letter on either side?
+fn has_words[&t, &w](t: &t [byte], w: &w [byte]) -> [] bool {
+    let m = len(w);
+    var i = 0;
+    while i + m <= len(t) {
+        var k = 0;
+        while k < m && bytes.to_lower(int_of(t[i + k])) == int_of(w[k]) {
+            k = k + 1;
+        }
+        if k == m && (i == 0 || letter(int_of(t[i - 1])) == false) && (i + m == len(t) || letter(int_of(t[i + m])) == false) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Does the text `t` of an item say a gap, not a decision (section 6.8): `yet`, `not been`, `not built` or `so far`?
+pub fn gap_words[&t](t: &t [byte]) -> [] bool {
+    return has_words(t, "yet") || has_words(t, "not been") || has_words(t, "not built") || has_words(t, "so far");
+}

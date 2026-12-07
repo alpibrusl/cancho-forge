@@ -14,6 +14,8 @@
 #   feature stages       `forge feature next` / `ran` end to end, a whole run with a stand-in agent (scripts/check_steer.sh)
 #   feature board        `forge feature board` end to end, and the page made from it (scripts/check_board.sh)
 #   product issue        `forge product issue` end to end: the answer and each refusal (scripts/check_product.sh)
+#   product init         `forge product init` end to end: the rules, the files, each refusal (scripts/check_product_init.sh)
+#   product draft        `forge product draft` end to end: kept and struck items, the placeholder, each refusal (scripts/check_product_draft.sh)
 #   company run          `forge company run` end to end, real workers, the lying-worker test (tests/conformance/company_run.sh)
 #   company kill         `forge company run` killed mid-step and run again: nothing left running, each step accepted once (tests/conformance/company_kill.sh)
 #   company change      `forge company run` of a repo.change step, the change worker real, a stand-in build tool (tests/conformance/company_change.sh)
@@ -207,6 +209,16 @@ CANCHO="$C" sh scripts/check_board.sh "$scratch/board" || fail=1
 echo "== forge product issue (product directories made here; read-only; docs/product-folder.md section 3)"
 mkdir "$scratch/product" || exit 1
 CANCHO="$C" sh scripts/check_product.sh "$scratch/product" || fail=1
+echo "== forge product init (checkouts and sibling directories made here, links among them; docs/product-folder.md section 6)"
+mkdir "$scratch/product-init" || exit 1
+CANCHO="$C" sh scripts/check_product_init.sh "$scratch/product-init" > "$scratch/product-init.out" || fail=1
+cat "$scratch/product-init.out"
+if grep -q '^FAIL ' "$scratch/product-init.out"; then fail=1; fi
+echo "== forge product draft (a checkout init started here, answers and lists of issues made here; docs/product-folder.md section 6.3)"
+mkdir "$scratch/product-draft" || exit 1
+CANCHO="$C" sh scripts/check_product_draft.sh "$scratch/product-draft" > "$scratch/product-draft.out" || fail=1
+cat "$scratch/product-draft.out"
+if grep -q '^FAIL ' "$scratch/product-draft.out"; then fail=1; fi
 
 echo "== forge company run (real workers and a stand-in build tool; the lying worker, gates, budget, resume: tests/conformance/company_run.sh)"
 mkdir "$scratch/company-run" || exit 1
