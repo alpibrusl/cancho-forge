@@ -526,6 +526,7 @@ check "prstep: a refused pull request holds the step: check-unavailable, exit 14
 run "$w/copr" "$w/op-pr.json"
 check "prstep: retried, the flow runs to its end with no person command between: opr accepted, done" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: opr' '$w/out' && grep -qx 'done: steps accepted 3' '$w/out'"
 check "prstep: the journal records the pull request of the change step, once" sh -c "[ \$(grep -c company.pr.opened '$w/copr/company.journal' | tr -d ' ') = 1 ] && grep company.pr.opened '$w/copr/company.journal' | grep -q '\"task\":\"chg\"'"
+check "prstep: its shadow verdict is recorded beside it (section 37)" sh -c "grep company.pr.verdict '$w/copr/company.journal' | grep -q '\"task\":\"chg\".*\"would\":\"no\",\"held\":\"merge-evidence-missing: gate\"'"
 check "prstep: pr.txt names the pull request and the published commit, and Forge hashed it" sh -c "grep -q '^pr https://github.com/alpibrusl/cancho-diff/pull/' '$w/copr/steps/opr/ev/pr.txt' && grep -qx \"commit \$(git -C '$w/ckpr' rev-parse refs/heads/forge/co-chg)\" '$w/copr/steps/opr/ev/pr.txt' && grep 'company.step.accepted' '$w/copr/company.journal' | grep -q '\"task\":\"opr\",\"artifact\":\"steps/opr/ev/pr.txt\"'"
 check "prstep: the remote branch holds the local commit's tree" sh -c "[ \"\$(git -C '$prst/remote.git' rev-parse 'refs/heads/forge/co-chg^{tree}')\" = \"\$(git -C '$w/ckpr' rev-parse 'refs/heads/forge/co-chg^{tree}')\" ]"
 lines=$(wc -l < "$prst/log" | tr -d ' ')
