@@ -2882,7 +2882,9 @@ they were built:
 - section 62's six (`webcam3`: `xhci_iso`);
 - section 64's one (`markers`: `uvc_check`).
 
-Two models, in this order: the small one (`claude-haiku-5-5`), then the larger one (`claude-sonnet-5-5`), each in its own runs.
+Two models, in this order, each in its own runs: `claude-haiku-5-5`, then Mistral's flagship (Mistral Large 4, through the
+agent's `openai` kind at Mistral's own host; its exact model name from the provider's list, and one real ask made before the run).
+*Changed before any run, at the owner's word: "just haiku", and Mistral in place of `claude-sonnet-5-5`.*
 
 The proofs are measured by **mutants of the accepted code**: the mechanical kinds of the sets' `mutate.py` (each comparison
 and logic operator, each literal plus and minus one, each assignment deleted), applied to the built modules that passed the
@@ -2894,8 +2896,8 @@ the same for both.
 2. Every proof passes on the accepted code. A failure counts against the judge unless the session shows, from the
    request's words alone, that the accepted code is wrong; then it is a finding against the code, and is reported.
 3. Of the mutants the session's proofs kill, the stage's proofs kill at least 95%, in each of the three sets.
-4. Spending as the programs count it, for both models together: at most 5.00 USD (the small model's runs at most 0.60, 0.25
-   a start; the larger one's at most 4.40, 1.50 a start). No start is made whose worst cost is over what is left.
+4. Spending as the programs count it, for both models together: at most 2.10 USD (Haiku's runs at most 0.60, 0.25 a
+   start; Mistral's at most 1.50, 0.50 a start, at the prices its own pricing page gives on the day of the run). No start is made whose worst cost is over what is left.
 
 Reported either way: mutants the stage's proofs kill and the session's do not; questions asked; what each judge listed as
 unclear; the cost a step.
