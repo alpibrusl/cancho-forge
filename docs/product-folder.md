@@ -171,6 +171,37 @@ five intents, each naming the issue or the file it comes from, an intent with no
 repositories are not asked about at all: only a public repository's files go to a model's provider, and the operator's
 list of repositories is the public ones (`gh repo list --visibility public`).
 
+*(Added while building, 2026-12-07, at the owner's word "build the draft first", before any run.)* The script asks; Forge
+writes. Putting the answer into `product.md` is deciding what the folder says, so it is a verb of the program, not a line of
+the script: **`forge product draft <checkout> <answer> <issues>`**. `<answer>` is the model's reply as it came; `<issues>` is
+the operator's list of open issues, a line each, `<number>` a tab `<title>` (an empty file when there are none).
+
+The answer is four parts under exactly these headings, in this order, and a last line `END`:
+`## What it is for`, `## Whom it serves first`, `## What it will not do`, `## Intents, in order (draft)`. In each part every
+line that is not blank is one item: `- ` and text in the first three, `<n>. ` and text in the intents. Every item ends with
+its sources, `(from <s>, <s>, ...)`, where a source is `#<n>` (an issue on the operator's list) or a path in backquotes
+(a regular file of the checkout, reached with no link; not `forge/`). The program:
+
+* **strikes** an item with no sources, with a source not there, or that is not an item, and the sixth intent and after; each
+  is printed `struck <part> <k>: <why>`, and each kept one `kept <part> <k> from <sources>`. Intents are numbered again
+  after striking. A part left with nothing says so (`- Nothing in the files this was drafted from.`);
+* **refuses** the whole answer, writing nothing, for `draft-private`: a pattern of rule 3 of section 2 that a program can see
+  (six pairs of hexadecimal digits joined by `:`, `-----BEGIN`, `sk-ant-`, `ghp_`, `github_pat_`, `AKIA`). A name, a
+  picture's description or a home's address it cannot see; that is the owner's reading in the pull request;
+* replaces the one line `<!-- The drafted half goes here ... -->` that `forge product init` wrote with the kept parts, and
+  changes nothing else (the facts and `Status: draft.` stay).
+
+Refusals: `draft-folder-missing` (no readable `forge/product.md`), `draft-not-a-draft` (the placeholder line is not there
+exactly once: drafted already, or written by hand), `draft-answer-invalid` (unreadable, over 64 KiB, the four headings not
+there in order, no `END`, a control byte), `draft-issues-invalid` (a line not `<number>` tab `<title>`, over 1 MiB),
+`draft-private`, `draft-write-failed`. A product.md the program writes then still has a source on every line it added, which
+is point 3 of 6.5 checked by the program and not only by a reader.
+
+The question is `spike/product-init/ask.sh <checkout> <name> <out dir>` (a measuring tool, as `agent-ask.sh`): it writes the
+question from the files above and the rules of this paragraph, asks once through `spike/r1/ask.cho`'s binary with Haiku
+(thinking off, at most 4,000 tokens of answer), and refuses to ask when the question's worst cost (a token every 2 bytes, a
+whole answer) is over what is left of the batch's cap. It never edits the folder; `forge product draft` does.
+
 ### 6.4 The pull request, and batches
 
 The operator's script (`spike/product-init/run.sh`, a measuring tool like `spike/feature/start.sh`) runs the program

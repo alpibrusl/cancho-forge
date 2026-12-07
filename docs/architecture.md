@@ -1014,6 +1014,19 @@ Starting the folder (`forge.product_init`, `src/product_init.cho`, pure; `forge 
 | `init-siblings-invalid` | the lines the rules made are not a `siblings.tsv` (`siblings-invalid`'s rules: over 32 lines, say) | script: "init-siblings-invalid: over 32 lines" |
 | `init-write-failed` | the folder could not be made or a file of it written; what was made is left for the operator to see | script: "init-write-failed" |
 
+Drafting the rest of `product.md` (`forge.product_draft`, `src/product_draft.cho`, pure; `forge product draft <checkout> <answer>
+<issues>`, `src/product_draft_cmd.cho`; `docs/product-folder.md` section 6.3). Each refusal writes nothing; an item without sources
+that are there is struck and printed, not refused:
+
+| rule | meaning | Reached by (`tests/product_draft_test.cho` for the tag; `scripts/check_product_draft.sh` for the command) |
+|---|---|---|
+| `draft-folder-missing` | `forge` beneath the checkout is not a directory (a link to one counts as none), or it has no readable regular `product.md` | script: "draft-folder-missing" (three cases) |
+| `draft-not-a-draft` | `product.md` does not have the placeholder line `forge product init` writes exactly once: drafted already, or written by hand | script: "draft-not-a-draft" (two cases) |
+| `draft-answer-invalid` | the answer cannot be read, is over 64 KiB, has a control byte, or is not the four headings in order and `END` with only blank lines around | `test_the_four_parts`; script: "draft-answer-invalid" (five cases) |
+| `draft-private` | the answer has a pattern of rule 3 a program can see: a hardware address, `-----BEGIN`, `sk-ant-`, `ghp_`, `github_pat_`, `AKIA` and 16 capitals or digits | `test_the_patterns_of_rule_3`; script: "draft-private" |
+| `draft-issues-invalid` | the list of issues cannot be read, is over 1 MiB, or has a line that is not a number, a tab and a title | `test_the_list_of_issues`; script: "draft-issues-invalid" (two cases) |
+| `draft-write-failed` | `product.md` could not be replaced | script: "draft-write-failed" |
+
 The contract and the roadmap may add rules; none ships without its row
 here and a test.
 
