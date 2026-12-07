@@ -1,0 +1,118 @@
+edition 9;
+
+import std.bytes;
+import std.json;
+import std.test;
+import forge.tick_plan;
+
+// Unit tests for what `forge company tick` reads of the operator file (docs/company.md section 36): the `sense` object's shape and its reasons,
+// the repositories and issues files it names, in order, and whether `notify` is there. Run with `cancho test`.
+
+// The reason `tick_plan.reason` gives for the operator file `text`; "parse" when the text is not JSON.
+fn reason_is[&h, &s, &w](heap: &!h Heap, text: &s [byte], want: &w [byte]) -> [heap] bool {
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    var same = false;
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        if parsed {
+            same = bytes.equal(tick_plan.reason(text, tp), want) && tick_plan.ok(text, tp) == (len(want) == 0);
+        }
+    }
+    unbox_slice(heap, tape);
+    return same;
+}
+
+fn test_no_sense_is_of_the_shape[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}}}", ""));
+    return 0;
+}
+
+fn test_a_sense_of_the_shape_is_taken[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{},\"api\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/tools.json\"},\"api\":{\"issues\":\"/a/api.json\"}}}", ""));
+    return 0;
+}
+
+fn test_sense_not_an_object_or_empty_is_refused[&h](heap: &!h Heap) -> [heap] int {
+    let want = "sense: not an object of 1 to 64 repository ids";
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":[]}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":\"/a\"}", want));
+    return 0;
+}
+
+fn test_a_key_that_is_no_repos_row_is_refused[&h](heap: &!h Heap) -> [heap] int {
+    let want = "sense: a key is not a row of repos";
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"api\":{\"issues\":\"/a/api.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"sense\":{\"api\":{\"issues\":\"/a/api.json\"}}}", want));
+    return 0;
+}
+
+fn test_a_key_named_twice_or_escaped_is_refused[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a\"},\"tools\":{\"issues\":\"/b\"}}}", "sense: a repository id is named twice"));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"to\\u006fls\":{\"issues\":\"/a/t.json\"}}}", "sense: a key is not a repository id written plain"));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"\":{\"issues\":\"/a/t.json\"}}}", "sense: a key is not a repository id written plain"));
+    return 0;
+}
+
+fn test_an_entry_not_exactly_issues_is_refused[&h](heap: &!h Heap) -> [heap] int {
+    let want = "sense: each entry is an object of exactly issues";
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":\"/a/t.json\"}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"prs\":\"/a/p.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":\"/a/p.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":7}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t\\u002ejson\"}}}", want));
+    return 0;
+}
+
+fn test_an_issues_file_that_is_not_absolute_is_refused[&h](heap: &!h Heap) -> [heap] int {
+    let want = "sense.issues: not an absolute path";
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"a/t.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/../t.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t json\"}}}", want));
+    return 0;
+}
+
+fn test_the_entries_are_read_in_their_order[&h](heap: &!h Heap) -> [heap] int {
+    let text = "{\"repos\":{\"tools\":{},\"api\":{}},\"notify\":{},\"sense\":{\"tools\":{\"issues\":\"/a/tools.json\"},\"api\":{\"issues\":\"/a/api.json\"}}}";
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        json.parse(text, contents(tw));
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        test.assert(tick_plan.count(text, tp) == 2);
+        test.assert(bytes.equal(tick_plan.repo_at(text, tp, 0), "tools"));
+        test.assert(bytes.equal(tick_plan.issues_at(text, tp, 0), "/a/tools.json"));
+        test.assert(bytes.equal(tick_plan.repo_at(text, tp, 1), "api"));
+        test.assert(bytes.equal(tick_plan.issues_at(text, tp, 1), "/a/api.json"));
+        test.assert(len(tick_plan.repo_at(text, tp, 2)) == 0);
+        test.assert(len(tick_plan.issues_at(text, tp, 0 - 1)) == 0);
+        test.assert(tick_plan.notifies(text, tp));
+    }
+    unbox_slice(heap, tape);
+    let bare = "{\"repos\":{}}";
+    let t2 = box_slice(heap, json.tape_len(bare), 0);
+    borrow mut t2 as &!tw2 in {
+        json.parse(bare, contents(tw2));
+    }
+    borrow t2 as &tr2 in {
+        let tp = contents(tr2);
+        test.assert(tick_plan.count(bare, tp) == 0);
+        test.assert(tick_plan.notifies(bare, tp) == false);
+        test.assert(len(tick_plan.repo_at(bare, tp, 0)) == 0);
+    }
+    unbox_slice(heap, t2);
+    return 0;
+}
+
+fn test_the_tag() -> [] int {
+    test.assert(bytes.equal(tick_plan.rule_not_configured(), "tick-not-configured"));
+    test.assert(tick_plan.max_repos() == 64);
+    return 0;
+}
