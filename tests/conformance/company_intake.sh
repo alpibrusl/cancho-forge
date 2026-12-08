@@ -167,4 +167,32 @@ run "$c3" "$w/op.json" "$w/issues.json" "now=2026-11-28"
 has "intake skips the issue filed by hand with url=" "issue $U/a/diff/issues/1 skipped: change-duplicate"
 has "intake files the others" "issue $U/a/api/issues/2 filed as change chg-0002: proposed"
 
+# D8: admit_authors admits the board's own bugs on filing (docs/company.md section 30)
+c4="$w/c4"
+mkdir -p "$c4/changes" || exit 1
+cp "$co/company.json" "$c4/company.json"
+printf '{"workers":"/nowhere/workers","repos":{"diff":%s,"api":%s},"admit_authors":["board-1"]}' "$(row a/diff)" "$(row a/api)" > "$w/op-admit.json"
+cat > "$w/i4.json" <<EOF
+[{"title":"the board's bug","body":"b","url":"$U/a/diff/issues/41","labels":$L_BUG,"author":{"login":"board-1","name":"x"}},
+ {"title":"the board's feature","body":"b","url":"$U/a/api/issues/42","labels":$L_ENH,"author":{"login":"board-1"}},
+ {"title":"someone else's bug","body":"b","url":"$U/a/diff/issues/43","labels":$L_BUG,"author":{"login":"stranger"}},
+ {"title":"the login in other case","body":"b","url":"$U/a/diff/issues/44","labels":$L_BUG,"author":{"login":"Board-1"}},
+ {"title":"no author","body":"b","url":"$U/a/diff/issues/45","labels":$L_BUG}]
+EOF
+run "$c4" "$w/op-admit.json" "$w/i4.json" "now=2026-12-08";    expect "an intake with admit_authors exits 0" 0 "intake: 5 filed, 0 skipped"
+has "a bug by a listed author is admitted by the operator's rule" "issue $U/a/diff/issues/41 filed as change chg-0001: admitted (operator rule: board-1)"
+has "a feature by a listed author stays proposed" "issue $U/a/api/issues/42 filed as change chg-0002: proposed"
+has "a bug by another author stays proposed" "issue $U/a/diff/issues/43 filed as change chg-0003: proposed"
+has "a login written otherwise stays proposed" "issue $U/a/diff/issues/44 filed as change chg-0004: proposed"
+has "a bug with no author stays proposed" "issue $U/a/diff/issues/45 filed as change chg-0005: proposed"
+check "the journal says whose rule admitted it" grep -q '"kind":"company.change.admitted","task":"chg-0001","by":"operator-rule","login":"board-1"' "$c4/company.journal"
+check "only that change is admitted" sh -c "[ \$(grep -c 'company.change.admitted' '$c4/company.journal') = 1 ]"
+"$F" company status "$c4" format=json > "$w/status4" 2>&1
+check "status counts 4 proposed, 1 admitted" grep -q '"changes":{"proposed":4,"admitted":1,"rejected":0}' "$w/status4"
+for bad in '"admit_authors":[]' '"admit_authors":"board-1"' '"admit_authors":["-x"]' '"admit_authors":["a b"]'; do
+  printf '{"workers":"/nowhere/workers","repos":{"diff":%s},%s}' "$(row a/diff)" "$bad" > "$w/op-adbad.json"
+  "$F" company tick "$c4" "$w/op-adbad.json" > "$w/out" 2>&1; echo $? > "$w/rc"
+  expect "admit_authors $bad is operator-invalid with its reason" 1 "reason: admit_authors: not a list of 1 to 16 GitHub logins"
+done
+
 exit "$fail"
