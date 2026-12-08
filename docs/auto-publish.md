@@ -99,3 +99,30 @@ operator file keeps the second key in a different hand from the first (company a
    needs it.
 3. Should a held `repo.authority` verdict *delete* the unreviewed branch? Proposed: no. Deleting is an act on the checkout nobody asked
    for; the hold names the branch and a person decides.
+
+## 9. A regenerated file whose path has a dot component *(built 2026-12-08)*
+
+**What was found.** On the first day of slice B's week on cancho-tools (`docs/tick.md`), chg-0001, a fix of `contract/path.cho`, was
+accepted, and its publish was refused `publish-dest-invalid` ("a patch publish names its base commit and the plain files the patch
+touches, and no other file"). The row's `derive` command (`docs/company.md` section 33) regenerates `.cancho-vcs/<module>/**`, cancho-tools'
+own package store, which its CI checks. A destination may not have a component that starts with a dot (`publish_plan.dest_ok`: no `..`,
+no `.git`, no hidden name), so every cancho-tools change to `contract/` was accepted and could never be published.
+
+**What changed.** A destination with a dot component is published when, and only when, it is a file the row's regeneration wrote:
+- Forge's side (`company_publish.derived_dests`) lists, from the patch's files, those `dest_ok` refuses that the row's `derive.writes`
+  matches and `publish_plan.derived_dest_ok` allows, and sends them as the request's `derived` (one to a line; a request without any is
+  the bytes it was).
+- The worker accepts a destination when `dest_ok` allows it, or when `derived_dest_ok` allows it **and** it is a line of `derived`.
+- `derived_dest_ok` is `dest_ok` with dot components allowed, except `.` and `..`, any component `.git`, and a first component `.github`.
+  A dash at the start of a component, an empty component, an absolute path, a byte outside `A-Za-z0-9._-` and a path over 256 bytes are
+  refused as before.
+
+**Why it is safe.** The change worker refuses a model's patch that writes a `derive.writes` path (`derive-path-written`) and a command
+that writes outside `writes` (`derive-wrote-outside`), so a dot path reaches a publish only as the operator's own command's output under
+patterns the operator wrote. `.git` and the CI directory `.github` stay out even if an operator names them: the first could rewrite the
+checkout, the second the repository's own gate (`docs/tick.md` section 5, "it never changes ... CI").
+
+**Tests.** `tests/publish_plan_test.cho` (`derived_dest_ok`: the allowed shapes, `.git` anywhere, a first `.github`, and every refusal
+of `dest_ok` but the dot). `tests/conformance/company_change.sh` (`derive dot:`): a derive that writes `.vcs/m/state.txt` is accepted and
+published beside the model's file; one that writes `.github/x.yml` is accepted and its publish refused `publish-dest-invalid`, no branch.
+

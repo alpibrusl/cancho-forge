@@ -859,7 +859,7 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
                 } else {
                     let parts = change_parts(heap, fs, hm, st, journal, dir, step);
                     borrow parts as &cp in {
-                        code = patch_hand_over(heap, fs, exec, clock, io, hm, st, journal, at, dir, buffer.bytes(ed), buffer.bytes(pb), want, slug, checkout, trailer, company_step.op_text(src, tp, "workers"), step, src_step, branch, adopt, repo_row.vcs_kind(src, tp, row), company_step.op_text(src, tp, "checker"), buffer.bytes(cp));
+                        code = patch_hand_over(heap, fs, exec, clock, io, hm, st, journal, at, dir, buffer.bytes(ed), buffer.bytes(pb), want, slug, checkout, trailer, company_step.op_text(src, tp, "workers"), step, src_step, branch, adopt, repo_row.vcs_kind(src, tp, row), company_step.op_text(src, tp, "checker"), buffer.bytes(cp), src, tp, repo_row.derive_writes(src, tp, row));
                     }
                     buffer.drop(heap, parts);
                 }
@@ -871,9 +871,33 @@ pub fn patch_row[&h, &f, &x, &c, &i, &m, &s, &j, &d, &o, &t, &p, &b](heap: &!h H
     return code;
 }
 
+// The files of `files` (one to a line) that `dest_ok` refuses for a dot component but the row's `derive.writes` (node `writes` of `op`, -1 for
+// none) names and `derived_dest_ok` allows, one to a line (docs/auto-publish.md section 9). The worker writes such a file only when it is here.
+fn derived_dests[&h, &l, &a, &z](heap: &!h Heap, files: &l [byte], op: &a [byte], tp: &z [int], writes: int) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    var any = false;
+    var at = 0;
+    while writes >= 0 && at < len(files) {
+        var e = at;
+        while e < len(files) && int_of(files[e]) != 10 {
+            e = e + 1;
+        }
+        let one = files[at..e];
+        if publish_plan.dest_ok(one) == false && publish_plan.derived_dest_ok(one) && repo_row.path_allowed(op, tp, writes, 0 - 1, one) {
+            if any {
+                out = buffer.push(heap, out, byte_of(10));
+            }
+            out = buffer.append(heap, out, one);
+            any = true;
+        }
+        at = e + 1;
+    }
+    return out;
+}
+
 // Everything is checked on Forge's side: the files the patch touches, the base commit, the provenance and the commit message; then the worker.
 // `src_step` is the step whose patch it is (`retry_step.publish_source`): the base commit is the one its change worker recorded.
-fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &u, &n, &o, &b, &q, &r](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], at: int, dir: &d [byte], evdir: &e [byte], patch: &p [byte], sha: &w [byte], slug: &g [byte], checkout: &k [byte], trailer: &t [byte], workers: &u [byte], step: &n [byte], src_step: &o [byte], branch: &b [byte], adopt: bool, vcs: int, compiler: &q [byte], parts: &r [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
+fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &u, &n, &o, &b, &q, &r, &a, &z](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, journal: &j [byte], at: int, dir: &d [byte], evdir: &e [byte], patch: &p [byte], sha: &w [byte], slug: &g [byte], checkout: &k [byte], trailer: &t [byte], workers: &u [byte], step: &n [byte], src_step: &o [byte], branch: &b [byte], adopt: bool, vcs: int, compiler: &q [byte], parts: &r [byte], op: &a [byte], tp: &z [int], writes: int) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_write, file_write, io_write] int {
     let base = change_base(heap, journal, src_step);
     var code = company_step.exit_refused();
     var have = false;
@@ -888,6 +912,11 @@ fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &
         return code;
     }
     let files = patch_check.paths(heap, patch);
+    var derived = buffer.empty(heap, 1);
+    borrow files as &fb0 in {
+        buffer.drop(heap, derived);
+        derived = derived_dests(heap, buffer.bytes(fb0), op, tp, writes);
+    }
     let prov_dest = publish_plan.patch_prov_dest(heap, step);
     var prov = publish_plan.provenance(heap, hm, st, journal, at, sha, publish_plan.patch_dest());
     prov = buffer.append(heap, prov, "\n## Change\n\nThe patch was applied by `forge company publish` to the files of the repository at the commit below; nothing else of the repository was written.\n\n- repository ");
@@ -923,11 +952,13 @@ fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &
                             company_cmd.refuse(io, publish_plan.rule_worker_failed());
                             company_cmd.line(io, "reason: ", "the provenance is over its size limit");
                         } else {
-                            let req = publish_plan.request_patch(heap, checkout, slug, branch, evdir, "change.patch", buffer.bytes(fb2), sha, buffer.bytes(bb3), buffer.bytes(db), buffer.bytes(pb), buffer.bytes(mb), adopt, vcs, compiler, company_manifest.id_of(hm), step);
-                            borrow req as &qb in {
-                                code = ask_worker(heap, fs, exec, clock, io, hm, st, at, dir, workers, step, branch, publish_plan.patch_dest(), sha, buffer.bytes(qb), parts);
+                            borrow derived as &vb in {
+                                let req = publish_plan.request_patch(heap, checkout, slug, branch, evdir, "change.patch", buffer.bytes(fb2), sha, buffer.bytes(bb3), buffer.bytes(db), buffer.bytes(pb), buffer.bytes(mb), adopt, vcs, compiler, company_manifest.id_of(hm), step, buffer.bytes(vb));
+                                borrow req as &qb in {
+                                    code = ask_worker(heap, fs, exec, clock, io, hm, st, at, dir, workers, step, branch, publish_plan.patch_dest(), sha, buffer.bytes(qb), parts);
+                                }
+                                buffer.drop(heap, req);
                             }
-                            buffer.drop(heap, req);
                         }
                     }
                 }
@@ -938,6 +969,7 @@ fn patch_hand_over[&h, &f, &x, &c, &i, &m, &s, &j, &d, &e, &p, &w, &g, &k, &t, &
     buffer.drop(heap, prov_dest);
     buffer.drop(heap, message);
     buffer.drop(heap, files);
+    buffer.drop(heap, derived);
     buffer.drop(heap, base);
     return code;
 }

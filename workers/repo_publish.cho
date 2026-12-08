@@ -347,7 +347,15 @@ fn publish_to[&h, &i, &f, &c, &x, &s, &t, &j](heap: &!h Heap, io: &!i Io, fs: &f
     if kind == repo_vcs.cancho() && (patching == false || gate_task.path_ok(compiler) == false || bytes.equal(name_of(compiler), "cancho") == false || script_name(session) == false || script_name(issue) == false || bytes.find(session, "/") >= 0 || bytes.find(issue, "/") >= 0) {
         return answer_failed(heap, io, publish_plan.rule_worker_failed(), "a publish on cancho vcs is a patch publish that names the compiler, the session and the issue");
     }
-    if patching && (repo_vcs.revision_ok(kind, patch_base) == false || json.get(src, tp, 0, "more") >= 0 || patch_dests_ok(dest, prov_dest) == false) {
+    var dests_ok = true;
+    if patching {
+        let derived = decoded_of(heap, src, tp, "derived");
+        borrow derived as &vb in {
+            dests_ok = patch_dests_ok(dest, prov_dest, buffer.bytes(vb));
+        }
+        buffer.drop(heap, derived);
+    }
+    if patching && (repo_vcs.revision_ok(kind, patch_base) == false || json.get(src, tp, 0, "more") >= 0 || dests_ok == false) {
         return answer_failed(heap, io, publish_plan.rule_dest_invalid(), "a patch publish names its base commit and the plain files the patch touches, and no other file");
     }
     if publish_plan.dest_ok(prov_dest) == false || publish_plan.dest_ok(src_name) == false || bytes.find(src_name, "/") >= 0 || bytes.equal(dest, prov_dest) || patching == false && publish_plan.dest_ok(dest) == false {
@@ -507,13 +515,28 @@ fn publish_texts[&h, &i, &f, &c, &x, &e, &q, &k, &r, &b, &d, &n, &y, &z, &p, &v,
 // compared with the digest it was accepted with, and written beneath the checkout. 0; 1 a file is not the one that was accepted; 2 a file
 // could not be written.
 // The files of a patch publish (`dest`: one per line): 1 to 64 plain paths, each once, none the provenance file's.
-fn patch_dests_ok[&d, &p](dest: &d [byte], prov_dest: &p [byte]) -> [] bool {
+// A line of `derived` (the request's files the row's regeneration wrote) may hold a dot component (`publish_plan.derived_dest_ok`), never `.git`
+// or a first `.github` (docs/auto-publish.md section 9).
+fn listed[&l, &o](list: &l [byte], one: &o [byte]) -> [] bool {
+    var at = 0;
+    while at < len(list) {
+        let e = repo_vcs_write.line_end(list, at);
+        if bytes.equal(list[at..e], one) {
+            return true;
+        }
+        at = e + 1;
+    }
+    return false;
+}
+
+fn patch_dests_ok[&d, &p, &v](dest: &d [byte], prov_dest: &p [byte], derived: &v [byte]) -> [] bool {
     var at = 0;
     var n = 0;
     while at < len(dest) {
         let e = repo_vcs_write.line_end(dest, at);
         let one = dest[at..e];
-        if publish_plan.dest_ok(one) == false || bytes.equal(one, prov_dest) || n >= 64 {
+        let plain = publish_plan.dest_ok(one) || publish_plan.derived_dest_ok(one) && listed(derived, one);
+        if plain == false || bytes.equal(one, prov_dest) || n >= 64 {
             return false;
         }
         var seen = 0;
