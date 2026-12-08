@@ -307,3 +307,83 @@ pub fn derive_plan[&h, &p, &s, &t](heap: &!h Heap, patch: &p [byte], src: &s [by
     buffer.drop(heap, all);
     return plan;
 }
+
+// The patch without the file sections whose path a pattern of `writes` matches (a row's `derive.writes`, node of `src`, -1 for none:
+// everything kept), and how many sections it left out (docs/review-step.md section 11). Those files are what the operator's regeneration
+// command wrote, not the model, so a reviewer of the model's change is not shown them. A section starts at a `diff ` line, or at a `--- `
+// line that does not follow one, outside a hunk; its path is its `+++ tree/` line's; a section without one is kept. Hunk bodies are counted
+// by their header's numbers, as `check_with` counts them, so a line inside a hunk that looks like a header starts nothing.
+pub fn without_derived[&h, &p, &s, &t](heap: &!h Heap, patch: &p [byte], src: &s [byte], tp: &t [int], writes: int) -> [heap] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, len(patch) + 1);
+    var left = 0;
+    var start = 0;
+    var keep = true;
+    var in_old = 0;
+    var in_new = 0;
+    var after_diff = false;
+    var pos = 0;
+    while pos < len(patch) {
+        var end = pos;
+        while end < len(patch) && int_of(patch[end]) != 10 {
+            end = end + 1;
+        }
+        let line = patch[pos..end];
+        var next = end;
+        if end < len(patch) {
+            next = end + 1;
+        }
+        if in_old > 0 || in_new > 0 {
+            var first = 32;
+            if len(line) > 0 {
+                first = int_of(line[0]);
+            }
+            if first == 32 {
+                in_old = in_old - 1;
+                in_new = in_new - 1;
+            } else if first == 45 {
+                in_old = in_old - 1;
+            } else if first == 43 {
+                in_new = in_new - 1;
+            } else if first != 92 {
+                in_old = 0;
+                in_new = 0;
+            }
+            if in_old < 0 || in_new < 0 {
+                in_old = 0;
+                in_new = 0;
+            }
+        } else {
+            let opens = starts(line, "diff ") || starts(line, "--- ") && !after_diff;
+            if opens {
+                if pos > start {
+                    if keep {
+                        out = buffer.append(heap, out, patch[start..pos]);
+                    } else {
+                        left = left + 1;
+                    }
+                }
+                start = pos;
+                keep = true;
+            }
+            if starts(line, "+++ ") && starts(line[4..len(line)], "tree/") {
+                keep = !(writes >= 0 && repo_row.path_allowed(src, tp, writes, 0 - 1, header_path(line[4..len(line)], "tree/")));
+            } else if starts(line, "@@") {
+                let counts = hunk_counts(line);
+                if counts.0 >= 0 {
+                    in_old = counts.0;
+                    in_new = counts.1;
+                }
+            }
+            after_diff = starts(line, "diff ");
+        }
+        pos = next;
+    }
+    if len(patch) > start {
+        if keep {
+            out = buffer.append(heap, out, patch[start..len(patch)]);
+        } else {
+            left = left + 1;
+        }
+    }
+    return (out, left);
+}

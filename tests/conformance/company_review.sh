@@ -4,7 +4,8 @@
 # `repo.change` step `chg` (the patch is its artifact). The cases: approve (accepted, one spend, `review.json`), concerns (accepted, printed one line each), a reply that is
 # not a verdict (held, `review-unparsed`, exit 14, the spend still recorded), a reply in a code fence (the same), the worker failing (held, `review-unavailable`), a patch over
 # `max_diff_bytes` (held, `review-diff-too-large`, the worker never called), no `review` in the operator file (`review-not-granted`, exit 1, nothing admitted), a model with no price
-# (`price-table-missing`), a second run (nothing admitted again), and `decide retry:` freeing a hold.
+# (`price-table-missing`), a second run (nothing admitted again), `decide retry:` freeing a hold, and the files a row's `derive.writes` names left out of
+# what the worker is shown before the bound is judged.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_review.sh <scratch directory, empty>
 set -u
@@ -125,5 +126,35 @@ check "not granted: the operator file has no review: review-step-invalid or revi
 mkrepo ck8; operator op8 "$w/ck8" 65536 unpriced; mkco co8 approve
 run "$w/co8" "$w/op8.json"
 check "unpriced: a review model with no price is price-table-missing, exit 1, the step not admitted" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: price-table-missing' '$w/out' && ! grep -q 'company.step.admitted.*\"task\":\"rv\"' '$w/co8/company.journal'"
+
+# ---- the files the regeneration wrote are left out of what the reviewer is shown (docs/review-step.md section 11)
+# chg (the change stand-in's `gen`) writes src/a.cho and generated/out.txt. Run 1 grants generated/** to the change and holds the review at a bound of
+# 1 byte; `S` is the size of the src/a.cho section alone. Run 2, a bound of S without `derive`: still held, the whole patch is over S. Run 3, the same
+# bound with `derive.writes` generated/**: accepted, one derived file left out, and the worker was given the src/a.cho section only.
+mkrepo ck9; mkco co9 approve
+sed 's/"input":"good approve"/"input":"gen approve"/' "$w/co9/company.json" > "$w/co9.json" && mv "$w/co9.json" "$w/co9/company.json"
+op9() { # <name> <max_diff_bytes> <derive: yes|no>
+  dv=""; [ "$3" = yes ] && dv=",\"derive\":{\"when\":[\"src/**\"],\"command\":\"/bin/true\",\"writes\":[\"generated/**\"]}"
+  cat > "$w/$1.json" <<EOT
+{"workers":"$w/workers","tools":"$w/tools","checker":"/opt/cancho/bin/cancho","agent":"stand-in-agent","check_timeout_ms":30000,"build_timeout_ms":10000,
+ "repos":{"diff":{"kind":"library","checkout":"$w/ck9","compiler_rev":"$REV","publish_allow":["src/**","tests/**","generated/**"],"publish_deny":[],"max_patch_files":3,"max_patch_lines":20$dv}},
+ "review":{"worker":"repo_review","provider":"stand","model":"m1","key_file":"$w/key","host":"example.invalid","max_tokens":1024,"max_diff_bytes":$2,"mode":"advisory"}}
+EOT
+}
+op9 op9a 1 no
+run "$w/co9" "$w/op9a.json"
+check "derived: the change with a generated file is accepted, its review held at 1 byte" sh -c "grep -qx 'accepted: chg' '$w/out' && grep -qx 'refusal: review-diff-too-large' '$w/out' && grep -q '^+++ tree/generated/out.txt' '$w/co9/steps/chg/ev/change.patch'"
+awk '/^diff /{keep = ($0 ~ /^diff -ruN base\/src\//)} keep' "$w/co9/steps/chg/ev/change.patch" > "$w/src-only.patch"
+S=$(wc -c < "$w/src-only.patch" | tr -d ' ')
+op9 op9b "$S" no
+"$F" company decide "$w/co9" retry:rv approved "a bound of the model's part" > /dev/null 2>&1
+run "$w/co9" "$w/op9b.json"
+check "derived: the oracle's src section is not empty" sh -c "[ $S -gt 0 ]"
+check "derived: without derive the whole patch is over the src part's size: held again, nothing left out" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: review-diff-too-large' '$w/out' && ! grep -q 'derived files left out' '$w/out'"
+op9 op9c "$S" yes
+"$F" company decide "$w/co9" retry:rv approved "the derive row is set" > /dev/null 2>&1
+run "$w/co9" "$w/op9c.json"
+check "derived: with derive.writes the review runs and is accepted, and says one file was left out" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: rv' '$w/out' && grep -qx 'review: derived files left out: 1' '$w/out'"
+check "derived: the worker was given the src/a.cho section only" cmp -s "$w/src-only.patch" "$w/co9/steps/rv/ev/change.patch"
 
 [ "$fail" = 0 ]
