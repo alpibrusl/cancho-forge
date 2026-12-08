@@ -1,0 +1,149 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.company_board;
+import forge.company_cmd;
+import forge.company_manifest;
+import forge.company_state;
+import forge.company_waiting;
+
+// Unit tests for the board of one company (src/company_board.cho, docs/company-board.md section 2). Run with `cancho test`. A change's derived
+// steps, and a journal of a real run, are scripts/check_company_board.sh's: they need the change's request file on disk.
+
+// A manifest with one own step `a` behind the gate `g`, a rolling and a per-change cap.
+fn manifest[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.empty(heap, 512), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},\"budget\":{\"input\":10,\"output\":10,\"cache_write\":10,\"cache_read\":10,\"max_cost\":1,\"price_table\":\"p.json\",\"rolling\":{\"days\":7,\"max_cents\":500},\"per_change\":{\"max_cents\":50}},\"human_gates\":[\"g\"],\"roles\":[\"builder\",\"qa\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"}],\"steps\":[{\"id\":\"a\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[],\"input\":\"x\",\"gate\":\"g\"}]}");
+}
+
+fn sha() -> [] &static [byte] {
+    return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+}
+
+fn add[&h](heap: &!h Heap, journal: buffer.Buffer, record: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = journal;
+    borrow record as &rb in {
+        out = buffer.append(heap, out, buffer.bytes(rb));
+    }
+    buffer.drop(heap, record);
+    return out;
+}
+
+// The board of `journal` against the manifest above, with the status and waiting documents those verbs make; the replay must be clean. Also
+// returns the two documents, to check they are in the board as they are.
+fn board_of[&h, &j](heap: &!h Heap, journal: &j [byte]) -> [heap] (buffer.Buffer, buffer.Buffer, buffer.Buffer) {
+    var out = buffer.empty(heap, 1);
+    var st = buffer.empty(heap, 1);
+    var wt = buffer.empty(heap, 1);
+    let d = manifest(heap);
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    let s = company_state.replay(heap, journal, mr);
+                    borrow s as &sr in {
+                        test.assert_eq(company_state.report_of(sr).rule, 0);
+                        buffer.drop(heap, st);
+                        buffer.drop(heap, wt);
+                        st = company_cmd.status_json(heap, mr, sr);
+                        wt = company_waiting.items_json(heap, mr, sr, journal, false);
+                        borrow st as &sb in {
+                            borrow wt as &wb in {
+                                buffer.drop(heap, out);
+                                out = company_board.board_json(heap, mr, sr, journal, buffer.bytes(sb), buffer.bytes(wb));
+                            }
+                        }
+                    }
+                    company_state.drop(heap, s);
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    return (out, st, wt);
+}
+
+fn has[&d](doc: &d [byte], text: &static [byte]) -> [] bool {
+    return bytes.find(doc, text) >= 0;
+}
+
+// `doc` without its trailing newline.
+fn body[&d](doc: &d [byte]) -> [] &d [byte] {
+    return doc[0..len(doc) - 1];
+}
+
+fn test_a_step_belongs_to_the_change_its_id_starts_with_and_a_dot() -> [] int {
+    test.assert(company_board.step_of_change("chg-0001.fix", "chg-0001"));
+    test.assert(company_board.step_of_change("chg-0001.fix", "chg-0002") == false);
+    test.assert(company_board.step_of_change("chg-00011.fix", "chg-0001") == false);
+    test.assert(company_board.step_of_change("chg-0001.", "chg-0001") == false);
+    test.assert(company_board.step_of_change("chg-0001", "chg-0001") == false);
+    test.assert(company_board.step_of_change("a", "") == false);
+    return 0;
+}
+
+fn test_only_whole_records_are_counted() -> [] int {
+    test.assert_eq(company_board.record_count(""), 0);
+    test.assert_eq(company_board.record_count("{}\n{}\n"), 2);
+    test.assert_eq(company_board.record_count("{}\n\n{}\n{\"torn"), 2);
+    return 0;
+}
+
+fn test_the_states_of_a_change_have_names() -> [] int {
+    test.assert(bytes.equal(company_board.change_state_name(1), "proposed"));
+    test.assert(bytes.equal(company_board.change_state_name(2), "admitted"));
+    test.assert(bytes.equal(company_board.change_state_name(3), "rejected"));
+    test.assert(bytes.equal(company_board.change_state_name(4), "abandoned"));
+    test.assert(bytes.equal(company_board.change_state_name(9), "unknown"));
+    return 0;
+}
+
+fn test_an_empty_journal_is_a_board_with_no_change_and_the_caps[&h](heap: &!h Heap) -> [heap] int {
+    let (b, s, w) = board_of(heap, "");
+    borrow b as &bb in {
+        let d = buffer.bytes(bb);
+        test.assert(bytes.starts_with(d, "{\"board\":1,\"company\":\"co\",\"status\":{"));
+        test.assert(has(d, ",\"windows\":{\"day\":\"\",\"rolling_days\":7,\"rolling_max_micro\":5000000,\"rolling_spent_micro\":0,\"per_change_max_micro\":500000},\"changes\":[],\"events\":[],\"events_left_out\":0}\n"));
+        borrow s as &sb in {
+            borrow w as &wb in {
+                // the two documents are in the board as their verbs print them
+                test.assert(bytes.find(d, body(buffer.bytes(sb))) > 0);
+                test.assert(bytes.find(d, body(buffer.bytes(wb))) > 0);
+                test.assert(has(d, "\"waiting\":{\"company\":\"co\",\"items\":[{\"id\":\"gate:g\""));
+            }
+        }
+    }
+    buffer.drop(heap, b);
+    buffer.drop(heap, s);
+    buffer.drop(heap, w);
+    return 0;
+}
+
+fn test_changes_are_rows_newest_first_with_their_records_as_events[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 1024), company_state.clock_set(heap, 1, "2026-12-08"));
+    j = add(heap, j, company_state.change_proposed(heap, 2, "chg-0001", "diff", "feature", "issue", "https://github.com/o/r/issues/7", "a \"quoted\" title", sha(), 10, "operator"));
+    j = add(heap, j, company_state.change_proposed(heap, 3, "chg-0002", "diff", "feature", "operator", "", "second", sha(), 10, "operator"));
+    j = buffer.append(heap, j, "{\"v\":1,\"seq\":4,\"kind\":\"company.gate.dec");
+    borrow j as &jb in {
+        let (b, s, w) = board_of(heap, buffer.bytes(jb));
+        borrow b as &bb in {
+            let d = buffer.bytes(bb);
+            test.assert(has(d, "\"windows\":{\"day\":\"2026-12-08\","));
+            test.assert(has(d, "\"changes\":[{\"id\":\"chg-0002\",\"repo\":\"diff\",\"kind\":\"feature\",\"title\":\"second\",\"state\":\"proposed\",\"issue\":\"\",\"cost_micro\":0,\"tries\":0,\"steps\":[]},{\"id\":\"chg-0001\",\"repo\":\"diff\",\"kind\":\"feature\",\"title\":\"a \\\"quoted\\\" title\",\"state\":\"proposed\",\"issue\":\"https://github.com/o/r/issues/7\",\"cost_micro\":0,\"tries\":0,\"steps\":[]}]"));
+            // three whole records as strings; the torn tail is not one
+            test.assert(has(d, "\"events\":[\"{\\\"v\\\":1,\\\"seq\\\":1,\\\"kind\\\":\\\"company.clock.set\\\""));
+            test.assert(has(d, "\\\"seq\\\":3,") && has(d, "seq\\\":4") == false);
+            test.assert(has(d, "\"events_left_out\":0}\n"));
+        }
+        buffer.drop(heap, b);
+        buffer.drop(heap, s);
+        buffer.drop(heap, w);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}

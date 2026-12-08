@@ -1,8 +1,9 @@
 # The company board, and work that crosses repositories
 
 > Designed 2026-12-08, at the owner's asking ("is there now a way where I can see the forge work in each repo?"; "design the board,
-> consider also dependencies between repos, how they are handled by the different forges"). Nothing here is built. What exists
-> today is marked *(built)*, with the file that does it.
+> consider also dependencies between repos, how they are handled by the different forges"). Section 2 (slice S1) was built the same
+> day, at the owner's "build S1 now" (section 8); everything after it is designed only. What exists is marked *(built)*, with the file
+> that does it.
 
 ## 1. What is asked, and what exists
 
@@ -24,12 +25,12 @@ What a person has today *(built)*:
 
 All of it is per company and in words. There is no view across companies, and nothing about dependencies.
 
-## 2. The board of one company *(designed)*
+## 2. The board of one company *(built 2026-12-08: `src/company_board.cho`, `docs/company-board.html`, `scripts/company-board.sh`)*
 
 The same two halves as the feature board (`feature-pipeline.md` section 37) and cancho-code's build board: a command that reads and
 prints one JSON document, and a page that draws it.
 
-**`forge company board <company-dir> [format=json]`** reads the company journal and the step directories and writes nothing. It
+**`forge company board <company-dir>`** reads the company journal and the step directories and writes nothing. It
 decides nothing: the state of a step is `company_state`'s, as `status` computes it; the board puts it in rows. No new rule tag: a
 journal that cannot be read is refused as `status` refuses it, with the same tags.
 
@@ -54,8 +55,8 @@ Every field is read from a record that exists today (`company.change.proposed|ad
 published|check_unavailable`, `company.spend.recorded`, `company.pr.opened|verdict|outcome`, `company.gate.decided`,
 `company.clock.set`; 68 records in cancho-tools' journal on 2026-12-08). No record is added for the board.
 
-**The page.** `docs/company-board.html` draws the document: one line saying what waits for a person; four numbers (changes open,
-pull requests open, spend against the rolling cap, held steps); the changes as rows, each step a box coloured by state; a row opens to
+**The page.** `docs/company-board.html` draws the document: one line saying what waits for a person; five numbers (changes open,
+pull requests open, held steps, spend against the rolling cap, spend against the lifetime cap); the changes as rows, each step a box coloured by state; a row opens to
 its patch figures, its pull request, its cost against its cap and its events. HTML and JavaScript, holding no rule of Forge's.
 `scripts/company-board.sh <forge> <company-dir> <out.html>` puts the document in the page so one file opens from disk.
 
@@ -158,3 +159,36 @@ what Forge does and each waits for its decision.
 * Whether cancho-code's build board (one build's attempts) is joined to a change's row. It would answer "why did the fix fail" without
   opening an archive; it needs the run directory kept beside the step, which today the change worker does not promise.
 * Money other than tokens, as `company-lifecycle.md` open question 7.
+
+## 8. S1 as built, read against section 6's rule *(2026-12-08; the reading is the session's)*
+
+**The command.** `forge company board <company-dir>` prints one JSON object. It is `waiting`'s reading path (`company_waiting_cmd.derive_as`,
+the same manifest, price table and replay, the same refusals and exit statuses) ending in `company_board.board_json` instead of the
+items alone. The board puts `status`'s and `waiting`'s documents in as those verbs print them, so a step's state and what waits are
+theirs and cannot drift; its own part is the windows, a row a change (`company_state`'s change fields, `change_spent_micro`,
+`change_tries`, `change_issue`, and the change's derived step ids in manifest order) and the journal's whole records as strings (the
+last 4,000; older ones counted in `events_left_out`). One shape differs from section 2's sketch: a change row does not repeat the
+patch, pull request and verdict as fields; they are its records in `events`, and the page reads them there. No new journal record, no
+new rule tag. Authority: `docs/authority.txt` unchanged (the gate's comparison passes).
+
+**The rule, item by item.**
+
+* *Unit tests.* 5 (`tests/company_board_test.cho`): a step's change by its id, whole records only, the change states' names, an empty
+  journal (the caps; `status` and `waiting` in the board as printed), two changes newest first with a quoted title and a torn tail left
+  out. The rule asked for the document byte for byte on a journal with an admitted change, a held step, a pull request opened, judged
+  and decided, and a charter. A derived step needs the change's request file on disk, which a unit test cannot make, so that case is in
+  the check script instead: `pull request: the document, byte for byte` builds the expected document in the oracle (the two verbs'
+  output, the windows, the row, the records) and compares bytes. The held step is checked there too, by its state and its `retry:` item.
+* *Check script.* `scripts/check_company_board.sh`, 28 checks on the built binary, in the gate: the page's document is the command's;
+  nothing in the company directory is made or changed; a title holding `</script>` does not end the page's script (the page holds
+  exactly two `</script>`); the refusals (`path-invalid` exit 2, `manifest-malformed`, a corrupt journal refused as `status` refuses it,
+  a trailing argument exit 2) and the page script making no page when Forge refuses.
+* *cancho-tools' real journal* (71 records at the check): the changes' `cost_micro` sum to 2,153,986, `status`'s `cost_micro`; the three
+  pull requests `waiting` lists (chg-0002, chg-0003, chg-0005) are each on a row; all 71 records are events. **Passes.**
+* *Seen in a browser* (the in-app pane, the page made from the real company): the six changes, their steps coloured by state, the
+  expanded rows of chg-0003 and chg-0004 (patch, pull request, Forge's verdict, the board's outcome; chg-0004's $0.83 against its $0.50
+  cap shown in red with the note that the cap is checked before a start); no console error.
+
+**Not done in S1.** The operator's `tick.sh` writing `board/<company>.html` after each tick is the operator's file, not this
+repository's; it is changed when this is merged and the operator's binary rebuilt. No mutants were run.
+

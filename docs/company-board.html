@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--REFRESH-->
+<title>Forge: a company's board</title>
+<!--
+  Draws what `forge company board <company-dir>` prints (docs/company-board.md section 2). It decides nothing: every state, what
+  waits, every cost and cap are Forge's words from the JSON; the page only puts them in rows. It is given the document in one of two ways:
+    * inlined by scripts/company-board.sh, which replaces the line marked BOARD below (one file, opens from disk);
+    * or a file `board.json` beside this page, read again every thirty seconds (when the page is served over HTTP).
+  Titles, issue and pull request addresses are text from the journal, which came from issues anyone may write: every one is escaped,
+  and an address is a link only when it is an https://github.com/ address.
+-->
+<style>
+  :root {
+    --bg: #fbfaf8; --fg: #1d1c1a; --dim: #6b6862; --line: #d9d5cd; --card: #ffffff;
+    --accepted: #2f7d4f; --ready: #2b6cb0; --held: #c0392b; --gated: #b7791f; --waiting: #b9b5ad; --rejected: #7a4b8c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171614; --fg: #ece9e3; --dim: #9a968e; --line: #3a3833; --card: #201f1c;
+      --accepted: #58b47f; --ready: #6aa6e0; --held: #e8705f; --gated: #e0a84a; --waiting: #5d5a54; --rejected: #b78fc8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px 18px 48px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 14px; margin: 28px 0 8px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .sub { color: var(--dim); font-size: 13px; }
+  .now { margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-left: 5px solid var(--gated); border-radius: 8px; background: var(--card); }
+  .now.quiet { border-left-color: var(--accepted); }
+  .now ul { margin: 4px 0 0; padding-left: 20px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .tile { flex: 1 1 150px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .tile .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .k { font-size: 12px; color: var(--dim); }
+  .bar { height: 5px; border-radius: 3px; background: var(--line); margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ready); }
+  .bar i.over { background: var(--held); }
+  .chg { border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin-bottom: 8px; }
+  .chg summary { list-style: none; cursor: pointer; padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .chg summary::-webkit-details-marker { display: none; }
+  .chg .id { font-weight: 650; font-variant-numeric: tabular-nums; min-width: 72px; }
+  .chg .title { flex: 1 1 260px; }
+  .chg .cost { font-variant-numeric: tabular-nums; color: var(--dim); font-size: 13px; }
+  .steps { display: flex; gap: 4px; }
+  .step { font-size: 11px; padding: 2px 7px; border-radius: 10px; color: #fff; white-space: nowrap; }
+  @media (prefers-color-scheme: dark) { .step { color: #171614; } }
+  .body { padding: 0 12px 12px; font-size: 14px; }
+  .body dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 10px; }
+  .body dt { color: var(--dim); }
+  .body dd { margin: 0; overflow-wrap: anywhere; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; font-size: 12px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td code { font-size: 12px; overflow-wrap: anywhere; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 4px 0 10px; font-size: 12px; color: var(--dim); }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .err { padding: 14px; border: 1px solid var(--held); border-radius: 8px; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">A company's board</h1>
+  <div class="sub" id="sub"></div>
+  <div id="root"></div>
+</main>
+<script>
+/*BOARD*/
+</script>
+<script>
+(function () {
+  var STATES = ["accepted", "ready", "held", "gated", "waiting", "rejected"];
+  var WORDS = { accepted: "accepted", ready: "ready to run", held: "held by its check", gated: "waits for a gate", waiting: "waits for a step before it", rejected: "rejected" };
+  var KINDS = { admit: "waits to be admitted", gate: "a gate waits for a decision", held: "held by its check", unpushed: "published, no pull request", pr: "pull request open", budget: "budget spent" };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function link(u, text) { u = String(u || ""); return /^https:\/\/github\.com\/[A-Za-z0-9_.\/-]+$/.test(u) ? '<a href="' + esc(u) + '" rel="noreferrer">' + esc(text || u) + '</a>' : esc(text || u); }
+  function usd(micro) { return "$" + (micro / 1e6).toFixed(2); }
+  function short(u) { var m = /\/(issues|pull)\/(\d+)$/.exec(String(u || "")); return m ? (m[1] === "pull" ? "PR " : "#") + m[2] : u; }
+  function stepWord(id) { return id.slice(id.indexOf(".") + 1); }
+
+  function events(b) {
+    return (b.events || []).map(function (line, i) { try { var e = JSON.parse(line); e._n = i + 1; return e; } catch (x) { return { kind: "(not JSON)", _n: i + 1, task: "" }; } });
+  }
+
+  function render(b) {
+    var st = {}, ev = events(b), w = b.waiting.items || [], win = b.windows || {}, budget = b.status.budget || {};
+    (b.status.steps || []).forEach(function (s) { st[s.id] = s; });
+    document.getElementById("title").textContent = b.company + ": the board";
+    var h = "";
+    // what waits for a person
+    if (w.length) {
+      h += '<div class="now"><b>Waiting for a person (' + w.length + '):</b><ul>';
+      w.forEach(function (it) {
+        h += '<li><b>' + esc(it.change || it.id) + '</b> ' + esc(KINDS[it.kind] || it.kind) + (it.gate ? ': <code>' + esc(it.gate) + '</code>' : '') + (it.detail ? ' (' + (it.kind === "pr" ? link(it.detail, short(it.detail)) : esc(it.detail)) + ')' : '') + (it.title ? ' <span class="sub">' + esc(it.title) + '</span>' : '') + '</li>';
+      });
+      h += '</ul></div>';
+    } else {
+      h += '<div class="now quiet">Nothing waits for a person.</div>';
+    }
+    // four numbers
+    var open = b.changes.filter(function (c) { return c.state === "admitted" && c.steps.some(function (id) { return !st[id] || st[id].state !== "accepted"; }); }).length;
+    var prs = w.filter(function (it) { return it.kind === "pr"; }).length;
+    var held = (b.status.steps || []).filter(function (s) { return s.state === "held"; }).length;
+    function tile(v, k, part, whole) {
+      var bar = whole > 0 ? '<div class="bar"><i class="' + (part > whole ? "over" : "") + '" style="width:' + Math.min(100, 100 * part / whole).toFixed(1) + '%"></i></div>' : "";
+      return '<div class="tile"><div class="v">' + v + '</div><div class="k">' + k + '</div>' + bar + '</div>';
+    }
+    h += '<div class="tiles">';
+    h += tile(open + " / " + b.changes.length, "changes still open, of all");
+    h += tile(prs, "pull requests open");
+    h += tile(held, "steps held by their check");
+    if (win.rolling_days) h += tile(usd(win.rolling_spent_micro) + (win.rolling_max_micro ? " / " + usd(win.rolling_max_micro) : ""), "spent in the last " + win.rolling_days + " days" + (win.day ? " to " + esc(win.day) : ""), win.rolling_spent_micro, win.rolling_max_micro);
+    h += tile(usd(budget.cost_micro || 0) + (budget.max_cost_micro ? " / " + usd(budget.max_cost_micro) : ""), "spent in all, of the lifetime cap", budget.cost_micro || 0, budget.max_cost_micro || 0);
+    h += '</div>';
+    // the changes
+    h += '<h2>The changes, newest first</h2>';
+    h += '<div class="legend">' + STATES.map(function (k) { return '<span><i style="background:var(--' + k + ')"></i>' + WORDS[k] + '</span>'; }).join("") + '</div>';
+    if (!b.changes.length) h += '<div class="sub">No change yet.</div>';
+    b.changes.forEach(function (c) {
+      var mine = ev.filter(function (e) { return e.task === c.id || String(e.task || "").indexOf(c.id + ".") === 0; });
+      var cap = win.per_change_max_micro || 0;
+      h += '<details class="chg"><summary><span class="id">' + esc(c.id) + '</span><span class="steps">';
+      c.steps.forEach(function (id) {
+        var s = st[id] || { state: "waiting" };
+        h += '<span class="step" style="background:var(--' + (STATES.indexOf(s.state) >= 0 ? s.state : "waiting") + ')" title="' + esc(id + ": " + (WORDS[s.state] || s.state) + (s.held ? " (" + s.held + ")" : "")) + '">' + esc(stepWord(id)) + '</span>';
+      });
+      h += '</span><span class="title">' + esc(c.title) + (c.state !== "admitted" ? ' <span class="sub">(' + esc(c.state) + ')</span>' : '') + '</span>';
+      h += '<span class="cost"' + (cap && c.cost_micro > cap ? ' style="color:var(--held)"' : '') + '>' + usd(c.cost_micro) + (cap ? " / " + usd(cap) : "") + '</span></summary><div class="body"><dl>';
+      h += '<dt>repository</dt><dd>' + esc(c.repo) + ' · ' + esc(c.kind) + '</dd>';
+      if (c.issue) h += '<dt>asked in</dt><dd>' + link(c.issue) + '</dd>';
+      h += '<dt>cost</dt><dd>' + usd(c.cost_micro) + (cap ? " of a cap of " + usd(cap) + (c.cost_micro > cap ? " <b>(over: the cap is checked before a start, not during one)</b>" : "") : "") + ', ' + c.tries + (c.tries === 1 ? " start" : " starts") + ' of its model steps</dd>';
+      c.steps.forEach(function (id) {
+        var s = st[id]; if (!s) return;
+        var extra = s.held ? " — held: <code>" + esc(s.held) + "</code>, released by <code>retry:" + esc(id) + "</code>" : s.review ? " — review: " + esc(s.review.verdict) + (s.review.items ? ", " + s.review.items + " items" : "") : s.failed_check ? " — last check " + s.failed_check.score + "/" + s.failed_check.total : "";
+        h += '<dt>' + esc(stepWord(id)) + '</dt><dd>' + esc(WORDS[s.state] || s.state) + extra + '</dd>';
+      });
+      mine.forEach(function (e) {
+        if (e.kind === "company.step.change") h += '<dt>patch</dt><dd>' + e.files + ' files, +' + e.added + ' lines on <code>' + esc(String(e.base || "").slice(0, 8)) + '</code></dd>';
+        if (e.kind === "company.pr.opened") h += '<dt>pull request</dt><dd>' + link(e.url, short(e.url)) + ' at <code>' + esc(String(e.commit || "").slice(0, 8)) + '</code></dd>';
+        if (e.kind === "company.pr.verdict") h += '<dt>Forge would merge</dt><dd>' + esc(e.would) + (e.held ? ' — ' + esc(e.held) : '') + '</dd>';
+        if (e.kind === "company.pr.outcome") h += '<dt>the board</dt><dd>' + esc(e.board) + (e.agreed ? ", as Forge said" : ", not as Forge said") + (e.reason ? ' — ' + esc(e.reason) : '') + '</dd>';
+      });
+      h += '</dl><table><thead><tr><th class="n">#</th><th>record</th><th>step</th><th>detail</th></tr></thead><tbody>';
+      mine.forEach(function (e) {
+        var d = e.reason || e.verdict || e.url || e.branch || (e.cost_micro != null ? usd(e.cost_micro) : "") || e.artifact || e.title || "";
+        h += '<tr><td class="n">' + e._n + '</td><td>' + esc(String(e.kind).replace(/^company\./, "")) + '</td><td>' + esc(e.task === c.id ? "" : stepWord(String(e.task))) + '</td><td><code>' + esc(d) + '</code></td></tr>';
+      });
+      h += '</tbody></table></div></details>';
+    });
+    h += '<div class="sub" style="margin-top:14px">From Forge\'s journal: ' + (b.status.journal ? b.status.journal.records : "?") + ' records' + (b.events_left_out ? ' (' + b.events_left_out + ' older not shown)' : '') + '. A step that is running is shown as ready: the journal has a record when a step ends, not when it starts. Whether a pull request\'s checks passed or it was merged is not Forge\'s to know.</div>';
+    document.getElementById("root").innerHTML = h;
+  }
+
+  function fail(msg) { document.getElementById("root").innerHTML = '<div class="err">' + esc(msg) + '</div>'; }
+  if (window.BOARD) { document.getElementById("sub").textContent = window.BOARD_FROM || ""; try { render(window.BOARD); } catch (e) { fail("The board could not be drawn: " + e.message); } return; }
+  function load() {
+    fetch("board.json", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("board.json: " + r.status); return r.json(); })
+      .then(function (b) { document.getElementById("sub").textContent = "board.json, read again every 30 seconds"; render(b); })
+      .catch(function (e) { fail("No board to draw. Make one with: forge company board <company-dir> > board.json  (" + e.message + ")"); });
+  }
+  load(); setInterval(load, 30000);
+})();
+</script>
+</body>
+</html>

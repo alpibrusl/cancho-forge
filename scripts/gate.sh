@@ -13,6 +13,7 @@
 #   feature              `forge feature check` end to end on sets made there and on the keyboard's (scripts/check_feature.sh)
 #   feature stages       `forge feature next` / `ran` end to end, a whole run with a stand-in agent (scripts/check_steer.sh)
 #   feature board        `forge feature board` end to end, and the page made from it (scripts/check_board.sh)
+#   company board        `forge company board` end to end, and the page made from it (scripts/check_company_board.sh)
 #   product issue        `forge product issue` end to end: the answer and each refusal (scripts/check_product.sh)
 #   company run          `forge company run` end to end, real workers, the lying-worker test (tests/conformance/company_run.sh)
 #   company kill         `forge company run` killed mid-step and run again: nothing left running, each step accepted once (tests/conformance/company_kill.sh)
@@ -205,6 +206,9 @@ sh scripts/check_agent_ask.sh "$scratch/agent-ask" || fail=1
 echo "== forge feature board (the stages as one JSON document, and the page made from it; docs/feature-pipeline.md section 37)"
 mkdir "$scratch/board" || exit 1
 CANCHO="$C" sh scripts/check_board.sh "$scratch/board" || fail=1
+echo "== forge company board (a company as one JSON document, and the page made from it; docs/company-board.md section 2)"
+mkdir "$scratch/company-board" || exit 1
+CANCHO="$C" sh scripts/check_company_board.sh "$scratch/company-board" || fail=1
 echo "== forge product issue (product directories made here; read-only; docs/product-folder.md section 3)"
 mkdir "$scratch/product" || exit 1
 CANCHO="$C" sh scripts/check_product.sh "$scratch/product" || fail=1

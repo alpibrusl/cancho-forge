@@ -1,0 +1,225 @@
+edition 9;
+module forge.company_board;
+
+import std.buffer;
+import std.json;
+import forge.company_budget;
+import forge.company_change;
+import forge.company_manifest;
+import forge.company_state;
+import forge.company_time;
+
+// The board of one company (docs/company-board.md section 2), derived from a replayed journal and the manifest. Pure: no row beyond `heap`. It
+// decides nothing: the state of every step is `status`'s and what waits is `waiting`'s, put in the document as those verbs print them; this module
+// adds the rows a person reads a company by, one a change, with the numbers the journal holds for it.
+//
+// The document, one object and a newline:
+//   {"board": 1, "company": <id>, "status": <the status document>, "waiting": <the waiting document>,
+//    "windows": {"day" (the journal's last `now=`, YYYY-MM-DD, or ""), "rolling_days", "rolling_max_micro", "rolling_spent_micro", "per_change_max_micro"},
+//    "changes": [{"id", "repo", "kind", "title", "state", "issue", "cost_micro", "tries", "steps": [<step id>, ...]}, ...],
+//    "events": [<journal record, as a string>, ...], "events_left_out": <n>}
+// `changes` is newest first. A change's `steps` are the derived steps of its flow, in the flow's order; their states are in `status`. `state` is
+// `proposed`, `admitted`, `rejected` or `abandoned`. `title` and `issue` are as the journal holds them: untrusted text, escaped by the writer.
+// `events` are the journal's whole records (a torn tail is not one), the last `max_events()` of them; `events_left_out` counts the older ones.
+// A cap that is not set is 0.
+
+// The most journal records put in `events`; older ones are counted, not shown.
+pub fn max_events() -> [] int {
+    return 4000;
+}
+
+pub fn change_state_name(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "proposed";
+    }
+    if code == 2 {
+        return "admitted";
+    }
+    if code == 3 {
+        return "rejected";
+    }
+    if code == 4 {
+        return "abandoned";
+    }
+    return "unknown";
+}
+
+fn put_text[&h, &v](heap: &!h Heap, w: json.Writer, key: &static [byte], value: &v [byte]) -> [heap] json.Writer {
+    return json.put_string(heap, json.put_key(heap, w, key), value);
+}
+
+fn put_count[&h](heap: &!h Heap, w: json.Writer, key: &static [byte], n: int) -> [heap] json.Writer {
+    return json.put_int(heap, json.put_key(heap, w, key), n);
+}
+
+// Is step `id` a step of change `cid` (`<cid>.<template id>`)?
+pub fn step_of_change[&i, &c](id: &i [byte], cid: &c [byte]) -> [] bool {
+    let n = len(cid);
+    if n == 0 || len(id) <= n + 1 {
+        return false;
+    }
+    var k = 0;
+    while k < n {
+        if int_of(id[k]) != int_of(cid[k]) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return int_of(id[n]) == 46;
+}
+
+// The step ids of change `cid`, in manifest order (the derived steps of a change are added in its flow's order).
+fn put_change_steps[&h, &m, &c](heap: &!h Heap, w: json.Writer, m: &m company_manifest.Manifest, cid: &c [byte]) -> [heap] json.Writer {
+    var o = json.put_key(heap, w, "steps");
+    o = json.begin_array(heap, o);
+    let n = company_manifest.step_count(m);
+    var i = company_manifest.own_step_count(m);
+    while i < n {
+        let id = company_manifest.step_id(m, company_manifest.step_at(m, i));
+        if step_of_change(id, cid) {
+            o = json.put_string(heap, o, id);
+        }
+        i = i + 1;
+    }
+    return json.end_array(heap, o);
+}
+
+fn put_change[&h, &m, &s, &c](heap: &!h Heap, w: json.Writer, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, cid: &c [byte]) -> [heap] json.Writer {
+    var o = json.begin_object(heap, w);
+    o = put_text(heap, o, "id", cid);
+    o = put_text(heap, o, "repo", company_state.change_field(s, cid, 0));
+    o = put_text(heap, o, "kind", company_state.change_field(s, cid, 1));
+    o = put_text(heap, o, "title", company_state.change_field(s, cid, 2));
+    o = put_text(heap, o, "state", change_state_name(company_state.change_state(s, cid)));
+    o = put_text(heap, o, "issue", company_state.change_issue(heap, s, cid));
+    o = put_count(heap, o, "cost_micro", company_state.change_spent_micro(heap, s, cid));
+    o = put_count(heap, o, "tries", company_state.change_tries(heap, s, cid));
+    o = put_change_steps(heap, o, m, cid);
+    return json.end_object(heap, o);
+}
+
+fn put_windows[&h, &m, &s](heap: &!h Heap, w: json.Writer, m: &m company_manifest.Manifest, s: &s company_state.CompanyState) -> [heap] json.Writer {
+    let day = company_state.last_day(s);
+    let days = company_manifest.budget_rolling_days(m);
+    var o = json.put_key(heap, w, "windows");
+    o = json.begin_object(heap, o);
+    if day > 0 {
+        let date = company_time.date_of(heap, day);
+        borrow date as &db in {
+            o = put_text(heap, o, "day", buffer.bytes(db));
+        }
+        buffer.drop(heap, date);
+    } else {
+        o = put_text(heap, o, "day", "");
+    }
+    o = put_count(heap, o, "rolling_days", days);
+    o = put_count(heap, o, "rolling_max_micro", company_budget.cents_to_micro(company_manifest.budget_rolling_cents(m)));
+    var spent = 0;
+    if day > 0 && days > 0 {
+        spent = company_state.spent_since_micro(heap, s, day, days);
+    }
+    o = put_count(heap, o, "rolling_spent_micro", spent);
+    o = put_count(heap, o, "per_change_max_micro", company_budget.cents_to_micro(company_manifest.budget_change_cents(m)));
+    return json.end_object(heap, o);
+}
+
+// How many whole records `journal` holds: lines ended by a newline that are not empty.
+pub fn record_count[&j](journal: &j [byte]) -> [] int {
+    var n = 0;
+    var start = 0;
+    var k = 0;
+    while k < len(journal) {
+        if int_of(journal[k]) == 10 {
+            if k > start {
+                n = n + 1;
+            }
+            start = k + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+// The journal's whole records after the first `skip` of them, each a string.
+fn put_events[&h, &j](heap: &!h Heap, w: json.Writer, journal: &j [byte], skip: int) -> [heap] json.Writer {
+    var o = json.put_key(heap, w, "events");
+    o = json.begin_array(heap, o);
+    var seen = 0;
+    var start = 0;
+    var k = 0;
+    while k < len(journal) {
+        if int_of(journal[k]) == 10 {
+            if k > start {
+                if seen >= skip {
+                    o = json.put_string(heap, o, journal[start..k]);
+                }
+                seen = seen + 1;
+            }
+            start = k + 1;
+        }
+        k = k + 1;
+    }
+    return json.end_array(heap, o);
+}
+
+// `doc` without its last byte when that byte is a newline (the status and waiting documents end in one).
+fn trimmed[&d](doc: &d [byte]) -> [] &d [byte] {
+    let n = len(doc);
+    if n > 0 && int_of(doc[n - 1]) == 10 {
+        return doc[0..n - 1];
+    }
+    return doc;
+}
+
+// The board, as the document above. `journal` is the text `s` was replayed from; `status` and `waiting` are the documents those verbs print for
+// the same state (each one JSON object, as `company_cmd.status_json` and `company_waiting.items_json` write it): they are put in as they are.
+pub fn board_json[&h, &m, &s, &j, &t, &w](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, journal: &j [byte], status: &t [byte], waiting: &w [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, 4096), "{\"board\":1,");
+    var head = json.writer(heap, 128);
+    head = json.begin_object(heap, head);
+    head = put_text(heap, head, "company", company_manifest.id_of(m));
+    head = json.end_object(heap, head);
+    let hb = json.finish(head);
+    borrow hb as &hr in {
+        let h = buffer.bytes(hr);
+        // `{"company":"..."}` without its braces
+        out = buffer.append(heap, out, h[1..len(h) - 1]);
+    }
+    buffer.drop(heap, hb);
+    out = buffer.append(heap, out, ",\"status\":");
+    out = buffer.append(heap, out, trimmed(status));
+    out = buffer.append(heap, out, ",\"waiting\":");
+    out = buffer.append(heap, out, trimmed(waiting));
+    out = buffer.append(heap, out, ",");
+    var w = json.writer(heap, 4096);
+    w = json.begin_object(heap, w);
+    w = put_windows(heap, w, m, s);
+    w = json.put_key(heap, w, "changes");
+    w = json.begin_array(heap, w);
+    var c = company_state.change_count(s, 0);
+    while c >= 1 {
+        let id = company_change.id_of(heap, c);
+        borrow id as &ib in {
+            w = put_change(heap, w, m, s, buffer.bytes(ib));
+        }
+        buffer.drop(heap, id);
+        c = c - 1;
+    }
+    w = json.end_array(heap, w);
+    let records = record_count(journal);
+    var skip = 0;
+    if records > max_events() {
+        skip = records - max_events();
+    }
+    w = put_events(heap, w, journal, skip);
+    w = put_count(heap, w, "events_left_out", skip);
+    w = json.end_object(heap, w);
+    let rest = json.finish(w);
+    borrow rest as &rr in {
+        let r = buffer.bytes(rr);
+        // the rest's members, without its opening brace; its closing brace closes the board
+        out = buffer.append(heap, out, r[1..len(r)]);
+    }
+    buffer.drop(heap, rest);
+    return buffer.push(heap, out, byte_of(10));
+}
