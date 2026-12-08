@@ -187,3 +187,76 @@ fn test_a_derived_file_is_allowed_past_deny_and_not_counted[&h](heap: &!h Heap) 
     test.assert_eq(verdict(heap, "--- base/generated/o.txt\n+++ tree/generated/o.txt\n@@ -1 +1 @@\n-3\n+4\n", 5, 100).code, patch_check.path_denied());
     return 0;
 }
+
+// (the patch without_derived leaves, the count it left out) of `patch` under derived_operator(); `none` keeps every section.
+fn stripped[&h, &p](heap: &!h Heap, patch: &p [byte], none: bool) -> [heap] (buffer.Buffer, int) {
+    let text = derived_operator();
+    var out = buffer.empty(heap, 1);
+    var left = 0 - 1;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 {
+            var writes = json.get(text, tp, 0, "writes");
+            if none {
+                writes = 0 - 1;
+            }
+            let (b, n) = patch_check.without_derived(heap, patch, text, tp, writes);
+            buffer.drop(heap, out);
+            out = b;
+            left = n;
+        }
+    }
+    unbox_slice(heap, tape);
+    return (out, left);
+}
+
+fn test_the_review_is_not_shown_the_files_the_regeneration_wrote[&h](heap: &!h Heap) -> [heap] int {
+    let model = "diff -ruN base/src/a.cho tree/src/a.cho\n--- base/src/a.cho\t1\n+++ tree/src/a.cho\t2\n@@ -1 +1,2 @@\n x\n+y\n";
+    let derived = "diff -ruN base/generated/o.txt tree/generated/o.txt\n--- base/generated/o.txt\t1\n+++ tree/generated/o.txt\t2\n@@ -1 +1 @@\n-3\n+4\n";
+    let test_file = "--- base/src/t.cho\n+++ tree/src/t.cho\n@@ -0,0 +1 @@\n+z\n";
+    var all = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 256), model), derived), test_file);
+    var want = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 256), model), test_file);
+    borrow all as &ab in {
+        let (out, left) = stripped(heap, buffer.bytes(ab), false);
+        borrow out as &ob in {
+            borrow want as &wb in {
+                test.assert(bytes.equal(buffer.bytes(ob), buffer.bytes(wb)));
+            }
+        }
+        test.assert_eq(left, 1);
+        buffer.drop(heap, out);
+        // a row with no `derive` keeps everything
+        let (kept, none) = stripped(heap, buffer.bytes(ab), true);
+        borrow kept as &kb in {
+            test.assert(bytes.equal(buffer.bytes(kb), buffer.bytes(ab)));
+        }
+        test.assert_eq(none, 0);
+        buffer.drop(heap, kept);
+    }
+    buffer.drop(heap, all);
+    buffer.drop(heap, want);
+    return 0;
+}
+
+fn test_a_hunk_line_that_looks_like_a_header_starts_no_section[&h](heap: &!h Heap) -> [heap] int {
+    // the removed line `-- base/generated/g` is `--- base/generated/g` in the hunk: it belongs to src/a.cho, which is kept whole
+    let patch = "--- base/src/a.cho\n+++ tree/src/a.cho\n@@ -1,2 +1 @@\n one\n--- base/generated/g\n--- base/generated/o.txt\n+++ tree/generated/o.txt\n@@ -1 +1 @@\n-3\n+4\n";
+    let (out, left) = stripped(heap, patch, false);
+    borrow out as &ob in {
+        test.assert(bytes.equal(buffer.bytes(ob), "--- base/src/a.cho\n+++ tree/src/a.cho\n@@ -1,2 +1 @@\n one\n--- base/generated/g\n"));
+    }
+    test.assert_eq(left, 1);
+    buffer.drop(heap, out);
+    return 0;
+}
+
+fn test_a_patch_of_derived_files_only_leaves_nothing[&h](heap: &!h Heap) -> [heap] int {
+    let (out, left) = stripped(heap, "--- base/generated/a\n+++ tree/generated/a\n@@ -1 +1 @@\n-3\n+4\n--- base/generated/b\n+++ tree/generated/b\n@@ -0,0 +1 @@\n+5\n", false);
+    borrow out as &ob in {
+        test.assert_eq(buffer.size(ob), 0);
+    }
+    test.assert_eq(left, 2);
+    buffer.drop(heap, out);
+    return 0;
+}

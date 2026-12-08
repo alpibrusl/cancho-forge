@@ -63,6 +63,8 @@ Forge writes, in the step's execution directory and nowhere else the worker can 
   *Corrected 2026-11-29: as built until then, `brief.txt` was the **review step's own** `input` (in the pilot's flows the 100-byte "Read the change request and the diff, and say whether the diff does what was asked and nothing else."), not the reviewed step's, so every review before this date, the measured ones of section 9a and the pilot's included, saw **no change request**: only the instruction and the diff. The conformance case checked the brief was the review's own input, so it held the defect in place. Found by reading `steps/<review>/ev/brief.txt` of the pilot while preparing the measurement of section 9b; fixed in `company_review_step.review_run` (the reviewed step's input, decoded: the same bytes as its `change.txt`), and `tests/conformance/company_review.sh` now fails on the old code (11 of 23 checks) and passes on the fix.*
 * `change.patch`: the reviewed step's `change.patch`, as Forge read and bounded it (`patch_check`). A patch over `max_diff_bytes` is not sent: `review-diff-too-large`, a step **held** (exit 14,
   `check-unavailable`, reason `review-diff-too-large`); the operator raises the bound or `decide retry:<id>`.
+  *Corrected 2026-12-08: the files the reviewed repository's regeneration command wrote (its row's `derive.writes`) are left out of this copy
+  before the bound is judged (section 11).*
 
 Both are copies Forge made, regular files, no link followed. The prompt is a **constant of the worker** (the one measured in `spike/r1/review.sh`: the instruction, the brief, the diff), its
 SHA-256 is written into `review.json`, so a change of the words is a visible change of the instrument. Changing it re-opens R-1.
@@ -208,3 +210,30 @@ So the pilot's real reviews measured nothing about "does the diff do what was as
 
 What differs from the design of section 6, corrected here: **no `company.step.reviewed` record in the first cut of RV3** (the verdict was only in `review.json`). It was added as the next small slice: the record (`task` = the step, `verdict`, `items`, `model`) is appended after `review.json` is hashed and immediately before `company.step.accepted`; replay checks its shape (`approve` has no item, `concerns` has some, otherwise `event-malformed`) and keeps the last per step; `status` shows `review=approve` or `review=concerns:N` on the step's line, and `format=json` a `review` object only for a reviewed step. A held ending writes no record. `tests/company_state_test.cho` (`test_a_reviewed_record_replays_as_the_steps_verdict`, `test_a_reviewed_record_that_contradicts_itself_is_event_malformed`), `tests/company_cmd_test.cho` (`test_status_shows_the_verdict_of_a_reviewed_step_and_only_that`) and `tests/conformance/company_review.sh`. The price is read before admission as section 6 point 1 says (`price-table-missing`), for the operator's review provider and model, not the manifest's.
 
+## 11. The review is shown the model's change, not the regenerated files *(built 2026-12-08)*
+
+**What was found.** The first change of slice B's week on cancho-tools (chg-0001, a fix of `contract/path.cho` with a test) was accepted
+with a patch of 102,312 bytes. The model's part was two files, 59 lines of patch. The rest, 27 files, were what the row's `derive` command
+(`docs/company.md` section 33) regenerated: `generated/**`, `manifests/**` and `.cancho-vcs/**`. The review was held
+`review-diff-too-large` at the operator's 65,536, and because a held step ends the run, the other four changes of the week did not start.
+Every cancho-tools change to `contract/` regenerates those files, so every such review would be held, at any bound Haiku can answer
+(R-3, section 9b: a reply is cut past about 18 KB).
+
+**What changed.** Before the bound is judged, `company_review_step.review_run` removes from its copy of the patch every file section whose
+path a pattern of the reviewed repository's `derive.writes` matches (`patch_check.without_derived`, pure). The bound is judged on what is
+left, and that is what the worker is given as `change.patch`. When a section is left out, `run` prints
+`review: derived files left out: <n>`. The reviewed step's own `change.patch`, its digest, the publish and the pull request are unchanged:
+only what the reviewer reads is narrower.
+
+**Why this is safe to leave out.** The change worker already refuses a model's patch that writes such a path (`derive-path-written`), so
+every section left out was written by the operator's own command after the model, and `patch_check.check_with` already leaves them out of
+the patch bounds. The reviewer is asked whether the change does what was asked; regenerated files say nothing of that, and the repository's
+own check (cancho-tools CI's `--check` of the generated files) is what judges them.
+
+**Not done.** The reviewer is not told that files were left out. A patch of derived files only would leave an empty copy, which the worker
+refuses (`review-unavailable`); a model's change always holds at least the file it changed, so this was not met.
+
+**Tests.** `tests/patch_check_test.cho`: three tests (a section left out and the rest kept byte for byte, a row with no `derive` keeps
+everything, a hunk line that looks like a header starts no section, a patch of derived files only). `tests/conformance/company_review.sh`:
+a change that writes `generated/out.txt`, reviewed at a bound of its `src/` section's size, held without `derive` and accepted with it,
+the worker given that section only.

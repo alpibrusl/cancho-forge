@@ -15,6 +15,8 @@ import forge.company_needs;
 import forge.company_run_io;
 import forge.company_state;
 import forge.company_step;
+import forge.patch_check;
+import forge.repo_row;
 import forge.review_call;
 import forge.review_step;
 import forge.review_verdict;
@@ -207,8 +209,23 @@ fn review_run[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &r, &w, &e](heap: &!h Heap
         buffer.drop(heap, patch);
         return company_run_io.change_refused(heap, fs, io, jpath, id, rule_unavailable(), next);
     }
-    var too_large = false;
+    // The reviewer is shown the model's change: the files the reviewed repository's regeneration command wrote (its row's `derive.writes`,
+    // docs/company.md section 33) are left out before the size is judged (docs/review-step.md section 11).
+    let writes = repo_row.derive_writes(op, tp, repo_row.row_of(op, tp, company_manifest.step_repo(hm, company_manifest.step_at(hm, at))));
+    var shown = buffer.empty(heap, 1);
+    var left = 0;
     borrow patch as &pb in {
+        let (b, n) = patch_check.without_derived(heap, buffer.bytes(pb), op, tp, writes);
+        buffer.drop(heap, shown);
+        shown = b;
+        left = n;
+    }
+    buffer.drop(heap, patch);
+    if left > 0 {
+        company_run_io.say_nat(heap, io, "review: derived files left out: ", left);
+    }
+    var too_large = false;
+    borrow shown as &pb in {
         too_large = buffer.size(pb) > number(op, tp, "max_diff_bytes");
         if too_large == false {
             let target = company_run_io.glue(heap, evdir, "/change.patch");
@@ -220,7 +237,7 @@ fn review_run[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &r, &w, &e](heap: &!h Heap
             buffer.drop(heap, target);
         }
     }
-    buffer.drop(heap, patch);
+    buffer.drop(heap, shown);
     if too_large {
         return company_run_io.change_refused(heap, fs, io, jpath, id, rule_too_large(), next);
     }
