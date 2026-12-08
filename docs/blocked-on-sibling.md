@@ -2,8 +2,8 @@
 
 > Designed 2026-12-08, at the owner's word ("design D2"), from decision D2 of [`company-board.md`](company-board.md) section 4 and the
 > order of [`product-folder.md`](product-folder.md) section 3 ("not built", item 1). Nothing here is built. Two repositories change:
-> cancho-code (the build tool learns the word) and cancho-forge (the company holds the change and drafts the issue). Section 9 lists what
-> is the owner's to decide before the build.
+> cancho-code (the build tool learns the word) and cancho-forge (the company holds the change and drafts the issue). Section 9 lists the owner's
+> decisions, taken 2026-12-08.
 
 ## 1. The problem
 
@@ -130,6 +130,8 @@ The `product_siblings` tags are reused as the reason a claim was refused.
   cancho today), it is an ordinary issue for its owner.
 
 ## 9. The owner's decisions before the build
+
+**All four taken as recommended, 2026-12-08, on the owner's word ("Take all four").**
 
 * **D2.1 Evidence rule** (section 3 item 2): a claim only after a `build-failed` or `tests-failed` attempt. *Recommendation: yes.* The
   cost: a fault the model can see by reading (a missing function in a dependency it is shown) needs one failing attempt first.
