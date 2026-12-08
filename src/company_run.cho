@@ -1,6 +1,7 @@
 edition 9;
 module forge.company_run;
 
+import std.bytes;
 import std.option;
 import forge.company_budget;
 import forge.company_graph;
@@ -273,20 +274,58 @@ pub fn next_action[&h, &m, &s, &f](heap: &!h Heap, m: &m company_manifest.Manife
     }
 }
 
-// What the caps of a change hold back step `i` for: 3 its change has spent `caps.change_micro`, 4 its model steps were admitted `caps.attempts` times
-// already; 0 for neither, and for a step of the manifest's own.
+// What the caps of a change hold back step `i` for (`change_cap_hold`); 0 for a step of the manifest's own.
 fn change_hold[&h, &m, &s](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, caps: Caps, i: int) -> [heap] int {
     let change = change_of(m, i);
     if len(change) == 0 {
         return 0;
     }
+    return change_cap_hold(heap, s, caps, change);
+}
+
+// What the caps hold change `change`'s model steps back for: 3 it has spent `caps.change_micro`, 4 its model steps were admitted `caps.attempts`
+// times; 0 for neither. A `cap:` approval (docs/cap-waiting.md) lets them be admitted once more past either: while the admissions are below
+// `company_state.change_allowed_until`, nothing holds them.
+pub fn change_cap_hold[&h, &s, &c](heap: &!h Heap, s: &s company_state.CompanyState, caps: Caps, change: &c [byte]) -> [heap] int {
+    var code = 0;
     if caps.change_micro >= 0 && company_state.change_spent_micro(heap, s, change) >= caps.change_micro {
-        return stop_change_cost();
+        code = stop_change_cost();
+    } else if caps.attempts > 0 && company_state.change_tries(heap, s, change) >= caps.attempts {
+        code = stop_attempts();
     }
-    if caps.attempts > 0 && company_state.change_tries(heap, s, change) >= caps.attempts {
-        return stop_attempts();
+    if code != 0 && company_state.change_tries(heap, s, change) < company_state.change_allowed_until(heap, s, change) {
+        return 0;
     }
-    return 0;
+    return code;
+}
+
+// Is admitted change `change` held by its caps, with a model step of it left to start (docs/cap-waiting.md)? The `change_cap_hold` code, 0 when it
+// is not admitted, not at a cap, or has no model step that is not accepted.
+pub fn change_held_by_cap[&h, &m, &s, &c](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, caps: Caps, change: &c [byte]) -> [heap] int {
+    if len(change) == 0 || company_state.change_state(s, change) != 2 {
+        return 0;
+    }
+    var left = false;
+    var i = company_manifest.own_step_count(m);
+    while i < company_manifest.step_count(m) {
+        if company_state.accepted_at(s, i) == false && uses_model(company_manifest.step_at(m, i).role) && bytes.equal(change_of(m, i), change) {
+            left = true;
+        }
+        i = i + 1;
+    }
+    if left == false {
+        return 0;
+    }
+    return change_cap_hold(heap, s, caps, change);
+}
+
+// The caps of the manifest's budget that are not the lifetime ones, with the day the journal is at.
+pub fn caps_of[&m, &s](hm: &m company_manifest.Manifest, st: &s company_state.CompanyState) -> [] Caps {
+    var each = 0 - 1;
+    if company_manifest.budget_change_cents(hm) >= 0 {
+        each = company_budget.cents_to_micro(company_manifest.budget_change_cents(hm));
+    }
+    return Caps { today: company_state.last_day(st), rolling_days: company_manifest.budget_rolling_days(hm), rolling_micro: company_budget.cents_to_micro(company_manifest.budget_rolling_cents(hm)), change_micro: each, attempts: company_manifest.budget_change_attempts(hm) };
 }
 
 // The answer when no step can start: `pending` steps are not accepted; `held` is the lowest model step the spent budget holds back

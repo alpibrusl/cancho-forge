@@ -137,4 +137,20 @@ run "$co" "$O";                                expect "the next run sends it" 0 
 check "and nothing else" grep -qF "notify: 1 sent, 0 unsent, 0 cleared" "$w/out"
 mkdir "$co/lock.d" 2>/dev/null; rmdir "$co/lock.d" 2>/dev/null
 
+# ---- a change held by its cap (docs/cap-waiting.md): a cap of 0 cents holds an admitted change before it starts; abandoned, it is cleared
+cc="$w/cc"
+mkdir -p "$cc/changes" || exit 1
+headc='"model":{"provider":"stand","name":"m1"},"budget":{"input":1000,"output":1000,"cache_write":1000,"cache_read":1000,"max_cost":9,"price_table":"prices.json","per_change":{"max_cents":0}},"human_gates":["go"],"roles":["builder","qa"]'
+printf '{"id":"cc","mission":"m",%s,"repos":[{"id":"diff","kind":"library"}],"flows":{"feature":[{"id":"fix","role":"builder","task_type":"repo.change","needs":[],"input":"x","check":"c.sh"}]},"steps":[{"id":"b","role":"qa","task_type":"repo.gate","needs":[],"input":"x"}]}' "$headc" > "$cc/company.json"
+cp "$co/prices.json" "$cc/" || exit 1
+S2="$w/opdir/notify-cc.log"
+printf '{"workers":"%s","notify":{"fetch":"%s","host":"127.0.0.1:8080","path":"/events","state":"%s"}}' "$w/workers" "$w/fetch" "$S2" > "$w/op-cc.json"
+"$F" company change add "$cc" repo=diff kind=feature justification=operator "title=capped" "file=$w/req.txt" > /dev/null 2>&1 || bad "change add cc"
+"$F" company decide "$cc" admit:chg-0001 approved "fine" > /dev/null 2>&1 || bad "decide admit cc"
+run "$cc" "$w/op-cc.json";                     expect "a change held by its cap is sent as cap:chg-0001" 0 "sent cap:chg-0001"
+check "with its facts and the fixed sentence" grep -qF '"id":"cap:chg-0001","kind":"cap","gate":"cap:chg-0001","detail":"cost spent=0 cap=0 starts=0 max_starts=none last=unknown patch=unknown","change":"chg-0001","title":"capped","text":"A change is held by its own cap; abandon it or allow it one more start."}' "$H/posts"
+"$F" company decide "$cc" abandon:chg-0001 approved "nothing to start" > /dev/null 2>&1 || bad "decide abandon cc"
+run "$cc" "$w/op-cc.json";                     expect "abandoned, it is cleared" 0 "cleared cap:chg-0001"
+check "the sent list records the clearing" grep -qx 'cleared cap:chg-0001' "$S2"
+
 exit "$fail"

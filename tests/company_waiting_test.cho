@@ -42,7 +42,7 @@ fn doc_of[&h, &j](heap: &!h Heap, journal: &j [byte]) -> [heap] buffer.Buffer {
                     borrow s as &sr in {
                         test.assert_eq(company_state.report_of(sr).rule, 0);
                         buffer.drop(heap, out);
-                        out = company_waiting.items_json(heap, mr, sr, journal, company_waiting.budget_spent(mr, sr, 0));
+                        out = company_waiting.items_json(heap, mr, sr, journal, company_waiting.budget_spent(mr, sr, 0), "");
                     }
                     company_state.drop(heap, s);
                 }
@@ -180,6 +180,7 @@ fn test_every_kind_has_a_sentence_and_no_other_word_does() -> [] int {
     test.assert(len(company_waiting.sentence_of("unpushed")) > 0);
     test.assert(len(company_waiting.sentence_of("pr")) > 0);
     test.assert(len(company_waiting.sentence_of("budget")) > 0);
+    test.assert(len(company_waiting.sentence_of("cap")) > 0);
     test.assert(len(company_waiting.sentence_of("other")) == 0);
     return 0;
 }
@@ -325,5 +326,148 @@ fn test_the_tags_are_the_documented_ones() -> [] int {
     test.assert(bytes.equal(notify_plan.rule_fetch_failed(), "notify-fetch-failed"));
     test.assert(bytes.equal(notify_plan.rule_http_status(), "notify-http-status"));
     test.assert(bytes.equal(notify_plan.rule_answer_malformed(), "notify-answer-malformed"));
+    return 0;
+}
+
+// ---- `cap:<change>` (docs/cap-waiting.md) ---------------------------------------------------------------------------------------------------------
+
+// The waiting document of `journal` against a manifest with a per-change cap of 50 cents and the derived step `chg-0001.fix`, with `facts`; also
+// what `cap_steps` names.
+fn cap_doc[&h, &j, &f](heap: &!h Heap, journal: &j [byte], facts: &f [byte]) -> [heap] (buffer.Buffer, buffer.Buffer) {
+    var out = buffer.empty(heap, 1);
+    var steps = buffer.empty(heap, 1);
+    let d = buffer.append(heap, buffer.empty(heap, 512), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},\"budget\":{\"input\":99999999,\"output\":99999999,\"cache_write\":99999999,\"cache_read\":99999999,\"max_cost\":100,\"price_table\":\"p.json\",\"per_change\":{\"max_cents\":50}},\"human_gates\":[\"g\"],\"roles\":[\"builder\",\"qa\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"}],\"steps\":[{\"id\":\"a\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[],\"input\":\"x\"}]}");
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                let (m2, why) = company_manifest.extend(heap, m, "[{\"id\":\"chg-0001.fix\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[],\"input\":\"x\",\"check\":\"c.sh\",\"repo\":\"diff\"}]");
+                test.assert_eq(why, 0);
+                borrow m2 as &mr in {
+                    let s = company_state.replay(heap, journal, mr);
+                    borrow s as &sr in {
+                        test.assert_eq(company_state.report_of(sr).rule, 0);
+                        buffer.drop(heap, out);
+                        buffer.drop(heap, steps);
+                        out = company_waiting.items_json(heap, mr, sr, journal, false, facts);
+                        steps = company_waiting.cap_steps(heap, mr, sr);
+                    }
+                    company_state.drop(heap, s);
+                }
+                company_manifest.drop(heap, m2);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    return (out, steps);
+}
+
+// chg-0001 proposed and admitted (seq 1, 2), one start (3) that spent `micro` (4).
+fn spent_change[&h](heap: &!h Heap, micro: int) -> [heap] buffer.Buffer {
+    var j = add(heap, buffer.empty(heap, 1024), company_state.change_proposed(heap, 1, "chg-0001", "diff", "bug", "operator", "", "a title", sha(), 10, "defect"));
+    j = add(heap, j, company_state.change_admitted(heap, 2, "chg-0001"));
+    j = add(heap, j, company_state.admitted(heap, 3, "chg-0001.fix", "t1"));
+    return add(heap, j, company_state.spend_priced(heap, 4, "chg-0001.fix", 1, 1, 0, 0, micro));
+}
+
+fn test_a_change_at_its_cap_waits_with_the_facts_of_its_last_start[&h](heap: &!h Heap) -> [heap] int {
+    let j = spent_change(heap, 600000);
+    borrow j as &jb in {
+        let (d, st) = cap_doc(heap, buffer.bytes(jb), "chg-0001.fix\tchange-stuck\t0\n");
+        borrow d as &dd in {
+            test.assert(has(buffer.bytes(dd), "{\"id\":\"cap:chg-0001\",\"kind\":\"cap\",\"gate\":\"cap:chg-0001\",\"detail\":\"cost spent=600000 cap=500000 starts=1 max_starts=none last=change-stuck patch=0\",\"change\":\"chg-0001\",\"title\":\"a title\"}"));
+        }
+        borrow st as &sb in {
+            test.assert(bytes.equal(buffer.bytes(sb), "chg-0001.fix\n"));
+        }
+        buffer.drop(heap, d);
+        buffer.drop(heap, st);
+        // with no records read, the facts it cannot know say so
+        let (e, st2) = cap_doc(heap, buffer.bytes(jb), "");
+        borrow e as &eb in {
+            test.assert(has(buffer.bytes(eb), "starts=1 max_starts=none last=unknown patch=unknown\""));
+        }
+        buffer.drop(heap, e);
+        buffer.drop(heap, st2);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_change_under_its_cap_abandoned_allowed_or_done_does_not_wait[&h](heap: &!h Heap) -> [heap] int {
+    // under: 499,999 of 500,000
+    let under = spent_change(heap, 499999);
+    borrow under as &ub in {
+        let (d, st) = cap_doc(heap, buffer.bytes(ub), "");
+        borrow d as &dd in {
+            test.assert(has(buffer.bytes(dd), "cap:") == false);
+        }
+        borrow st as &sb in {
+            test.assert_eq(len(buffer.bytes(sb)), 0);
+        }
+        buffer.drop(heap, d);
+        buffer.drop(heap, st);
+    }
+    buffer.drop(heap, under);
+    // abandoned, allowed one more start, accepted: each clears it
+    var k = 0;
+    while k < 3 {
+        var j = spent_change(heap, 600000);
+        if k == 0 {
+            j = add(heap, j, company_state.gate_decided(heap, 5, "abandon:chg-0001", "approved", "ana", "stuck"));
+        }
+        if k == 1 {
+            j = add(heap, j, company_state.gate_decided(heap, 5, "cap:chg-0001", "approved", "ana", "one more"));
+        }
+        if k == 2 {
+            j = add(heap, j, company_state.accepted(heap, 5, "chg-0001.fix", "steps/chg-0001.fix/ev/report.json", "00"));
+        }
+        borrow j as &jb in {
+            let (d, st) = cap_doc(heap, buffer.bytes(jb), "");
+            borrow d as &dd in {
+                test.assert(has(buffer.bytes(dd), "cap:") == false);
+            }
+            buffer.drop(heap, d);
+            buffer.drop(heap, st);
+        }
+        buffer.drop(heap, j);
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn test_the_facts_are_read_by_step_and_field() -> [] int {
+    let f = "chg-0001.fix\tchange-stuck\t0\nchg-0001.fixx\taccepted\t12\nchg-0002.fix\tscript-test-failed\t3507\n";
+    test.assert(bytes.equal(company_waiting.fact_of(f, "chg-0001.fix", 1), "change-stuck"));
+    test.assert(bytes.equal(company_waiting.fact_of(f, "chg-0001.fix", 2), "0"));
+    test.assert(bytes.equal(company_waiting.fact_of(f, "chg-0002.fix", 2), "3507"));
+    test.assert(bytes.equal(company_waiting.fact_of(f, "chg-0001.fixx", 1), "accepted"));
+    test.assert_eq(len(company_waiting.fact_of(f, "chg-0003.fix", 1)), 0);
+    test.assert_eq(len(company_waiting.fact_of(f, "chg-0001.fix", 3)), 0);
+    test.assert_eq(len(company_waiting.fact_of("chg-0001.fix", "chg-0001.fix", 1)), 0);
+    return 0;
+}
+
+fn test_the_last_refusal_of_a_step_journal_is_its_ending_when_it_is_a_tag[&h](heap: &!h Heap) -> [heap] int {
+    let j = "{\"v\":1,\"seq\":1,\"kind\":\"refusal\",\"task\":\"change-1\",\"rule\":\"execution-lost\"}\n{\"v\":1,\"seq\":2,\"kind\":\"task.running\"}\n{\"v\":1,\"seq\":3,\"kind\":\"refusal\",\"task\":\"change-2\",\"rule\":\"change-stuck\"}\n{\"v\":1,\"seq\":4,\"kind\":\"task.blocked\"}\n";
+    test.assert(bytes.equal(company_waiting.last_refusal(heap, j), "change-stuck"));
+    test.assert_eq(len(company_waiting.last_refusal(heap, "{\"kind\":\"task.running\"}\n")), 0);
+    test.assert_eq(len(company_waiting.last_refusal(heap, "{\"kind\":\"refusal\",\"rule\":\"Not A Tag\"}\n")), 0);
+    test.assert_eq(len(company_waiting.last_refusal(heap, "{\"kind\":\"refusal\",\"rule\":7}\n{\"kind\":\"refusal\",\"ru")), 0);
+    test.assert(company_waiting.tag_ok("change-stuck"));
+    test.assert(company_waiting.tag_ok("") == false);
+    test.assert(company_waiting.tag_ok("a\tb") == false);
+    return 0;
+}
+
+fn test_the_patch_bytes_are_the_reports_when_they_are_a_count[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(company_waiting.patch_bytes_of(heap, "{\"schema\":\"forge-change-report/1\",\"patch_bytes\":0}"), 0);
+    test.assert_eq(company_waiting.patch_bytes_of(heap, "{\"patch_bytes\":3507}"), 3507);
+    test.assert_eq(company_waiting.patch_bytes_of(heap, "{\"patch_bytes\":-1}"), 0 - 1);
+    test.assert_eq(company_waiting.patch_bytes_of(heap, "{\"patch_bytes\":\"0\"}"), 0 - 1);
+    test.assert_eq(company_waiting.patch_bytes_of(heap, "{}"), 0 - 1);
+    test.assert_eq(company_waiting.patch_bytes_of(heap, "not json"), 0 - 1);
     return 0;
 }

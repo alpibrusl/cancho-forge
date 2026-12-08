@@ -9,6 +9,7 @@ import forge.company_budget;
 import forge.company_derive;
 import forge.company_graph;
 import forge.company_manifest;
+import forge.company_run;
 import forge.company_state;
 import forge.company_time;
 import forge.journal;
@@ -810,11 +811,17 @@ fn is_abandon[&g](gate: &g [byte]) -> [] bool {
     return len(gate) > len(p) && bytes.equal(gate[0..len(p)], p);
 }
 
+// Is `gate` a `cap:<change id>` gate (docs/cap-waiting.md)? It exists while the change it names is held by its per-change caps.
+fn is_cap[&g](gate: &g [byte]) -> [] bool {
+    let p = company_state.cap_prefix();
+    return len(gate) > len(p) && bytes.equal(gate[0..len(p)], p);
+}
+
 // Replay the journal against `held`, refuse an unknown gate or a refused journal, else append the decision. Ends `held`.
 fn decide_with[&h, &f, &i, &j, &g, &n, &r](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, held: company_manifest.Manifest, jpath: &j [byte], gate: &g [byte], verdict: int, now: &n [byte], reason: &r [byte]) -> [heap, fs_read(""), fs_write(""), file_read, file_write, io_write] int {
     var code = 1;
     borrow held as &hm in {
-        if company_manifest.has_gate(hm, gate) == false && company_state.retry_step(hm, gate) < 0 && is_admit(gate) == false && is_abandon(gate) == false {
+        if company_manifest.has_gate(hm, gate) == false && company_state.retry_step(hm, gate) < 0 && is_admit(gate) == false && is_abandon(gate) == false && is_cap(gate) == false {
             refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
         } else {
             let existed = journal_io.exists(fs, jpath);
@@ -837,6 +844,8 @@ fn decide_with[&h, &f, &i, &j, &g, &n, &r](heap: &!h Heap, fs: &f Fs(""), io: &!
                         } else if is_admit(gate) && company_state.change_state(sr, gate[len(company_state.admit_prefix())..len(gate)]) != 1 {
                             refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
                         } else if is_abandon(gate) && company_state.change_state(sr, gate[len(company_state.abandon_prefix())..len(gate)]) != 1 && company_state.change_state(sr, gate[len(company_state.abandon_prefix())..len(gate)]) != 2 {
+                            refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
+                        } else if is_cap(gate) && company_run.change_held_by_cap(heap, hm, sr, company_run.caps_of(hm, sr), gate[len(company_state.cap_prefix())..len(gate)]) == 0 {
                             refuse(io, company_manifest.rule_name(company_manifest.Refusal::GateUnknown));
                         } else if len(now) > 0 && company_time.day_of(now) < company_state.last_day(sr) {
                             refuse(io, company_time.rule_went_back());

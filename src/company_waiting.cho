@@ -8,10 +8,11 @@ import forge.company_budget;
 import forge.company_change;
 import forge.company_graph;
 import forge.company_manifest;
+import forge.company_run;
 import forge.company_state;
 
 // What a person is waited on (docs/notify.md section 2), derived from a replayed journal and the manifest. Pure: no row beyond `heap`. Each item
-// has a stable id (`admit:<change>`, `gate:<name>`, `retry:<step>`, `publish:<step>`, `pr:<step>`, `budget:lifetime`), so a notifier can tell a
+// has a stable id (`admit:<change>`, `gate:<name>`, `retry:<step>`, `publish:<step>`, `pr:<step>`, `cap:<change>`, `budget:lifetime`), so a notifier can tell a
 // new item from one it has seen. `forge company waiting` prints them (src/company_waiting_cmd.cho) and `forge company notify` sends them.
 //
 // The document, one object and a newline:
@@ -34,6 +35,9 @@ pub fn sentence_of[&k](kind: &k [byte]) -> [] &static [byte] {
     }
     if bytes.equal(kind, "pr") {
         return "A pull request is open; Forge cannot see whether it was merged.";
+    }
+    if bytes.equal(kind, "cap") {
+        return "A change is held by its own cap; abandon it or allow it one more start.";
     }
     if bytes.equal(kind, "budget") {
         return "The budget is spent; no model step will start.";
@@ -124,9 +128,170 @@ pub fn budget_spent[&m, &s](m: &m company_manifest.Manifest, s: &s company_state
     return company_budget.exhausted(spent, limits, spent_cost_micro, company_budget.dollars_to_micro(company_manifest.budget_max_cost(m)));
 }
 
+// ---- `cap:<change>` (docs/cap-waiting.md) ---------------------------------------------------------------------------------------------------------
+// How a change's model starts ended is not in the company journal; it is in each step's own records. `cap_steps` names the steps whose records the
+// caller reads, and the caller hands `items_json` what it read as `facts`: one line a step, `<step id> TAB <last> TAB <patch bytes>`.
+
+// The model steps of the changes held by their caps (`company_run.change_held_by_cap`), one id a line, in manifest order.
+pub fn cap_steps[&h, &m, &s](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState) -> [heap] buffer.Buffer {
+    let caps = company_run.caps_of(m, s);
+    var out = buffer.empty(heap, 64);
+    var i = company_manifest.own_step_count(m);
+    while i < company_manifest.step_count(m) {
+        let st = company_manifest.step_at(m, i);
+        if company_run.uses_model(st.role) && company_run.change_held_by_cap(heap, m, s, caps, change_of(m, i)) != 0 {
+            out = buffer.append(heap, buffer.append(heap, out, company_manifest.step_id(m, st)), "\n");
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Field `k` (1 the last ending, 2 the patch bytes) of the line of `facts` for step `step`; empty when there is none.
+pub fn fact_of[&f, &t](facts: &f [byte], step: &t [byte], k: int) -> [] &f [byte] {
+    var start = 0;
+    while start < len(facts) {
+        var end = start;
+        while end < len(facts) && int_of(facts[end]) != 10 {
+            end = end + 1;
+        }
+        let row = facts[start..end];
+        if len(row) > len(step) && bytes.equal(row[0..len(step)], step) && int_of(row[len(step)]) == 9 {
+            var a = len(step) + 1;
+            var f = 1;
+            while f < k && a <= len(row) {
+                while a < len(row) && int_of(row[a]) != 9 {
+                    a = a + 1;
+                }
+                a = a + 1;
+                f = f + 1;
+            }
+            if a > len(row) {
+                return row[0..0];
+            }
+            var b = a;
+            while b < len(row) && int_of(row[b]) != 9 {
+                b = b + 1;
+            }
+            return row[a..b];
+        }
+        start = end + 1;
+    }
+    return facts[0..0];
+}
+
+// Is `word` a rule tag as a step journal writes one: 1 to 64 bytes of `a`-`z`, `0`-`9` and `-`?
+pub fn tag_ok[&w](word: &w [byte]) -> [] bool {
+    if len(word) == 0 || len(word) > 64 {
+        return false;
+    }
+    var k = 0;
+    while k < len(word) {
+        let c = int_of(word[k]);
+        if (c < 97 || c > 122) && (c < 48 || c > 57) && c != 45 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The rule of the last `refusal` record of a step's journal (`steps/<id>/journal.jsonl`); empty when it has none, or it is not a tag.
+pub fn last_refusal[&h, &j](heap: &!h Heap, journal: &j [byte]) -> [heap] &j [byte] {
+    var found = journal[0..0];
+    var start = 0;
+    while start < len(journal) {
+        var end = start;
+        while end < len(journal) && int_of(journal[end]) != 10 {
+            end = end + 1;
+        }
+        let row = journal[start..end];
+        if bytes.find(row, "\"kind\":\"refusal\"") >= 0 {
+            let tape = box_slice(heap, json.tape_len(row), 0);
+            borrow mut tape as &!tw in {
+                let tp = contents(tw);
+                if json.parse(row, tp) > 0 && json.is_object(tp, 0) {
+                    let r = json.get(row, tp, 0, "rule");
+                    if json.string_equals(row, tp, json.get(row, tp, 0, "kind"), "refusal") && r >= 0 && json.is_string(tp, r) && json.string_plain(tp, r) && tag_ok(json.string_view(row, tp, r)) {
+                        found = json.string_view(row, tp, r);
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        start = end + 1;
+    }
+    return found;
+}
+
+// `patch_bytes` of a change worker's report (`steps/<id>/ev/report.json`), 0 to 10^12; -1 when it has none or it is not that.
+pub fn patch_bytes_of[&h, &r](heap: &!h Heap, report: &r [byte]) -> [heap] int {
+    var n = 0 - 1;
+    let tape = box_slice(heap, json.tape_len(report), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(report, tp) > 0 && json.is_object(tp, 0) {
+            let v = json.get(report, tp, 0, "patch_bytes");
+            if v >= 0 && json.is_int(tp, v) && json.fits_int(report, tp, v) {
+                let x = json.to_int(report, tp, v);
+                if x >= 0 && x <= 1000000000000 {
+                    n = x;
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return n;
+}
+
+fn put_count_or_none[&h](heap: &!h Heap, out: buffer.Buffer, key: &static [byte], n: int, set: bool) -> [heap] buffer.Buffer {
+    let b = buffer.append(heap, out, key);
+    if set {
+        return buffer.push_nat(heap, b, n);
+    }
+    return buffer.append(heap, b, "none");
+}
+
+// The `detail` of `cap:<change>`: `<cost|attempts> spent=<micro> cap=<micro|none> starts=<n> max_starts=<n|none> last=<tag|unknown> patch=<bytes|unknown>`,
+// the last two of the change's last model step in manifest order that `facts` holds a line for.
+fn cap_detail[&h, &m, &s, &c, &f](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, caps: company_run.Caps, cid: &c [byte], code: int, facts: &f [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 128);
+    if code == company_run.stop_change_cost() {
+        out = buffer.append(heap, out, "cost");
+    } else {
+        out = buffer.append(heap, out, "attempts");
+    }
+    out = buffer.push_nat(heap, buffer.append(heap, out, " spent="), company_state.change_spent_micro(heap, s, cid));
+    out = put_count_or_none(heap, out, " cap=", caps.change_micro, caps.change_micro >= 0);
+    out = buffer.push_nat(heap, buffer.append(heap, out, " starts="), company_state.change_tries(heap, s, cid));
+    out = put_count_or_none(heap, out, " max_starts=", caps.attempts, caps.attempts > 0);
+    var last = facts[0..0];
+    var patch = facts[0..0];
+    var i = company_manifest.own_step_count(m);
+    while i < company_manifest.step_count(m) {
+        let st = company_manifest.step_at(m, i);
+        if company_run.uses_model(st.role) && bytes.equal(change_of(m, i), cid) {
+            let l = fact_of(facts, company_manifest.step_id(m, st), 1);
+            if len(l) > 0 {
+                last = l;
+                patch = fact_of(facts, company_manifest.step_id(m, st), 2);
+            }
+        }
+        i = i + 1;
+    }
+    if len(last) == 0 {
+        last = "unknown";
+    }
+    if len(patch) == 0 {
+        patch = "unknown";
+    }
+    out = buffer.append(heap, buffer.append(heap, out, " last="), last);
+    return buffer.append(heap, buffer.append(heap, out, " patch="), patch);
+}
+
 // The items, as the document above. `journal` is the text `s` was replayed from (the pull request and publish records are read from it);
-// `broke` whether the budget is spent (`budget_spent`).
-pub fn items_json[&h, &m, &s, &j](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, journal: &j [byte], broke: bool) -> [heap] buffer.Buffer {
+// `broke` whether the budget is spent (`budget_spent`); `facts` the step records `cap_steps` asked for, as above (empty: every `last` is unknown).
+pub fn items_json[&h, &m, &s, &j, &f](heap: &!h Heap, m: &m company_manifest.Manifest, s: &s company_state.CompanyState, journal: &j [byte], broke: bool, facts: &f [byte]) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 1024);
     w = json.begin_object(heap, w);
     w = put_text(heap, w, "company", company_manifest.id_of(m));
@@ -174,6 +339,29 @@ pub fn items_json[&h, &m, &s, &j](heap: &!h Heap, m: &m company_manifest.Manifes
             buffer.drop(heap, gate);
         }
         i = i + 1;
+    }
+    // changes held by their own caps, in number order
+    let caps = company_run.caps_of(m, s);
+    c = 1;
+    while c <= changes {
+        let id = company_change.id_of(heap, c);
+        borrow id as &ib in {
+            let cid = buffer.bytes(ib);
+            let code = company_run.change_held_by_cap(heap, m, s, caps, cid);
+            if code != 0 {
+                let gate = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 24), company_state.cap_prefix()), cid);
+                let detail = cap_detail(heap, m, s, caps, cid, code, facts);
+                borrow gate as &gb in {
+                    borrow detail as &db in {
+                        w = put_item(heap, w, "cap:", cid, "cap", buffer.bytes(gb), buffer.bytes(db), cid, company_state.change_field(s, cid, 2));
+                    }
+                }
+                buffer.drop(heap, gate);
+                buffer.drop(heap, detail);
+            }
+        }
+        buffer.drop(heap, id);
+        c = c + 1;
     }
     // published changes: a pull request recorded, or none and none coming
     i = 0;
