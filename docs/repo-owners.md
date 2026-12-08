@@ -1,7 +1,8 @@
 # One company per repository: the owners file (D1)
 
 > Designed 2026-12-08, at the owner's word ("do D1 first"), from decision D1 of [`company-board.md`](company-board.md) section 4.
-> What is built is marked *(built)*.
+> *(built 2026-12-08)*: `src/company_owners.cho`, `src/company_owners_io.cho`, the check in `company run`, `publish` and `pr`;
+> `tests/company_owners_test.cho`, `tests/conformance/company_owners.sh`. Section 6 reads the build against section 4.
 
 ## 1. The problem
 
@@ -83,3 +84,28 @@ The build passes when all of these hold, and is not called done otherwise:
 * The registry's other fields and the merge policy of `autonomy.md` sections 3 and 4.
 * D2 to D4 of `company-board.md` (work across repositories as issues).
 * A company that is not run by this operator: the file binds the companies whose operator files name it, and no other.
+
+## 6. As built, read against section 4 *(2026-12-08)*
+
+1. The three tags are in `architecture.md` section 7 and `company.md` (section 39 and its refusal table); the gate's tag check reads
+   `src/company_owners.cho` and `src/company_owners_io.cho`. **Holds.**
+2. Six unit tests (`tests/company_owners_test.cho`) cover every case listed. Three changed copies of `src/company_owners.cho` (the owner
+   comparison dropped, the two-rows check dropped, the row bound moved by one) each fail at least one of them. **Holds.**
+3. `tests/conformance/company_owners.sh`, 40 checks: for each of `run`, `publish` and `pr`, `repo-owned` (naming the repository and its
+   company), `repo-unregistered` (a slug on no row; a row with no slug), `registry-invalid` (a row with a key more, with its reason; a torn
+   file; a file that is not there), the journal unchanged by every refusal, and an owned repository giving the same status and refusal as an
+   operator file with no `registry`. **Holds.**
+4. A relative `registry` is `operator-invalid` with the reason `registry is not an absolute path`, for all three commands. `publish`
+   printed no reason for any `operator-invalid` before; it now prints `company_step.operator_reason`'s, as `run` and `pr` did. **Holds.**
+5. See the pull request's CI.
+6. On copies of the operator's files (no workers, no reviewer, no fetch: nothing could call a model or the network): `cancho-tools` with
+   an owners file giving it alpibrusl/cancho-tools runs as without one (`done: steps accepted 17`, twice each way). The retired
+   `cancho-maintainers` is refused before anything is written, but at its first repository: `repo-unregistered` for `gateway`, which
+   the owners file does not name. With gateway given to `cancho-maintainers` in a second copy of the file, it is `repo-owned` for `tools`,
+   `company: cancho-tools`, and its journal is unchanged. **Holds, with that correction to the wording of section 4 item 6**: the
+   first refused repository is reported, so the retired company is refused at `gateway` unless the file names gateway.
+
+Seen while measuring, not a finding of this change: on the copies, `company run` answered `error: cannot take the lock of the
+company directory` (exit 3) four times in two shell commands, the copied `lock` file removed or not, and then, with nothing changed,
+ran every time; the released `forge` took the same lock in between. Not
+reproduced; noted so a second sighting has the first.

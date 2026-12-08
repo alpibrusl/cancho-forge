@@ -1,0 +1,180 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.company_manifest;
+import forge.company_owners;
+
+// Unit tests for the owners file (src/company_owners.cho, docs/repo-owners.md). Run with `cancho test`. The commands that read the file
+// (`company run`, `publish`, `pr`) are tests/conformance/company_owners.sh's.
+
+// The company `co`, listing `tools` and `gw`.
+fn manifest[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.empty(heap, 512), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},\"budget\":{\"input\":10,\"output\":10,\"cache_write\":10,\"cache_read\":10,\"max_cost\":1,\"price_table\":\"p.json\"},\"human_gates\":[],\"roles\":[\"qa\"],\"repos\":[{\"id\":\"tools\",\"kind\":\"library\"},{\"id\":\"gw\",\"kind\":\"library\"}],\"steps\":[{\"id\":\"a\",\"role\":\"qa\",\"task_type\":\"repo.gate\",\"needs\":[],\"input\":\"x\"}]}");
+}
+
+// Why `text`, parsed, is not an owners file ("" when it is one); "unparsed" when it is not JSON.
+fn shape[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] &static [byte] {
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    var parsed = false;
+    var why = "unparsed";
+    borrow mut tape as &!tw in {
+        parsed = json.parse(text, contents(tw)) > 0;
+    }
+    borrow tape as &tr in {
+        if parsed {
+            why = company_owners.shape_reason(text, contents(tr));
+        }
+    }
+    unbox_slice(heap, tape);
+    return why;
+}
+
+// `first_refused` of the manifest above against the operator file `op` and the owners file `reg` (both parsed; the owners file of the shape).
+fn first_of[&h, &o, &r](heap: &!h Heap, op: &o [byte], reg: &r [byte]) -> [heap] (int, int) {
+    var out = (0 - 9, 0 - 9);
+    let otape = box_slice(heap, json.tape_len(op), 0);
+    let rtape = box_slice(heap, json.tape_len(reg), 0);
+    var ok = true;
+    borrow mut otape as &!ow in {
+        ok = json.parse(op, contents(ow)) > 0;
+    }
+    borrow mut rtape as &!rw in {
+        ok = ok && json.parse(reg, contents(rw)) > 0;
+    }
+    test.assert(ok);
+    let d = manifest(heap);
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    borrow otape as &or in {
+                        borrow rtape as &rr in {
+                            test.assert(bytes.equal(company_owners.shape_reason(reg, contents(rr)), ""));
+                            out = company_owners.first_refused(reg, contents(rr), op, contents(or), mr);
+                        }
+                    }
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    unbox_slice(heap, otape);
+    unbox_slice(heap, rtape);
+    return out;
+}
+
+fn op_two() -> [] &static [byte] {
+    return "{\"repos\":{\"tools\":{\"slug\":\"a/tools\"},\"gw\":{\"slug\":\"a/gw\"}}}";
+}
+
+fn test_a_company_that_owns_every_repository_it_lists_is_taken[&h](heap: &!h Heap) -> [heap] int {
+    let (k, a) = first_of(heap, op_two(), "{\"repos\":{\"a/tools\":{\"company\":\"co\"},\"a/gw\":{\"company\":\"co\"}}}");
+    test.assert_eq(k, 0 - 1);
+    test.assert_eq(a, 0);
+    return 0;
+}
+
+fn test_a_repository_another_company_owns_is_repo_owned[&h](heap: &!h Heap) -> [heap] int {
+    let (k, a) = first_of(heap, op_two(), "{\"repos\":{\"a/tools\":{\"company\":\"co\"},\"a/gw\":{\"company\":\"other\"}}}");
+    test.assert_eq(k, 1);
+    test.assert_eq(a, 2);
+    // the company id is compared whole: a prefix of it is another company
+    let (k2, a2) = first_of(heap, op_two(), "{\"repos\":{\"a/tools\":{\"company\":\"c\"},\"a/gw\":{\"company\":\"co\"}}}");
+    test.assert_eq(k2, 0);
+    test.assert_eq(a2, 2);
+    return 0;
+}
+
+fn test_a_slug_on_no_row_and_a_row_with_no_slug_are_repo_unregistered[&h](heap: &!h Heap) -> [heap] int {
+    let (k, a) = first_of(heap, op_two(), "{\"repos\":{\"a/tools\":{\"company\":\"co\"}}}");
+    test.assert_eq(k, 1);
+    test.assert_eq(a, 1);
+    let (k2, a2) = first_of(heap, "{\"repos\":{\"tools\":{\"kind\":\"library\"},\"gw\":{\"slug\":\"a/gw\"}}}", "{\"repos\":{\"a/gw\":{\"company\":\"co\"}}}");
+    test.assert_eq(k2, 0);
+    test.assert_eq(a2, 1);
+    return 0;
+}
+
+fn test_a_repository_with_no_operator_row_is_left_to_repo_unconfigured[&h](heap: &!h Heap) -> [heap] int {
+    let (k, a) = first_of(heap, "{\"repos\":{\"tools\":{\"slug\":\"a/tools\"}}}", "{\"repos\":{\"a/tools\":{\"company\":\"co\"}}}");
+    test.assert_eq(k, 0 - 1);
+    test.assert_eq(a, 0);
+    let (k2, a2) = first_of(heap, "{}", "{\"repos\":{}}");
+    test.assert_eq(k2, 0 - 1);
+    test.assert_eq(a2, 0);
+    return 0;
+}
+
+fn test_a_file_that_is_not_an_owners_file_is_registry_invalid[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{}}"), ""));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":{\"company\":\"co\"}}}"), ""));
+    test.assert(bytes.equal(shape(heap, "[]"), "the file is not an object whose one key is repos"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{},\"x\":1}"), "the file is not an object whose one key is repos"));
+    test.assert(bytes.equal(shape(heap, "{\"rep\\u006fs\":{}}"), "the file is not an object whose one key is repos"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":[]}"), "repos is not an object"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"ab\":{\"company\":\"co\"}}}"), "a key of repos is not a slug owner/name"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b/c\":{\"company\":\"co\"}}}"), "a key of repos is not a slug owner/name"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":{\"company\":\"co\"},\"a/b\":{\"company\":\"x\"}}}"), "a slug is on two rows"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":{\"company\":\"co\",\"gate\":\"g\"}}}"), "a row is not an object whose one key is company"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":\"co\"}}"), "a row is not an object whose one key is company"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":{\"company\":\"\"}}}"), "a row's company is not 1 to 64 bytes of plain text"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":{\"company\":7}}}"), "a row's company is not 1 to 64 bytes of plain text"));
+    test.assert(bytes.equal(shape(heap, "{\"repos\":{\"a/b\":{\"company\":\"c\\no\"}}}"), "a row's company is not 1 to 64 bytes of plain text"));
+    return 0;
+}
+
+// `shape` of a document built here, which is dropped.
+fn shape_of[&h](heap: &!h Heap, doc: buffer.Buffer) -> [heap] &static [byte] {
+    var why = "unparsed";
+    borrow doc as &db in {
+        why = shape(heap, buffer.bytes(db));
+    }
+    buffer.drop(heap, doc);
+    return why;
+}
+
+// One row whose company is `n` bytes.
+fn company_of[&h](heap: &!h Heap, n: int) -> [heap] buffer.Buffer {
+    var doc = buffer.append(heap, buffer.empty(heap, 128), "{\"repos\":{\"a/b\":{\"company\":\"");
+    var i = 0;
+    while i < n {
+        doc = buffer.append(heap, doc, "c");
+        i = i + 1;
+    }
+    return buffer.append(heap, doc, "\"}}}");
+}
+
+// `n` rows, the slugs `a/r<k>`.
+fn rows[&h](heap: &!h Heap, n: int) -> [heap] buffer.Buffer {
+    var doc = buffer.append(heap, buffer.empty(heap, 8192), "{\"repos\":{");
+    var k = 0;
+    while k < n {
+        if k > 0 {
+            doc = buffer.append(heap, doc, ",");
+        }
+        doc = buffer.append(heap, doc, "\"a/r");
+        doc = buffer.push_nat(heap, doc, k);
+        doc = buffer.append(heap, doc, "\":{\"company\":\"co\"}");
+        k = k + 1;
+    }
+    return buffer.append(heap, doc, "}}");
+}
+
+// 64 bytes of company id are taken, 65 are not; 256 rows are taken, 257 are not; nothing short traps.
+fn test_nothing_too_large_or_too_short_traps[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(bytes.equal(shape_of(heap, company_of(heap, 64)), ""));
+    test.assert(bytes.equal(shape_of(heap, company_of(heap, 65)), "a row's company is not 1 to 64 bytes of plain text"));
+    test.assert(bytes.equal(shape_of(heap, rows(heap, 256)), ""));
+    test.assert(bytes.equal(shape_of(heap, rows(heap, 257)), "repos has more than 256 rows"));
+    test.assert(bytes.equal(shape(heap, ""), "unparsed"));
+    test.assert(bytes.equal(shape(heap, "{"), "unparsed"));
+    test.assert(bytes.equal(shape(heap, "{}"), "the file is not an object whose one key is repos"));
+    return 0;
+}

@@ -1,0 +1,158 @@
+edition 9;
+module forge.company_owners;
+
+import std.bytes;
+import std.json;
+import forge.company_manifest;
+import forge.repo_row;
+
+// One company per repository (docs/repo-owners.md): the operator's owners file, shared by every company of the operator, names the one
+// company whose manifest may list each repository, by slug:
+//
+//   { "repos": { "<owner>/<name>": { "company": "<company id>" } ... } }
+//
+// The operator file names it as `registry`. This module is pure: it reads a parsed owners file and a parsed operator file and opens
+// nothing (`company_owners_io` reads the file).
+
+pub fn rule_registry_invalid() -> [] &static [byte] {
+    return "registry-invalid";
+}
+
+pub fn rule_repo_unregistered() -> [] &static [byte] {
+    return "repo-unregistered";
+}
+
+pub fn rule_repo_owned() -> [] &static [byte] {
+    return "repo-owned";
+}
+
+// The largest owners file read, and the most rows it may have.
+pub fn max_bytes() -> [] int {
+    return 65536;
+}
+
+pub fn max_rows() -> [] int {
+    return 256;
+}
+
+fn plain[&t](tp: &t [int], node: int) -> [] bool {
+    return json.is_string(tp, node) && json.string_plain(tp, node);
+}
+
+// Is the only key of the object at `obj` the plain `name`, once?
+fn only_key[&s, &t](src: &s [byte], tp: &t [int], obj: int, name: &static [byte]) -> [] bool {
+    if !json.is_object(tp, obj) || json.count(tp, obj) != 1 || !plain(tp, obj + 1) {
+        return false;
+    }
+    return bytes.equal(json.string_view(src, tp, obj + 1), name);
+}
+
+// The operator file's `registry`: "" when it is absent or an absolute plain path of 2 to 4,096 bytes, else why not (a `reason:` of
+// `operator-invalid`). Whether the path is one Forge opens is `gate_task.path_ok`'s, checked where it is read.
+pub fn path_reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let node = json.get(src, tp, 0, "registry");
+    if node < 0 {
+        return "";
+    }
+    if !plain(tp, node) {
+        return "registry is not an absolute path";
+    }
+    let v = json.string_view(src, tp, node);
+    if len(v) < 2 || len(v) > 4096 || int_of(v[0]) != 47 {
+        return "registry is not an absolute path";
+    }
+    return "";
+}
+
+// Does the operator file name an owners file?
+pub fn named[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return json.get(src, tp, 0, "registry") >= 0;
+}
+
+// Why the parsed owners file (`src`, its tape `tp`, a parse that succeeded) is `registry-invalid`, the first thing wrong, or "".
+pub fn shape_reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    if !only_key(src, tp, 0, "repos") {
+        return "the file is not an object whose one key is repos";
+    }
+    let all = json.get(src, tp, 0, "repos");
+    if !json.is_object(tp, all) {
+        return "repos is not an object";
+    }
+    if json.count(tp, all) > max_rows() {
+        return "repos has more than 256 rows";
+    }
+    let n = json.count(tp, all);
+    var k = all + 1;
+    var j = 0;
+    while j < n {
+        if !plain(tp, k) || !repo_row.slug_ok(json.string_view(src, tp, k)) {
+            return "a key of repos is not a slug owner/name";
+        }
+        if json.get(src, tp, all, json.string_view(src, tp, k)) != k + 1 {
+            return "a slug is on two rows";
+        }
+        let row = k + 1;
+        if !only_key(src, tp, row, "company") {
+            return "a row is not an object whose one key is company";
+        }
+        let c = json.get(src, tp, row, "company");
+        if !plain(tp, c) || len(json.string_view(src, tp, c)) < 1 || len(json.string_view(src, tp, c)) > 64 {
+            return "a row's company is not 1 to 64 bytes of plain text";
+        }
+        k = json.skip(tp, row);
+        j = j + 1;
+    }
+    return "";
+}
+
+// The company the owners file (of the shape) names for `slug`, or an empty slice when no row has it.
+pub fn owner_of[&s, &t, &g](src: &s [byte], tp: &t [int], slug: &g [byte]) -> [] &s [byte] {
+    let none = src[0..0];
+    let all = json.get(src, tp, 0, "repos");
+    if all < 0 || len(slug) == 0 {
+        return none;
+    }
+    let row = json.get(src, tp, all, slug);
+    if row < 0 {
+        return none;
+    }
+    return repo_row.field_text(src, tp, row, "company");
+}
+
+// The answer for one repository: 0 the manifest's company owns it, 1 `repo-unregistered` (no slug, or a slug on no row), 2 `repo-owned`.
+pub fn answer[&r, &u, &s, &t, &i, &c](reg: &r [byte], rtp: &u [int], op: &s [byte], otp: &t [int], repo: &i [byte], company: &c [byte]) -> [] int {
+    let row = repo_row.row_of(op, otp, repo);
+    if row < 0 {
+        return 1;
+    }
+    let slug = repo_row.field_text(op, otp, row, "slug");
+    if len(slug) == 0 {
+        return 1;
+    }
+    let owner = owner_of(reg, rtp, slug);
+    if len(owner) == 0 {
+        return 1;
+    }
+    if bytes.equal(owner, company) {
+        return 0;
+    }
+    return 2;
+}
+
+// The first repository of the manifest `m` that has a row in the operator file and is not the company's: (its index in the manifest's
+// `repos`, the answer 1 or 2), or (-1, 0) when every one is. A repository with no row is `repo-unconfigured`'s, found when a step starts.
+pub fn first_refused[&r, &u, &s, &t, &m](reg: &r [byte], rtp: &u [int], op: &s [byte], otp: &t [int], m: &m company_manifest.Manifest) -> [] (int, int) {
+    let n = company_manifest.repo_count(m);
+    var k = 0;
+    while k < n {
+        let id = company_manifest.repo_id_at(m, k);
+        if repo_row.row_of(op, otp, id) >= 0 {
+            let a = answer(reg, rtp, op, otp, id, company_manifest.id_of(m));
+            if a != 0 {
+                return (k, a);
+            }
+        }
+        k = k + 1;
+    }
+    return (0 - 1, 0);
+}
