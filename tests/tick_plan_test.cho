@@ -59,11 +59,15 @@ fn test_a_key_named_twice_or_escaped_is_refused[&h](heap: &!h Heap) -> [heap] in
 }
 
 fn test_an_entry_not_exactly_issues_is_refused[&h](heap: &!h Heap) -> [heap] int {
-    let want = "sense: each entry is an object of exactly issues";
+    let want = "sense: each entry is an object of issues and, optionally, prs";
     test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":\"/a/t.json\"}}", want));
     test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{}}}", want));
     test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"prs\":\"/a/p.json\"}}}", want));
-    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":\"/a/p.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"pr\":\"/a/p.json\"}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":7}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":\"/a/p.json\",\"x\":1}}}", want));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":\"/a/p.json\"}}}", ""));
+    test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":\"p.json\"}}}", "sense.prs: not an absolute path"));
     test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":7}}}", want));
     test.assert(reason_is(heap, "{\"repos\":{\"tools\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t\\u002ejson\"}}}", want));
     return 0;
@@ -91,6 +95,7 @@ fn test_the_entries_are_read_in_their_order[&h](heap: &!h Heap) -> [heap] int {
         test.assert(bytes.equal(tick_plan.issues_at(text, tp, 0), "/a/tools.json"));
         test.assert(bytes.equal(tick_plan.repo_at(text, tp, 1), "api"));
         test.assert(bytes.equal(tick_plan.issues_at(text, tp, 1), "/a/api.json"));
+        test.assert(len(tick_plan.prs_at(text, tp, 1)) == 0);
         test.assert(len(tick_plan.repo_at(text, tp, 2)) == 0);
         test.assert(len(tick_plan.issues_at(text, tp, 0 - 1)) == 0);
         test.assert(tick_plan.notifies(text, tp));
@@ -114,6 +119,8 @@ fn test_the_entries_are_read_in_their_order[&h](heap: &!h Heap) -> [heap] int {
 fn test_the_tag() -> [] int {
     test.assert(bytes.equal(tick_plan.rule_not_configured(), "tick-not-configured"));
     test.assert(tick_plan.max_repos() == 64);
+    test.assert(bytes.equal(tick_plan.rule_prs_unreadable(), "tick-prs-unreadable"));
+    test.assert(tick_plan.max_prs() == 1048576);
     return 0;
 }
 
@@ -149,6 +156,24 @@ fn test_the_checkout_is_the_repos_rows[&h](heap: &!h Heap) -> [heap] int {
         test.assert(bytes.equal(tick_plan.checkout_at(text, tp, 0), "/c/tools"));
         test.assert(len(tick_plan.checkout_at(text, tp, 1)) == 0);
         test.assert(len(tick_plan.checkout_at(text, tp, 2)) == 0);
+    }
+    unbox_slice(heap, tape);
+    return 0;
+}
+
+fn test_the_prs_file_is_read_when_named[&h](heap: &!h Heap) -> [heap] int {
+    let text = "{\"repos\":{\"tools\":{},\"api\":{}},\"sense\":{\"tools\":{\"issues\":\"/a/t.json\",\"prs\":\"/a/tp.json\"},\"api\":{\"prs\":\"/a/ap.json\",\"issues\":\"/a/a.json\"}}}";
+    test.assert(reason_is(heap, text, ""));
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        json.parse(text, contents(tw));
+    }
+    borrow tape as &tr in {
+        let tp = contents(tr);
+        test.assert(bytes.equal(tick_plan.prs_at(text, tp, 0), "/a/tp.json"));
+        test.assert(bytes.equal(tick_plan.issues_at(text, tp, 1), "/a/a.json"));
+        test.assert(bytes.equal(tick_plan.prs_at(text, tp, 1), "/a/ap.json"));
+        test.assert(len(tick_plan.prs_at(text, tp, 2)) == 0);
     }
     unbox_slice(heap, tape);
     return 0;

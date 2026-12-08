@@ -18,6 +18,16 @@ pub fn rule_product_unconfirmed() -> [] &static [byte] {
     return "tick-product-unconfirmed";
 }
 
+// A `prs` file that cannot be read, is over 1 MiB or is not of the shape (docs/company.md section 37): that repository's outcomes wait.
+pub fn rule_prs_unreadable() -> [] &static [byte] {
+    return "tick-prs-unreadable";
+}
+
+// At most this much of a `prs` file is read.
+pub fn max_prs() -> [] int {
+    return 1048576;
+}
+
 // At most this much of a `forge/product.md` is read.
 pub fn max_product() -> [] int {
     return 65536;
@@ -34,7 +44,7 @@ fn absolute_ok[&v](v: &v [byte]) -> [] bool {
 }
 
 // Why the `sense` of the operator file is refused, or "" when there is none or it is of the shape: an object of 1 to 64 entries, each key a
-// `repos` row's id written plain, each value an object of exactly `issues`, an absolute path.
+// `repos` row's id written plain, each value an object of `issues` and, optionally, `prs`, each an absolute path.
 pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
     let all = json.get(src, tp, 0, "sense");
     if all < 0 {
@@ -59,15 +69,23 @@ pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
             return "sense: a key is not a row of repos";
         }
         let v = k + 1;
-        if json.is_object(tp, v) == false || json.count(tp, v) != 1 {
-            return "sense: each entry is an object of exactly issues";
-        }
         let node = json.get(src, tp, v, "issues");
-        if node < 0 || json.is_string(tp, node) == false || json.string_plain(tp, node) == false {
-            return "sense: each entry is an object of exactly issues";
+        let prs = json.get(src, tp, v, "prs");
+        var keys = 1;
+        if prs >= 0 {
+            keys = 2;
+        }
+        if json.is_object(tp, v) == false || json.count(tp, v) != keys || node < 0 || json.string_plain(tp, node) == false {
+            return "sense: each entry is an object of issues and, optionally, prs";
+        }
+        if prs >= 0 && json.string_plain(tp, prs) == false {
+            return "sense: each entry is an object of issues and, optionally, prs";
         }
         if absolute_ok(json.string_view(src, tp, node)) == false {
             return "sense.issues: not an absolute path";
+        }
+        if prs >= 0 && absolute_ok(json.string_view(src, tp, prs)) == false {
+            return "sense.prs: not an absolute path";
         }
         k = json.skip(tp, v);
         j = j + 1;
@@ -119,6 +137,19 @@ pub fn issues_at[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] &s [byte] {
         return src[0..0];
     }
     let node = json.get(src, tp, k + 1, "issues");
+    if node < 0 {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, node);
+}
+
+// The `i`-th entry's pull-request file (slice B4, docs/company.md section 37), or an empty slice when it names none.
+pub fn prs_at[&s, &t](src: &s [byte], tp: &t [int], i: int) -> [] &s [byte] {
+    let k = key_node(src, tp, i);
+    if k < 0 {
+        return src[0..0];
+    }
+    let node = json.get(src, tp, k + 1, "prs");
     if node < 0 {
         return src[0..0];
     }

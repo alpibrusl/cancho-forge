@@ -7,7 +7,9 @@
 # tick's and what `forge company run` gives alone on a copy, the journal of a tick equal to that of intake then run by hand, notify not
 # configured, notify configured and refusing without changing the tick's exit, a second tick that files nothing, a tick after the
 # human gate is approved that exits 0; and slice B2: a repository whose forge/product.md is missing, a draft, without a Status line, Confirmed
-# with a capital, over 64 KiB or a directory is skipped as tick-product-unconfirmed with its reason, nothing of it filed, the rest going on.
+# with a capital, over 64 KiB or a directory is skipped as tick-product-unconfirmed with its reason, nothing of it filed, the rest going on;
+# and slice B4: outcomes recorded once for closed and merged pull requests with a verdict, the closing comment cleaned and cut, the tally,
+# tick-prs-unreadable.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or the build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_tick.sh <scratch directory, empty>
 set -u
@@ -85,8 +87,10 @@ printf '{"workers":"/nowhere/workers",%s,"sense":{"gone":{"issues":"%s"}}}' "$re
 tick "$co" "$w/op-gone.json";                            expect "a sense key that is no repos row is operator-invalid" 1 "reason: sense: a key is not a row of repos"
 printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"rel.json"}}}' "$repos" > "$w/op-rel.json"
 tick "$co" "$w/op-rel.json";                             expect "a relative issues file is operator-invalid" 1 "reason: sense.issues: not an absolute path"
-printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s","prs":"%s"}}}' "$repos" "$w/diff.json" "$w/diff.json" > "$w/op-two.json"
-tick "$co" "$w/op-two.json";                             expect "an entry not of exactly issues is operator-invalid" 1 "reason: sense: each entry is an object of exactly issues"
+printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s","pr":"%s"}}}' "$repos" "$w/diff.json" "$w/diff.json" > "$w/op-two.json"
+tick "$co" "$w/op-two.json";                             expect "an entry not of issues and, optionally, prs is operator-invalid" 1 "reason: sense: each entry is an object of issues and, optionally, prs"
+printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s","prs":"p.json"}}}' "$repos" "$w/diff.json" > "$w/op-prel.json"
+tick "$co" "$w/op-prel.json";                            expect "a relative prs file is operator-invalid" 1 "reason: sense.prs: not an absolute path"
 printf '{"workers":"/nowhere/workers",%s,"sense":{}}' "$repos" > "$w/op-empty.json"
 tick "$co" "$w/op-empty.json";                           expect "an empty sense is operator-invalid" 1 "reason: sense: not an object of 1 to 64 repository ids"
 printf '{"workers":"/nowhere/workers",%s}' "$repos" > "$w/op-none.json"
@@ -112,7 +116,7 @@ has "its intake's exit is printed" "tick: intake api exit 0"
 check "diff is taken before api" sh -c "[ \$(grep -n 'tick: intake diff exit' '$w/out' | cut -d: -f1) -lt \$(grep -n 'tick: intake api\$' '$w/out' | cut -d: -f1) ]"
 has "with no notify object, notify is not run" "tick: notify not configured"
 has "the last line sums the pass" "tick: done intake 2/2 unconfirmed 0 run $hand_run notify -"
-check "the last line is the summary" sh -c "tail -1 '$w/out' | grep -q '^tick: done intake 2/2 unconfirmed 0 run $hand_run notify -\$'"
+check "the last line is the summary" sh -c "tail -1 '$w/out' | grep -q '^tick: done intake 2/2 unconfirmed 0 run $hand_run notify - shadow 0/0 yes 0\$'"
 check "the journal is the one intake and run make by hand" sh -c "sed 's/\"at\":\"[^\"]*\"//g' '$co/company.journal' > '$w/j1'; sed 's/\"at\":\"[^\"]*\"//g' '$hand/company.journal' > '$w/j2'; cmp -s '$w/j1' '$w/j2'"
 check "the request files are the ones intake makes by hand" diff -r "$co/changes" "$hand/changes"
 
@@ -171,6 +175,56 @@ unconf "no Status line" "mkdir -p '$w/ck-x/forge' && printf '# a product\nconfir
 unconf "Confirmed with a capital" "mkdir -p '$w/ck-x/forge' && printf 'Status: Confirmed\n' > '$w/ck-x/forge/product.md'" "its forge/product.md says Status: Confirmed"
 unconf "over 64 KiB" "mkdir -p '$w/ck-x/forge' && { printf 'Status: confirmed\n'; head -c 65536 /dev/zero | tr '\\0' 'x'; } > '$w/ck-x/forge/product.md'" "its checkout has no forge/product.md of at most 64 KiB that can be read"
 unconf "product.md a directory" "mkdir -p '$w/ck-x/forge/product.md'" "its checkout has no forge/product.md of at most 64 KiB that can be read"
+
+# slice B4: the outcomes of the shadow record, read from each sensed repository's prs file (docs/company.md section 37)
+co6="$w/co6"
+mk "$co6"
+printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s"}}}' "$repos" "$w/diff.json" > "$w/op-six.json"
+tick "$co6" "$w/op-six.json" "now=2026-12-07"
+P=$U/a/diff/pull
+n=$(wc -l < "$co6/company.journal" | tr -d ' ')
+verdict() { # seq, number
+  printf '{"v":1,"seq":%s,"kind":"company.pr.verdict","task":"ship","url":"%s/%s","would":"no","held":"merge-evidence-missing: gate"}\n' "$1" "$P" "$2" >> "$co6/company.journal"
+}
+verdict $((n + 1)) 1
+verdict $((n + 2)) 2
+verdict $((n + 3)) 3
+verdict $((n + 4)) 4
+long=$(head -c 1500 /dev/zero | tr '\0' 'y')
+cat > "$w/prs.json" <<EOF
+[{"url":"$P/1","state":"CLOSED","comments":[{"body":"first"},{"body":"not needed\\nsee \`x\`"}]},
+ {"url":"$P/2","state":"MERGED","comments":[{"body":"thanks"}]},
+ {"url":"$P/3","state":"OPEN","comments":[]},
+ {"url":"$P/4","state":"CLOSED","comments":[{"body":"$long"}]},
+ {"url":"$P/9","state":"MERGED","comments":[]}]
+EOF
+printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s","prs":"%s"}}}' "$repos" "$w/diff.json" "$w/prs.json" > "$w/op-prs.json"
+tick "$co6" "$w/op-prs.json" "now=2026-12-07"
+has "the outcomes of the closed and merged pull requests are recorded" "tick: shadow diff recorded 3"
+check "shadow comes before the run" sh -c "[ \$(grep -n 'tick: shadow diff' '$w/out' | cut -d: -f1) -lt \$(grep -n 'tick: run exit' '$w/out' | cut -d: -f1) ]"
+check "a close of a no is agreed, with the last comment cleaned" grep -qF '"kind":"company.pr.outcome","task":"ship","url":"'"$P"'/1","board":"closed","would":"no","agreed":true,"reason":"not needed see '"'"'x'"'"'"' "$co6/company.journal"
+check "a merge of a no is a disagreement, with no reason" grep -qF '"kind":"company.pr.outcome","task":"ship","url":"'"$P"'/2","board":"merged","would":"no","agreed":false,"reason":""' "$co6/company.journal"
+check "an open pull request gets nothing" sh -c "! grep -q 'company.pr.outcome.*pull/3\"' '$co6/company.journal'"
+check "a pull request with no verdict gets nothing" sh -c "! grep -q 'pull/9' '$co6/company.journal'"
+check "a long comment is cut to 1,000 bytes" grep -qF '"url":"'"$P"'/4","board":"closed","would":"no","agreed":true,"reason":"'"$(head -c 1000 /dev/zero | tr '\0' 'y')"'"' "$co6/company.journal"
+has "the summary counts the agreements" "notify - shadow 2/3 yes 0"
+"$F" company status "$co6" > "$w/st6" 2>&1
+check "the journal with the outcomes replays" sh -c "! grep -q 'refusal' '$w/st6'"
+tick "$co6" "$w/op-prs.json" "now=2026-12-07"
+has "a second pass records nothing again" "tick: shadow diff recorded 0"
+has "and sums the same" "shadow 2/3 yes 0"
+check "no outcome is recorded twice" sh -c "[ \$(grep -c 'company.pr.outcome' '$co6/company.journal') = 3 ]"
+printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s","prs":"%s"}}}' "$repos" "$w/diff.json" "$w/missing-prs.json" > "$w/op-noprs.json"
+tick "$co6" "$w/op-noprs.json" "now=2026-12-07"
+has "a missing prs file is tick-prs-unreadable" "refusal: tick-prs-unreadable"
+has "with its reason" "reason: the prs file cannot be read, or is over 1 MiB"
+has "its exit is printed" "tick: shadow diff exit 1"
+has "and the run still runs" "tick: run exit"
+printf '{"url":"x","state":"OPEN"}' > "$w/prs-obj.json"
+printf '{"workers":"/nowhere/workers",%s,"sense":{"diff":{"issues":"%s","prs":"%s"}}}' "$repos" "$w/diff.json" "$w/prs-obj.json" > "$w/op-objprs.json"
+tick "$co6" "$w/op-objprs.json" "now=2026-12-07"
+has "a prs file that is not an array is tick-prs-unreadable" "reason: the prs file is not an array of objects each with a plain url and a state"
+check "no refusal wrote an outcome" sh -c "[ \$(grep -c 'company.pr.outcome' '$co6/company.journal') = 3 ]"
 
 if [ "$fail" -eq 0 ]; then echo "company tick: PASS"; else echo "company tick: FAIL"; fi
 exit "$fail"

@@ -129,6 +129,19 @@ pub fn kind_pr_opened() -> [] &static [byte] {
     return "company.pr.opened";
 }
 
+// The shadow verdict of a pull request (docs/company.md section 37, slice B4): task = the step, `url`, `would` (`yes` or `no`) and `held` (the tag
+// that holds it, alone or with `: <item>`; empty for `yes`). Written right after `company.pr.opened`. Replay checks its shape and nothing else.
+pub fn kind_pr_verdict() -> [] &static [byte] {
+    return "company.pr.verdict";
+}
+
+// What the board did with a pull request the verdict was written for (docs/company.md section 37): task = the step, `url`, `board` (`merged`
+// or `closed`), `would` (the verdict's word), `agreed` (a bool) and `reason` (the board's last comment when it closed, cleaned; read, never
+// followed). Replay checks its shape and nothing else.
+pub fn kind_pr_outcome() -> [] &static [byte] {
+    return "company.pr.outcome";
+}
+
 // The date (docs/company.md section 22): `company.clock.set` (task = "clock"; `at` = `YYYY-MM-DD`) says what day it is for the records after it, until
 // the next one. A verb given `now=` appends one when the day is later than the last. Replay keeps the last day (`last_day`), and a date that is not
 // one of the calendar or is earlier than the last is `event-malformed`.
@@ -305,6 +318,44 @@ pub fn pr_opened_record[&h, &s, &u, &c](heap: &!h Heap, seq: int, step: &s [byte
     w = json.put_key(heap, w, "commit");
     w = json.put_string(heap, w, commit);
     return closed(heap, w);
+}
+
+pub fn pr_verdict_record[&h, &s, &u, &d](heap: &!h Heap, seq: int, step: &s [byte], url: &u [byte], would: bool, held: &d [byte]) -> [heap] buffer.Buffer {
+    var w = opened(heap, seq, kind_pr_verdict(), step);
+    w = json.put_key(heap, w, "url");
+    w = json.put_string(heap, w, url);
+    w = json.put_key(heap, w, "would");
+    if would {
+        w = json.put_string(heap, w, "yes");
+    } else {
+        w = json.put_string(heap, w, "no");
+    }
+    w = json.put_key(heap, w, "held");
+    w = json.put_string(heap, w, held);
+    return closed(heap, w);
+}
+
+pub fn pr_outcome_record[&h, &s, &u, &b, &w, &r](heap: &!h Heap, seq: int, step: &s [byte], url: &u [byte], board: &b [byte], would: &w [byte], agreed: bool, reason: &r [byte]) -> [heap] buffer.Buffer {
+    var w = opened(heap, seq, kind_pr_outcome(), step);
+    w = json.put_key(heap, w, "url");
+    w = json.put_string(heap, w, url);
+    w = json.put_key(heap, w, "board");
+    w = json.put_string(heap, w, board);
+    w = json.put_key(heap, w, "would");
+    w = json.put_string(heap, w, would);
+    w = json.put_key(heap, w, "agreed");
+    w = json.put_bool(heap, w, agreed);
+    w = json.put_key(heap, w, "reason");
+    w = json.put_string(heap, w, reason);
+    return closed(heap, w);
+}
+
+// Is `would` `yes` or `no`, and `held` empty for `yes` and a `merge-` tag for `no` (docs/company.md section 37)?
+pub fn verdict_shape_ok[&w, &d](would: &w [byte], held: &d [byte]) -> [] bool {
+    if bytes.equal(would, "yes") {
+        return len(held) == 0;
+    }
+    return bytes.equal(would, "no") && len(held) > 6 && bytes.equal(held[0..6], "merge-");
 }
 
 // The URL of the last `company.pr.opened` record of `step`, or empty when no pull request was recorded for it (read as `published_commit` reads).
@@ -813,6 +864,27 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                 } else if bytes.equal(kind, kind_pr_opened()) {
                     let commit = json.get(line, tp, 0, "commit");
                     if named == false || field(line, tp, 0, "number") < 1 || json.string_plain(tp, json.get(line, tp, 0, "url")) == false || json.is_string(tp, commit) == false || !repo_vcs.revision_sized(json.string_view(line, tp, commit)) {
+                        rule = bad;
+                    }
+                } else if bytes.equal(kind, kind_pr_verdict()) {
+                    let would = json.get(line, tp, 0, "would");
+                    let held = json.get(line, tp, 0, "held");
+                    if named == false || json.string_plain(tp, json.get(line, tp, 0, "url")) == false || json.string_plain(tp, would) == false || json.string_plain(tp, held) == false || !verdict_shape_ok(json.string_view(line, tp, would), json.string_view(line, tp, held)) {
+                        rule = bad;
+                    }
+                } else if bytes.equal(kind, kind_pr_outcome()) {
+                    let board = json.get(line, tp, 0, "board");
+                    let would = json.get(line, tp, 0, "would");
+                    let agreed = json.get(line, tp, 0, "agreed");
+                    var words = false;
+                    if json.string_plain(tp, board) && json.string_plain(tp, would) && json.is_bool(tp, agreed) {
+                        let b = json.string_view(line, tp, board);
+                        let w = json.string_view(line, tp, would);
+                        let merged = bytes.equal(b, "merged");
+                        let yes = bytes.equal(w, "yes");
+                        words = (merged || bytes.equal(b, "closed")) && (yes || bytes.equal(w, "no")) && json.to_bool(tp, agreed) == (merged == yes);
+                    }
+                    if named == false || json.string_plain(tp, json.get(line, tp, 0, "url")) == false || json.is_string(tp, json.get(line, tp, 0, "reason")) == false || words == false {
                         rule = bad;
                     }
                 } else if bytes.equal(kind, kind_change_proposed()) {

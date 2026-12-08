@@ -15,6 +15,7 @@ import forge.company_state;
 import forge.company_step;
 import forge.journal_io;
 import forge.lock;
+import forge.merge_policy;
 import forge.pr_plan;
 import forge.publish_plan;
 import forge.repo_row;
@@ -264,7 +265,7 @@ fn with_row[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s, &k, &b](heap: &!h Heap, 
 
 // A `repo.pr` step (docs/pr-publish.md section 7, src/company_pr_step.cho): what `forge company pr` does for the change step `step`, under the lock
 // the run holds and with the operator file the run read (`src`, its tape `tp`). Returns the exit status (0 when the journal holds the pull request
-// at the end) and the number of records appended (1 when this call recorded it, 0 when the journal held it already).
+// at the end) and the number of records appended (`records_per_open` when this call recorded it, 0 when the journal held it already).
 pub fn for_step[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] (int, int) {
     let (journal, errno) = company_cmd.read_limited(heap, fs, jpath, journal_cap());
     var code = company_step.exit_io();
@@ -293,7 +294,7 @@ pub fn for_step[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s](heap: &!h Heap, fs: 
                             } else {
                                 code = with_row(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, src, tp, step, buffer.bytes(cb), buffer.bytes(bb));
                                 if code == 0 {
-                                    appended = 1;
+                                    appended = records_per_open();
                                 }
                             }
                         }
@@ -335,7 +336,7 @@ fn with_text[&h, &f, &x, &c, &i, &d, &j, &o, &t, &s, &k, &b, &g, &u](heap: &!h H
                 company_cmd.refuse(io, pr_plan.rule_text_missing());
                 company_cmd.line(io, "reason: ", "steps/<id>/pr.md is not a title line, an empty line and a body");
             } else {
-                let body = pr_plan.body_of_text(heap, md);
+                let body = shadow_section(heap, pr_plan.body_of_text(heap, md));
                 let req = request(heap, src, tp, slug, checkout, branch, commit, pr_plan.title_of(md), body);
                 borrow req as &qb in {
                     code = ask(heap, fs, exec, clock, io, records, jpath, company_step.op_text(src, tp, "workers"), step, buffer.bytes(qb));
@@ -486,8 +487,50 @@ fn settle[&h, &f, &i, &j, &s, &o](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, rec
     return code;
 }
 
+// An opened pull request is two records in one append: `company.pr.opened` and its `company.pr.verdict` (docs/company.md section 37).
+pub fn records_per_open() -> [] int {
+    return 2;
+}
+
+// The body with the shadow verdict as its last section (docs/company.md section 37): what `autonomy.md` section 4's policy would do with this
+// pull request, written before it is opened. The board merges, whatever it says.
+fn shadow_section[&h](heap: &!h Heap, body: buffer.Buffer) -> [heap] buffer.Buffer {
+    let facts = merge_policy.shadow_facts();
+    var ends = false;
+    borrow body as &bb in {
+        let b = buffer.bytes(bb);
+        ends = len(b) > 0 && int_of(b[len(b) - 1]) == 10;
+    }
+    var out = body;
+    if ends == false {
+        out = buffer.append(heap, out, "\n");
+    }
+    out = buffer.append(heap, out, "\n## Shadow verdict\n\n");
+    if merge_policy.would_merge(facts) {
+        out = buffer.append(heap, out, "would merge: yes");
+    } else {
+        let held = merge_policy.held_text(heap, facts);
+        out = buffer.append(heap, out, "would merge: no (");
+        borrow held as &hb in {
+            out = buffer.append(heap, out, buffer.bytes(hb));
+        }
+        buffer.drop(heap, held);
+        out = buffer.append(heap, out, ")");
+    }
+    return buffer.append(heap, out, "\n\nForge does not merge: the board does, and its merge or close is recorded against this line.\n");
+}
+
 fn recorded[&h, &f, &i, &j, &s, &u, &c](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], number: int, url: &u [byte], commit: &c [byte], found: bool) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
-    let ev = company_state.pr_opened_record(heap, records + 1, step, number, url, commit);
+    let facts = merge_policy.shadow_facts();
+    let held = merge_policy.held_text(heap, facts);
+    var ev = company_state.pr_opened_record(heap, records + 1, step, number, url, commit);
+    borrow held as &hb in {
+        let verdict = company_state.pr_verdict_record(heap, records + 2, step, url, merge_policy.would_merge(facts), buffer.bytes(hb));
+        borrow verdict as &vb in {
+            ev = buffer.append(heap, ev, buffer.bytes(vb));
+        }
+        buffer.drop(heap, verdict);
+    }
     var ok = false;
     borrow ev as &eb in {
         ok = journal_io.append(fs, jpath, buffer.bytes(eb), false) == 0;
@@ -495,6 +538,19 @@ fn recorded[&h, &f, &i, &j, &s, &u, &c](heap: &!h Heap, fs: &f Fs(""), io: &!i I
     buffer.drop(heap, ev);
     company_cmd.line(io, "pr: ", url);
     company_cmd.line(io, "commit: ", commit);
+    var said = buffer.empty(heap, 64);
+    if merge_policy.would_merge(facts) {
+        said = buffer.append(heap, said, "yes");
+    } else {
+        borrow held as &hb in {
+            said = buffer.append(heap, buffer.append(heap, buffer.append(heap, said, "no ("), buffer.bytes(hb)), ")");
+        }
+    }
+    buffer.drop(heap, held);
+    borrow said as &sb in {
+        company_cmd.line(io, "would merge: ", buffer.bytes(sb));
+    }
+    buffer.drop(heap, said);
     if found {
         company_cmd.line(io, "found: ", "a pull request for the branch was there already; it is recorded, not opened again");
     }
