@@ -151,6 +151,7 @@ edit touches is hygiene, not a boundary. (A symbolic link from outside pointing 
 | `publish`, `commit_trailer` | `forge company publish` (section 15): `publish` is `{"<step id>": {"repo": "<allow-list key>", "checkout": "/abs", "files": {"project.cho": "<place in the checkout>"}}}` and `commit_trailer` one printable line (at most 200 bytes) added to the commit message, e.g. a `Co-Authored-By:` line. Form is checked here (`operator-invalid`); the values are checked again by the publish | `forge company publish` only |
 | `repos` | `{"<repository id>": {"kind", "checkout", "compiler_rev", "publish_allow", "max_patch_files", "max_patch_lines", optionally "slug", "branch", "pins", "publish_deny", "authority", "vcs" with "compiler"}}`: the repositories a `repo.change` step may work on (section 16). Form is checked here (`operator-invalid` with a `reason:`); the values are checked again by what uses them | each `repo.change` step |
 | `sense` | `{"<repos id>": {"issues": "/abs/file.json", "prs": "/abs/prs.json"}}`, 1 to 64 entries: the issues file the operator's timer writes for each repository, read by `forge company tick` (section 36), and optionally the pull-request file its shadow outcomes are read from (section 37). Each key a `repos` row, each value `issues` and optionally `prs`, each an absolute path; otherwise `operator-invalid` with a `reason:` beginning `sense` | `forge company tick` only |
+| `admit_authors` | `["<login>", ...]`, 1 to 16 GitHub logins (1 to 39 letters, digits and `-`, not starting with `-`): a `bug` issue whose `author.login` is one of them is admitted on filing (section 30, D8). Otherwise `operator-invalid`, `reason: admit_authors: not a list of 1 to 16 GitHub logins` | `forge company intake` and `tick` |
 | `build_timeout_ms`, `gate_timeout_ms`, `check_timeout_ms` | deadlines in ms, 10000 to 86400000; defaults 3600000, 900000, 600000 | optional |
 | `attempts`, `agent_seconds`, `rounds`, `plan_seconds`, `jobs` | `forge build`'s trailing `attempts=N` ... `jobs=N`: the build tool's ceilings for every builder or writer step (`--attempts`, `--agent-seconds`, ... in its argument vector, carried in the worker request). Whole numbers (`json.fits_int`: not `30.0`, not `"30"`) held at parse time to the ranges `build_task.operator_checked` holds them to: attempts 1 to 20, agent_seconds 1 to 3600, rounds 1 to 10, plan_seconds 1 to 7200, jobs 1 to 64; defaults 4, 30, 3, 900, 4 (`step_run.build_spec`). Out of range or of the wrong type is `operator-invalid` with `reason: <key> is not a whole number from <low> to <high>` (the first wrong one, in this order). `agent_seconds` is the deadline of ONE agent call: a model whose calls take longer than it (statuslite run arm-a-1: Haiku 5.5 calls of 64 to 121 s against the fixed 30) cannot finish a unit | optional; one value for every build step of the run |
 
@@ -1277,8 +1278,21 @@ issue gives:
 | `title` | one line with no control byte (else `change-malformed`), kept whole in the request and cut to 200 bytes on a character boundary for the record |
 | `body` | **never read**: decoded and copied after the URL and the title (`<url>\n<title>\n\n<body>`), the whole cut at 16 KiB on a character boundary with a marker line |
 
-Any other field (`number`, `author`, comments) is ignored. **A change filed from an issue is always `proposed`, a bug too**: `forge company decide
+Any other field (`number`, comments) is ignored, and `author` is read only for `admit_authors` (below). **A change filed from an issue is `proposed`, a bug too, unless the operator's rule below admits it**: `forge company decide
 <dir> admit:<id> approved <reason>` is what makes it work (design section 4.4: whoever can open an issue is someone Forge does not know).
+
+**Admitted by the operator's rule (D8 of `docs/tick.md`, added 2026-12-08 at the owner's word).** One exception to the rule above, for the
+board's own issues. The operator file may name `admit_authors`: a list of 1 to 16 GitHub logins (1 to 39 letters, digits and `-`, not
+starting with `-`), the board's accounts. An issue is admitted on filing when **both** hold:
+- its kind is `bug` (by the label table above; a `feature` from anyone stays `proposed`);
+- its `author.login` is on the list, written so (the operator's query asks for it: `--json ...,author`).
+
+Then the filing writes, in the same append as `company.change.proposed`, a `company.change.admitted` record with `"by":"operator-rule"`
+and `"login":"<login>"`. The line is `issue <url> filed as change <id>: admitted (operator rule: <login>)`. Replay checks that a `by`, when
+there, is `operator-rule` with a `login` of the shape; otherwise `event-malformed`. Any other author's issue, an issue with no `author`, or
+an operator file with no `admit_authors` is filed `proposed`, as before. What the operator file says is a person's standing decision, made
+once, about whose bugs Forge may start; it is not a person's decision about this change, and the journal says so.
+`admit_authors` of another shape is `operator-invalid`, `reason: admit_authors: not a list of 1 to 16 GitHub logins`.
 
 **Skips** (a line `issue <url> skipped: <tag>`, and intake goes on): `intake-issue-malformed` (an element that is not an object, a URL not of the
 form, a pull request's URL, no title), `intake-issue-closed`, `repo-unknown`, `intake-kind-unmapped`, `flow-unknown`, `change-malformed`,
