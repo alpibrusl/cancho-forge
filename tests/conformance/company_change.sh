@@ -356,6 +356,26 @@ mkco cogh good
 run "$w/cogh" "$w/opgh.json"
 "$F" company publish "$w/cogh" "$w/opgh-pub.json" chg forge/gh > "$w/out" 2>&1; echo $? > "$w/rc"
 check "derive dot: a derived file under .github/ is never published: publish-dest-invalid, no branch" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: publish-dest-invalid' '$w/out' && ! git -C '$w/ckdot' rev-parse -q --verify forge/gh > /dev/null"
+# a regeneration that deletes files (cancho-tools' `.cancho-vcs/` replaces an op and a source under new hashes): the publish removes them when the
+# row's writes names them, in git (docs/auto-publish.md section 10); a deletion the writes of the publish's row do not name is refused by Forge
+# (the worker, given one in a request, refuses it too: patch-not-applicable)
+mkderive ckdel
+mkdir -p "$w/ckdel/.vcs/m" && printf 'old\n' > "$w/ckdel/.vcs/m/old.txt" && printf 'old\n' > "$w/ckdel/generated/old.txt"
+git_in "$w/ckdel" add -A && git_in "$w/ckdel" commit -q -m olds || exit 1
+git -C "$w/ckdel" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckdel" config user.email forge@example.invalid; git -C "$w/ckdel" config user.name forge
+DERIVE='{"when":["src/**"],"command":"rm .vcs/m/old.txt generated/old.txt && sh scripts/derive.sh .vcs/m/state.txt","writes":["generated/**",".vcs/**"]}' operator opdel "$w/ckdel"
+sed 's/"kind":"library","checkout"/"kind":"library","slug":"alpibrusl\/cancho-diff","checkout"/' "$w/opdel.json" > "$w/opdel-pub.json"
+mkco codel good
+run "$w/codel" "$w/opdel.json"
+check "derive delete: the change is accepted with the two deletions in its patch" sh -c "[ \$(cat '$w/rc') = 0 ] && [ \$(grep -c '^@@ -1 +0,0 @@' '$w/codel/steps/chg/ev/change.patch') = 2 ]"
+cp -R "$w/codel" "$w/codel2"
+"$F" company publish "$w/codel" "$w/opdel-pub.json" chg forge/del > "$w/out" 2>&1; echo $? > "$w/rc"
+check "derive delete: the publish removes both files on the branch, writes the new one, and the checkout is back where it was" sh -c "[ \$(cat '$w/rc') = 0 ] && ! git -C '$w/ckdel' cat-file -e forge/del:.vcs/m/old.txt 2>/dev/null && ! git -C '$w/ckdel' cat-file -e forge/del:generated/old.txt 2>/dev/null && [ \"\$(git -C '$w/ckdel' show forge/del:.vcs/m/state.txt)\" = x ] && [ -f '$w/ckdel/.vcs/m/old.txt' ] && [ -z \"\$(git -C '$w/ckdel' status --porcelain)\" ]"
+DERIVE='{"when":["src/**"],"command":"sh scripts/derive.sh","writes":["generated/out.txt",".vcs/**"]}' operator opdel3 "$w/ckdel"
+sed 's/"kind":"library","checkout"/"kind":"library","slug":"alpibrusl\/cancho-diff","checkout"/' "$w/opdel3.json" > "$w/opdel3-pub.json"
+"$F" company publish "$w/codel2" "$w/opdel3-pub.json" chg forge/del2 > "$w/out" 2>&1; echo $? > "$w/rc"
+check "derive delete: a deletion the row's writes does not name is refused by Forge before the worker (patch-path-denied), no branch, the file still there" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: patch-path-denied' '$w/out' && ! git -C '$w/ckdel' rev-parse -q --verify forge/del2 > /dev/null && [ -f '$w/ckdel/generated/old.txt' ] && [ -z \"\$(git -C '$w/ckdel' status --porcelain)\" ]"
 DERIVE='{"when":["tests/**"],"command":"sh scripts/derive.sh","writes":["generated/**"]}' operator opdv2 "$w/ckdv"
 mkco codv2 good
 run "$w/codv2" "$w/opdv2.json"

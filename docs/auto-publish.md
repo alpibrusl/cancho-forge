@@ -132,4 +132,28 @@ publish was refused `patch-not-applicable` ("the patch touches files other than 
 `.cancho-vcs/toolbox.path/` does not only write files: it **deletes** two (an op record and a source, replaced by ones under new hashes;
 the patch's sections at `@@ -1,13 +0,0 @@` and `@@ -1,359 +0,0 @@`), and the worker refuses any patch that deletes a file
 (`apply_patch` returns 3). The conformance case above has a derive that writes one file and deletes none, so it could not see this.
-Publishing a regenerated deletion is a further, separate change, not made here.
+Publishing a regenerated deletion is section 10.
+
+## 10. A regenerated file that the regeneration deleted *(built 2026-12-08, at the owner's "build both")*
+
+**What was found.** Section 9's correction: regenerating `.cancho-vcs/` deletes files, and the worker refused every deletion.
+
+**What changed.** A patch publish may delete a file when, and only when, it is a file the row's regeneration wrote, in a git repository:
+- Forge's side (`company_publish.derived_dests`) now lists, as the request's `derived`, every file of the patch that the row's
+  `derive.writes` matches and `derived_dest_ok` allows, not only those with a dot component (section 9 sent only those). A request
+  with no regenerated file is the bytes it was.
+- The worker (`apply_patch`) still checks a deleting section line by line against the file (every line removed, none added, the whole
+  file); then, if the file is a line of `derived` and the repository is git, it removes the file, and the commit's `git add -- <files>`
+  stages the removal. Any other deletion is refused as before (`patch-not-applicable`). A failed publish's undo (`git reset --hard`)
+  brings a removed file back.
+- On `cancho vcs` a deletion is refused as before: the cancho text has not been checked with a removed file.
+
+**Why it is safe.** A deleted file is one the operator's own command removed under patterns the operator wrote; the change worker
+refuses a model's patch that touches a `writes` path (`derive-path-written`), and Forge refuses a deleted file the publish's row does not
+name before the worker sees it (`patch-path-denied`, as for any file outside `publish_allow`).
+
+**Tests.** `tests/conformance/company_change.sh` (`derive delete:`): a derive that removes `.vcs/m/old.txt` and `generated/old.txt` and
+writes `.vcs/m/state.txt` is accepted with both deletions in its patch; the publish removes both on the branch, writes the new file, and
+leaves the checkout clean on its own branch; the same change published under a row whose `writes` does not name `generated/old.txt` is
+refused `patch-path-denied`, no branch, the file still there. The worker's own refusal of an unlisted deletion is reached only by a
+request Forge would not send, and has no test of its own.

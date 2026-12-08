@@ -348,17 +348,20 @@ fn publish_to[&h, &i, &f, &c, &x, &s, &t, &j](heap: &!h Heap, io: &!i Io, fs: &f
         return answer_failed(heap, io, publish_plan.rule_worker_failed(), "a publish on cancho vcs is a patch publish that names the compiler, the session and the issue");
     }
     var dests_ok = true;
+    var derived = buffer.empty(heap, 1);
     if patching {
-        let derived = decoded_of(heap, src, tp, "derived");
+        buffer.drop(heap, derived);
+        derived = decoded_of(heap, src, tp, "derived");
         borrow derived as &vb in {
             dests_ok = patch_dests_ok(dest, prov_dest, buffer.bytes(vb));
         }
-        buffer.drop(heap, derived);
     }
     if patching && (repo_vcs.revision_ok(kind, patch_base) == false || json.get(src, tp, 0, "more") >= 0 || dests_ok == false) {
+        buffer.drop(heap, derived);
         return answer_failed(heap, io, publish_plan.rule_dest_invalid(), "a patch publish names its base commit and the plain files the patch touches, and no other file");
     }
     if publish_plan.dest_ok(prov_dest) == false || publish_plan.dest_ok(src_name) == false || bytes.find(src_name, "/") >= 0 || bytes.equal(dest, prov_dest) || patching == false && publish_plan.dest_ok(dest) == false {
+        buffer.drop(heap, derived);
         return answer_failed(heap, io, publish_plan.rule_dest_invalid(), "a destination is not a plain path inside the checkout");
     }
     // `more`: up to three more artifacts, each with its own directory, source name, destination and digest. Every destination is a
@@ -430,7 +433,9 @@ fn publish_to[&h, &i, &f, &c, &x, &s, &t, &j](heap: &!h Heap, io: &!i Io, fs: &f
                     borrow message_text as &mg in {
                         borrow alld as &ab2 in {
                             borrow extras as &xb in {
-                                code = publish_texts(heap, io, fs, clock, exec, kind, buffer.bytes(nv), buffer.bytes(nt), checkout, repo, branch, src_dir, src_name, dest, sha, prov_dest, buffer.bytes(pv), buffer.bytes(mg), buffer.bytes(ab2), buffer.bytes(xb), patch_base, adopt);
+                                borrow derived as &dv in {
+                                    code = publish_texts(heap, io, fs, clock, exec, kind, buffer.bytes(nv), buffer.bytes(nt), checkout, repo, branch, src_dir, src_name, dest, sha, prov_dest, buffer.bytes(pv), buffer.bytes(mg), buffer.bytes(ab2), buffer.bytes(xb), patch_base, adopt, buffer.bytes(dv));
+                                }
                             }
                         }
                     }
@@ -444,11 +449,12 @@ fn publish_to[&h, &i, &f, &c, &x, &s, &t, &j](heap: &!h Heap, io: &!i Io, fs: &f
     }
     buffer.drop(heap, alld);
     buffer.drop(heap, extras);
+    buffer.drop(heap, derived);
     return code;
 }
 
 // The texts are decoded: the rest of the checks, then the publish.
-fn publish_texts[&h, &i, &f, &c, &x, &e, &q, &k, &r, &b, &d, &n, &y, &z, &p, &v, &m, &a, &t, &u](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), kind: int, env: &e [byte], intent: &q [byte], checkout: &k [byte], repo: &r [byte], branch: &b [byte], src_dir: &d [byte], src_name: &n [byte], dest: &y [byte], sha: &z [byte], prov_dest: &p [byte], prov: &v [byte], message: &m [byte], alld: &a [byte], extras: &t [byte], base: &u [byte], adopt: bool) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write, exec("/bin/sh"), clock, poll] int {
+fn publish_texts[&h, &i, &f, &c, &x, &e, &q, &k, &r, &b, &d, &n, &y, &z, &p, &v, &m, &a, &t, &u, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), kind: int, env: &e [byte], intent: &q [byte], checkout: &k [byte], repo: &r [byte], branch: &b [byte], src_dir: &d [byte], src_name: &n [byte], dest: &y [byte], sha: &z [byte], prov_dest: &p [byte], prov: &v [byte], message: &m [byte], alld: &a [byte], extras: &t [byte], base: &u [byte], adopt: bool, derived: &w [byte]) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write, exec("/bin/sh"), clock, poll] int {
     if hex64(sha) == false || len(prov) > publish_plan.text_cap() || len(message) > publish_plan.text_cap() || len(message) == 0 {
         return answer_failed(heap, io, publish_plan.rule_worker_failed(), "the request is malformed");
     }
@@ -504,7 +510,7 @@ fn publish_texts[&h, &i, &f, &c, &x, &e, &q, &k, &r, &b, &d, &n, &y, &z, &p, &v,
         if script_name(buffer.bytes(og)) == false {
             code = answer_failed(heap, io, publish_plan.rule_checkout_invalid(), "the checkout is on a branch whose name is not a plain name");
         } else {
-            code = publish_checked(heap, io, fs, clock, exec, kind, env, intent, checkout, branch, src_dir, src_name, dest, sha, prov_dest, prov, message, buffer.bytes(og), alld, extras, base, adopting);
+            code = publish_checked(heap, io, fs, clock, exec, kind, env, intent, checkout, branch, src_dir, src_name, dest, sha, prov_dest, prov, message, buffer.bytes(og), alld, extras, base, adopting, derived);
         }
     }
     buffer.drop(heap, orig);
@@ -570,9 +576,12 @@ fn name_of[&d](path: &d [byte]) -> [] &d [byte] {
 }
 
 // Apply `patch` to the files of the checkout, in cancho (src/patch_apply.cho): every file of the patch must be one of `dests` (and each of `dests` must
-// be in the patch), each is read beneath the checkout with no link followed, patched strictly, and written back. 0 applied; 1 a hunk does not apply
-// (or a creation over a file that is there); 2 a file could not be written; 3 the patch's files are not the request's, or it deletes one.
-fn apply_patch[&h, &f, &k, &p, &d](heap: &!h Heap, fs: &f Fs(""), checkout: &k [byte], patch: &p [byte], dests: &d [byte]) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
+// be in the patch), each is read beneath the checkout with no link followed, patched strictly, and written back. A section that deletes its file is
+// refused unless the file is a line of `derived` (one the row's regeneration wrote) and the repository is git (`may_delete`): then, the section
+// having been checked against the file line by line, the file is removed and `git add` stages the removal (docs/auto-publish.md section 10).
+// 0 applied; 1 a hunk does not apply (or a creation over a file that is there); 2 a file could not be written or removed; 3 the patch's files are
+// not the request's, or it deletes one it may not.
+fn apply_patch[&h, &f, &k, &p, &d, &v](heap: &!h Heap, fs: &f Fs(""), checkout: &k [byte], patch: &p [byte], dests: &d [byte], derived: &v [byte], may_delete: bool) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
     var pos = 0;
     var files = 0;
     var wanted = 0;
@@ -607,7 +616,24 @@ fn apply_patch[&h, &f, &k, &p, &d](heap: &!h Heap, fs: &f Fs(""), checkout: &k [
                         rc = 1;
                     } else {
                         let (result, code) = patch_apply.apply_section(heap, hunks, buffer.bytes(ob));
-                        if code == 3 {
+                        if code == 3 && may_delete && listed(derived, path) {
+                            let full = under(heap, checkout, path);
+                            borrow full as &fp in {
+                                if journal_io.path_ok(fs, buffer.bytes(fp)) == false {
+                                    rc = 2;
+                                } else {
+                                    match fs_remove(fs, buffer.bytes(fp)) {
+                                        Done::Ok(n) => {
+                                            rc = 0;
+                                        }
+                                        Done::Failed(e) => {
+                                            rc = 2;
+                                        }
+                                    }
+                                }
+                            }
+                            buffer.drop(heap, full);
+                        } else if code == 3 {
                             rc = 3;
                         } else if code != 0 {
                             rc = 1;
@@ -715,7 +741,7 @@ fn text_in[&s, &t](src: &s [byte], tape: &t [int], node: int, name: &static [byt
 }
 
 // The checkout is as it should be: step 2 (the artifact) and step 3 (the branch, the files, the commit).
-fn publish_checked[&h, &i, &f, &c, &x, &e, &q, &k, &b, &d, &n, &y, &z, &p, &v, &m, &o, &a, &t, &u](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), kind: int, env: &e [byte], intent: &q [byte], checkout: &k [byte], branch: &b [byte], src_dir: &d [byte], src_name: &n [byte], dest: &y [byte], sha: &z [byte], prov_dest: &p [byte], prov: &v [byte], message: &m [byte], orig: &o [byte], alld: &a [byte], extras: &t [byte], base: &u [byte], adopting: bool) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write, exec("/bin/sh"), clock, poll] int {
+fn publish_checked[&h, &i, &f, &c, &x, &e, &q, &k, &b, &d, &n, &y, &z, &p, &v, &m, &o, &a, &t, &u, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), kind: int, env: &e [byte], intent: &q [byte], checkout: &k [byte], branch: &b [byte], src_dir: &d [byte], src_name: &n [byte], dest: &y [byte], sha: &z [byte], prov_dest: &p [byte], prov: &v [byte], message: &m [byte], orig: &o [byte], alld: &a [byte], extras: &t [byte], base: &u [byte], adopting: bool, derived: &w [byte]) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write, exec("/bin/sh"), clock, poll] int {
     // An undo never deletes a branch that was there before this publish: adopting names none to delete.
     var keep = len(branch);
     if adopting {
@@ -754,7 +780,7 @@ fn publish_checked[&h, &i, &f, &c, &x, &e, &q, &k, &b, &d, &n, &y, &z, &p, &v, &
         // A patch publish: the artifact is a patch, applied here, in cancho, to the files of the checkout (no `patch`).
         var applied = 0;
         borrow data as &db in {
-            applied = apply_patch(heap, fs, checkout, buffer.bytes(db), dest);
+            applied = apply_patch(heap, fs, checkout, buffer.bytes(db), dest, derived, kind == repo_vcs.git());
         }
         buffer.drop(heap, data);
         if applied == 1 {
