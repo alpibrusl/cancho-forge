@@ -1431,7 +1431,7 @@ on a timer stops where a person must decide; these two verbs say so.
   `notify-worker-failed`, `notify-fetch-failed`, `notify-http-status`, `notify-answer-malformed`.
 - **Authority:** unchanged for Forge; the worker's is `exec("/bin/sh")`, a clock and pipes (`docs/authority-notify-send.txt`).
 
-**Where the design and the code differ.** None known. Not built: the rolling and per-change caps as items; an `Idempotency-Key` (cancho-fetch sends
+**Where the design and the code differ.** None known. Not built: the rolling and per-change caps as items (designed: [`cap-waiting.md`](cap-waiting.md), the item `cap:<change>`); an `Idempotency-Key` (cancho-fetch sends
 no header the caller names); the last hop from cancho-hooks to a person (docs/notify.md section 7).
 
 ## 35. One more build from the review's items: a retry step ([`review-retry.md`](review-retry.md))
