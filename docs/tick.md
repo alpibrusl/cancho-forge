@@ -47,6 +47,9 @@ nothing of it is filed. gateway has no `forge/` today, so it leaves the loop unt
   `"rolling": {"days": 7, "max_cents": 500}, "per_change": {"max_cents": 50}`.
 - The mechanism is section 23's rolling and per-change budget, already built. A change whose worst cost would pass either ceiling is not
   started (`budget-exhausted`, as now).
+- *(Corrected 2026-12-08, in place: "whose worst cost would pass" was false. The caps are checked before a start only (`company.md` section
+  23 says so), and nothing bounds a start's worst cost: chg-0004 spent 0.83 USD in one start under the 0.50 cap. A true ceiling is designed
+  in `docs/start-cap.md` (branch `start-cap`), not built.)*
 - **Built** (cancho-forge `company.md` section 23): `max_cents`, a ceiling in whole cents beside `max_cost` in whole dollars, which could
   not say 0.50.
 - *(Corrected 2026-12-07, in place: this said the per-repository split of the budget is new code. It is not built. One company
