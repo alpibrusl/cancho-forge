@@ -6,6 +6,7 @@ import std.bytes;
 import std.io;
 import std.json;
 import std.option;
+import forge.company_board;
 import forge.company_budget;
 import forge.company_cmd;
 import forge.company_derive;
@@ -23,6 +24,12 @@ import forge.task;
 // The items of the company at `dir`: the document and 0, or an empty buffer and an exit status after printing the refusal. Shared with
 // `forge company notify`, which reads the same items.
 pub fn derive[&h, &f, &i, &d](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte]) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+    return derive_as(heap, fs, io, dir, 0);
+}
+
+// As `derive`, but `which` 1 makes the board of src/company_board.cho (`forge company board`) in place of the items: the same reads, the same
+// refusals.
+pub fn derive_as[&h, &f, &i, &d](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], which: int) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
     let mpath = company_cmd.under(heap, dir, "company.json");
     let jpath = company_cmd.under(heap, dir, "company.journal");
     var out = buffer.empty(heap, 1);
@@ -48,7 +55,7 @@ pub fn derive[&h, &f, &i, &d](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d
                                     company_cmd.refuse(io, company_derive.rule_of_code(why));
                                     company_manifest.drop(heap, ext);
                                 } else {
-                                    let (doc, rc) = with_manifest(heap, fs, io, dir, ext, buffer.bytes(jp));
+                                    let (doc, rc) = with_manifest(heap, fs, io, dir, ext, buffer.bytes(jp), which);
                                     buffer.drop(heap, out);
                                     out = doc;
                                     code = rc;
@@ -67,7 +74,7 @@ pub fn derive[&h, &f, &i, &d](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d
 }
 
 // The price table, then the journal. Ends `held`.
-fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], held: company_manifest.Manifest, jpath: &j [byte]) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], held: company_manifest.Manifest, jpath: &j [byte], which: int) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
     var out = buffer.empty(heap, 1);
     var code = 1;
     borrow held as &hm in {
@@ -83,7 +90,7 @@ fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, 
                             company_cmd.refuse(io, company_manifest.rule_name(company_manifest.Refusal::PriceTableMissing));
                         }
                         option.Option::Some(prices) => {
-                            let (doc, rc) = with_prices(heap, fs, io, hm, jpath, prices);
+                            let (doc, rc) = with_prices(heap, fs, io, hm, jpath, prices, which);
                             buffer.drop(heap, out);
                             out = doc;
                             code = rc;
@@ -99,7 +106,7 @@ fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, 
     return (out, code);
 }
 
-fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], prices: company_budget.Prices) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], prices: company_budget.Prices, which: int) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
     var out = buffer.empty(heap, 1);
     var code = 1;
     let (data, errno) = journal_io.read_all(heap, fs, jpath);
@@ -121,7 +128,19 @@ fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm
                 } else {
                     let broke = company_waiting.budget_spent(hm, sr, company_state.spent_cost_micro(sr, prices));
                     buffer.drop(heap, out);
-                    out = company_waiting.items_json(heap, hm, sr, buffer.bytes(db), broke);
+                    let items = company_waiting.items_json(heap, hm, sr, buffer.bytes(db), broke);
+                    if which == 1 {
+                        let status = company_cmd.status_json(heap, hm, sr);
+                        borrow status as &sb in {
+                            borrow items as &ib in {
+                                out = company_board.board_json(heap, hm, sr, buffer.bytes(db), buffer.bytes(sb), buffer.bytes(ib));
+                            }
+                        }
+                        buffer.drop(heap, status);
+                        buffer.drop(heap, items);
+                    } else {
+                        out = items;
+                    }
                     code = 0;
                 }
             }
@@ -204,6 +223,22 @@ pub fn waiting_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, ar
                 }
                 buffer.drop(heap, text);
             }
+        }
+    }
+    buffer.drop(heap, doc);
+    return code;
+}
+
+// `forge company board <company-dir>` (docs/company-board.md section 2): the board as one JSON document. A pure read with the rows of `waiting`
+// (fs_read, file_read, io_write), no lock; the refusals are `waiting`'s, with its exit statuses.
+pub fn board_cmd[&h, &f, &i, &g](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, args: &g Args) -> [args, heap, fs_read(""), file_read, io_write] int {
+    if arg_count(args) != 4 {
+        return 2;
+    }
+    let (doc, code) = derive_as(heap, fs, io, arg(args, 3), 1);
+    if code == 0 {
+        borrow doc as &db in {
+            buffer.write(io, db);
         }
     }
     buffer.drop(heap, doc);

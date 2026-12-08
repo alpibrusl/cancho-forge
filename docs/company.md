@@ -1598,3 +1598,13 @@ journal appends, rows the forge binary holds.
 
 **Where the design and the code differ.** `docs/tick.md` B4 said the verdict would be `merge-evidence-missing: audit`. Read against
 section 4 as written, the first item missing is `gate`: no item has a record against the head commit. `docs/tick.md` is corrected in place.
+
+## 38. The board: `forge company board` ([`company-board.md`](company-board.md))
+
+`forge company board <company-dir>` prints the company as one JSON document for a person to read: `status`'s and `waiting`'s
+documents as those verbs print them, the rolling and per-change caps with what the window has spent, a row a change (newest first: its
+repository, kind, title, state, issue, cost, starts and derived step ids) and the journal's whole records. It reads what `waiting`
+reads, with its rows, its refusals and its exit statuses; it writes nothing, takes no lock, and decides nothing. No new rule tag.
+`docs/company-board.html` draws it; `scripts/company-board.sh <forge> <company-dir> <out.html>` makes one page that opens from disk.
+Checked by `tests/company_board_test.cho` and `scripts/check_company_board.sh` (in the gate).
+
