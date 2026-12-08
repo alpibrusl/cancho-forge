@@ -87,6 +87,14 @@ flow as it is: the change (`fix`, `repo.change` by cancho-code's `repo.patch`), 
 - The check is `company/audit_bug.sh`: the patch applies, builds and passes the tests, and a test was added.
 - A `feature` from an issue is admitted only by the board (section 4) and is outside the week's seeds.
 - The model is Haiku, as in R-19 (8 of 12 defects passed there, two refused for file size, now allowed 50 lines by cancho-code#143).
+- *(Corrected 2026-12-08, in place, on the week's first day: the `review` step is **out of the week's flows**, at the board's word.
+  chg-0001's accepted patch was 102,312 bytes, 2 files of the model's and 27 that cancho-tools' `derive` regenerated; the review was held
+  `review-diff-too-large` at 65,536 (a bound copied from the pilot's operator file, the design's example, which `review-step.md` section 9b
+  withdrew for Haiku: replies are cut past about 18 KB), and the held step ended the run before the other four changes. The flows are now the
+  change, `publish` and `pr`. The review was advisory and is not in section 6's pass rule. It comes back when cancho-forge leaves the
+  regenerated files out of what the reviewer reads (`review-step.md` section 11, branch `review-derived`). Two setup faults of the same
+  morning, in `cancho-company`, not Forge: `tick.sh` makes each step's `steps/<id>/ev` (Forge does not, for these flows:
+  `step-dir-missing`), and the operator's `tools` is a directory holding `cancho-build`.)*
 
 ## 4. Admission (D8)
 
