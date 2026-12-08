@@ -10,6 +10,7 @@ import forge.company_board;
 import forge.company_budget;
 import forge.company_cmd;
 import forge.company_derive;
+import forge.company_graph;
 import forge.company_manifest;
 import forge.company_state;
 import forge.company_waiting;
@@ -90,7 +91,7 @@ fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, 
                             company_cmd.refuse(io, company_manifest.rule_name(company_manifest.Refusal::PriceTableMissing));
                         }
                         option.Option::Some(prices) => {
-                            let (doc, rc) = with_prices(heap, fs, io, hm, jpath, prices, which);
+                            let (doc, rc) = with_prices(heap, fs, io, dir, hm, jpath, prices, which);
                             buffer.drop(heap, out);
                             out = doc;
                             code = rc;
@@ -106,7 +107,7 @@ fn with_manifest[&h, &f, &i, &d, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, 
     return (out, code);
 }
 
-fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], prices: company_budget.Prices, which: int) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
+fn with_prices[&h, &f, &i, &d, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, dir: &d [byte], hm: &m company_manifest.Manifest, jpath: &j [byte], prices: company_budget.Prices, which: int) -> [heap, fs_read(""), file_read, io_write] (buffer.Buffer, int) {
     var out = buffer.empty(heap, 1);
     var code = 1;
     let (data, errno) = journal_io.read_all(heap, fs, jpath);
@@ -128,7 +129,13 @@ fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm
                 } else {
                     let broke = company_waiting.budget_spent(hm, sr, company_state.spent_cost_micro(sr, prices));
                     buffer.drop(heap, out);
-                    let items = company_waiting.items_json(heap, hm, sr, buffer.bytes(db), broke);
+                    let facts = cap_facts(heap, fs, dir, hm, sr);
+                    var items = buffer.empty(heap, 1);
+                    borrow facts as &fb in {
+                        buffer.drop(heap, items);
+                        items = company_waiting.items_json(heap, hm, sr, buffer.bytes(db), broke, buffer.bytes(fb));
+                    }
+                    buffer.drop(heap, facts);
                     if which == 1 {
                         let status = company_cmd.status_json(heap, hm, sr);
                         borrow status as &sb in {
@@ -149,6 +156,79 @@ fn with_prices[&h, &f, &i, &m, &j](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm
     }
     buffer.drop(heap, data);
     return (out, code);
+}
+
+// The most bytes of a step's journal or report read for a `cap:` item; a bigger file is read as none (`last=unknown`).
+fn max_record_bytes() -> [] int {
+    return 4194304;
+}
+
+// What the `cap:` items need from the step records (docs/cap-waiting.md): for each step `company_waiting.cap_steps` names that has a journal under
+// `<dir>/steps/<id>/journal.jsonl`, one line `<id> TAB <last> TAB <patch bytes>`. `last` is `accepted` for an accepted step, else the rule of its
+// journal's last refusal, else `unknown`; the patch bytes are `ev/report.json`'s, else `unknown`. A step with no journal never started: no line.
+fn cap_facts[&h, &f, &d, &m, &s](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], hm: &m company_manifest.Manifest, sr: &s company_state.CompanyState) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    let steps = company_waiting.cap_steps(heap, hm, sr);
+    borrow steps as &sb in {
+        let names = buffer.bytes(sb);
+        var start = 0;
+        while start < len(names) {
+            var end = start;
+            while end < len(names) && int_of(names[end]) != 10 {
+                end = end + 1;
+            }
+            let id = names[start..end];
+            let jrel = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "steps/"), id), "/journal.jsonl");
+            let rrel = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "steps/"), id), "/ev/report.json");
+            borrow jrel as &jr in {
+                let jpath = company_cmd.under(heap, dir, buffer.bytes(jr));
+                borrow jpath as &jp in {
+                    let (jtext, jerr) = company_cmd.read_limited(heap, fs, buffer.bytes(jp), max_record_bytes());
+                    if jerr == 0 {
+                        out = buffer.append(heap, buffer.append(heap, out, id), "\t");
+                        borrow jtext as &jt in {
+                            let rule = company_waiting.last_refusal(heap, buffer.bytes(jt));
+                            if company_state.accepted_at(sr, company_graph.index_of(hm, id)) {
+                                out = buffer.append(heap, out, "accepted");
+                            } else if len(rule) > 0 {
+                                out = buffer.append(heap, out, rule);
+                            } else {
+                                out = buffer.append(heap, out, "unknown");
+                            }
+                        }
+                        out = buffer.append(heap, out, "\t");
+                        var patch = 0 - 1;
+                        borrow rrel as &rr in {
+                            let rpath = company_cmd.under(heap, dir, buffer.bytes(rr));
+                            borrow rpath as &rp in {
+                                let (rtext, rerr) = company_cmd.read_limited(heap, fs, buffer.bytes(rp), max_record_bytes());
+                                if rerr == 0 {
+                                    borrow rtext as &rt in {
+                                        patch = company_waiting.patch_bytes_of(heap, buffer.bytes(rt));
+                                    }
+                                }
+                                buffer.drop(heap, rtext);
+                            }
+                            buffer.drop(heap, rpath);
+                        }
+                        if patch >= 0 {
+                            out = buffer.push_nat(heap, out, patch);
+                        } else {
+                            out = buffer.append(heap, out, "unknown");
+                        }
+                        out = buffer.append(heap, out, "\n");
+                    }
+                    buffer.drop(heap, jtext);
+                }
+                buffer.drop(heap, jpath);
+            }
+            buffer.drop(heap, jrel);
+            buffer.drop(heap, rrel);
+            start = end + 1;
+        }
+    }
+    buffer.drop(heap, steps);
+    return out;
 }
 
 // The plain string at `key` of item `node`, or an empty slice.

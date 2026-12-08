@@ -22,10 +22,11 @@ Each item has a **stable id**: the same thing waited on gives the same id on eve
 | `retry:<step>` | `held` | a step is held by its check (`check-failed`, `check-unavailable`, ...; the tag is `detail`) | `decide retry:<step> approved`, or acceptance | `retry:<step>` |
 | `publish:<step>` | `unpushed` | a `repo.change` step is published on a local branch, no pull request is recorded, and no `repo.pr` step of the manifest will open one | `forge company pr` (the item becomes `pr:`) | none |
 | `pr:<step>` | `pr` | a pull request is recorded for the step (`company.pr.opened`; the URL is `detail`) | **never**: Forge cannot see a merge | none |
+| `cap:<change>` | `cap` | an admitted change is held by its per-change caps (`budget.per_change`) with a model step left; `detail` is the facts of its last start ([`cap-waiting.md`](cap-waiting.md)) | `decide cap:<change> approved` (one more start), `abandon:`, or acceptance | `cap:<change>` |
 | `budget:lifetime` | `budget` | the lifetime budget is spent (the test of `company_run.next_action`: tokens or cost over the manifest's ceilings, the cost priced as the run prices it) | raising the budget in the manifest | none |
 
-Not items: a step that is merely `ready` or `waiting` on another step (Forge itself will run it); the rolling and per-change caps (a run that
-meets them says so; they are not derived here *(designed, not built)*).
+Not items: a step that is merely `ready` or `waiting` on another step (Forge itself will run it); the rolling cap (a run that
+meets it says so; it is not derived here *(designed, not built)*). The per-change caps are the item `cap:<change>` (*built 2026-12-08*).
 
 A `pr:` item stays for good. It is sent once (section 4) and then only listed. A merged pull request is the person's own act on GitHub, and
 Forge has no network to see it.

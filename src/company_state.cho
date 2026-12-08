@@ -173,6 +173,13 @@ pub fn abandon_prefix() -> [] &static [byte] {
     return "abandon:";
 }
 
+// The prefix of a cap gate: `cap:<change id>` (docs/cap-waiting.md), a person's decision that an admitted change at its per-change cap may make
+// one more start. An approval recorded while the change is admitted lets its model steps be admitted once more past its caps
+// (`change_allowed_until`); `forge company decide` takes the gate only while the change is held by its cap.
+pub fn cap_prefix() -> [] &static [byte] {
+    return "cap:";
+}
+
 // The prefix of a retry gate: `retry:<step id>` is a decision a person records with `forge company decide` to let a step whose
 // check failed (or was unavailable) be run again. It is not in `human_gates`; any step id of the manifest makes one.
 pub fn retry_prefix() -> [] &static [byte] {
@@ -641,7 +648,7 @@ fn info_lens[&s, &t](src: &s [byte], tp: &t [int]) -> [] int {
 
 // ---- the ledgers of the rolling and per-change caps (docs/company.md section 23) --------------------------------------------------------------
 // Kept in `chginfo`, which is only ever read by key: `d:<day number>` the cost recorded on a day, `c:<change id>` the cost of the steps of a change,
-// `t:<change id>` how many times its model steps were admitted.
+// `t:<change id>` how many times its model steps were admitted, `u:<change id>` the admissions it may reach past its caps, set by a `cap:` approval (docs/cap-waiting.md).
 
 fn ledger_key[&h, &n](heap: &!h Heap, prefix: &static [byte], name: &n [byte]) -> [heap] buffer.Buffer {
     return buffer.append(heap, buffer.append(heap, buffer.empty(heap, 24), prefix), name);
@@ -767,6 +774,32 @@ fn abandon_change[&h, &g](heap: &!h Heap, changes: map.Map[int], gate: &g [byte]
         }
         if now == 1 || now == 2 {
             out = map.put(heap, out, id, 4);
+        }
+    }
+    return out;
+}
+
+// An approved decision of gate `gate`: when the gate is `cap:<id>` and change `id` is admitted, its model steps may be admitted until they have been
+// admitted once more than now (`u:<id>` = `t:<id>` + 1).
+fn allow_change[&h, &g, &c](heap: &!h Heap, ledger: map.Map[int], changes: &c map.Map[int], gate: &g [byte]) -> [heap] map.Map[int] {
+    let p = cap_prefix();
+    var out = ledger;
+    if len(gate) > len(p) && bytes.equal(gate[0..len(p)], p) {
+        let id = gate[len(p)..len(gate)];
+        if change_state_in(changes, id) == 2 {
+            let t = ledger_key(heap, "t:", id);
+            var tries = 0;
+            borrow t as &tb in {
+                borrow out as &ob in {
+                    tries = map.get(ob, buffer.bytes(tb), 0);
+                }
+            }
+            buffer.drop(heap, t);
+            let k = ledger_key(heap, "u:", id);
+            borrow k as &kb in {
+                out = map.put(heap, out, buffer.bytes(kb), clamp_add(tries, 1));
+            }
+            buffer.drop(heap, k);
         }
     }
     return out;
@@ -1023,6 +1056,9 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                         set_held(held, retry_step(man, json.string_view(line, tp, gate)), 0);
                         cs = decide_change(heap, cs, json.string_view(line, tp, gate), 2);
                         cs = abandon_change(heap, cs, json.string_view(line, tp, gate));
+                        borrow cs as &cb in {
+                            inf = allow_change(heap, inf, cb, json.string_view(line, tp, gate));
+                        }
                     } else if json.string_equals(line, tp, verdict, "rejected") {
                         gs = map.put(heap, gs, json.string_view(line, tp, gate), 2);
                         cs = decide_change(heap, cs, json.string_view(line, tp, gate), 3);
@@ -1344,6 +1380,18 @@ pub fn change_issue[&h, &i, &s](heap: &!h Heap, s: &s CompanyState, id: &i [byte
 // How many times the model steps of change `id` were admitted.
 pub fn change_tries[&h, &i, &s](heap: &!h Heap, s: &s CompanyState, id: &i [byte]) -> [heap] int {
     let k = ledger_key(heap, "t:", id);
+    var n = 0;
+    borrow k as &kb in {
+        n = map.get(s.chginfo, buffer.bytes(kb), 0);
+    }
+    buffer.drop(heap, k);
+    return n;
+}
+
+// How many admissions the model steps of change `id` may reach past its per-change caps: the admissions it had when its last `cap:` approval was
+// recorded, plus one (docs/cap-waiting.md); 0 when it was given none.
+pub fn change_allowed_until[&h, &i, &s](heap: &!h Heap, s: &s CompanyState, id: &i [byte]) -> [heap] int {
+    let k = ledger_key(heap, "u:", id);
     var n = 0;
     borrow k as &kb in {
         n = map.get(s.chginfo, buffer.bytes(kb), 0);

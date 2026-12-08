@@ -1149,7 +1149,8 @@ Replay keeps three ledgers for this, in `company_state`: the cost on each day, t
 
 **Not covered**, as in the design (section 2.3): hosting and any recurring cost of a running service are not tokens and are not counted. **Where the design and the code differ:**
 (1) a change held by its cap goes to the `held` state of the design only in the sense that its model steps are not started; no record says so and `retry:` does not free it
-(raising the cap in the manifest does). (2) A change whose cap is a cost of `0` can never start a model step.
+(*corrected 2026-12-08*: `waiting` lists it as `cap:<change>`, and `forge company decide <dir> cap:<change> approved` lets it start once more, that change only:
+[`cap-waiting.md`](cap-waiting.md); raising the cap in the manifest still raises it for every change). (2) A change whose cap is a cost of `0` can never start a model step.
 
 ## 24. Intake limits: `intake` and `change-rate-limited` (slice 4, part C, of [`company-lifecycle.md`](company-lifecycle.md))
 
@@ -1419,7 +1420,8 @@ on a timer stops where a person must decide; these two verbs say so.
 - **`forge company waiting <company-dir> [format=json]`**: what a person is waited on, derived from the journal by replay, each item with a stable id:
   `admit:<change>` (a proposed change), `gate:<name>` (an open human gate), `retry:<step>` (a step held by its check, the tag as `detail`),
   `publish:<step>` (a published change with no pull request and no `repo.pr` step coming), `pr:<step>` (a pull request recorded, the URL as
-  `detail`; never cleared, Forge cannot see a merge), `budget:lifetime`. A pure read with the rows of `status`; refuses as `status` does, and
+  `detail`; never cleared, Forge cannot see a merge), `cap:<change>` (an admitted change held by its per-change caps with a model step left, the
+  facts of its last start as `detail`: [`cap-waiting.md`](cap-waiting.md)), `budget:lifetime`. A pure read with the rows of `status`; refuses as `status` does, and
   with `price-table-missing`.
 - **`forge company notify <company-dir> <operator-file>`**: posts each item not yet sent as one event (`{"type":"forge.waiting", ...}`, docs/notify.md
   section 4) through the worker `notify_send`, which runs the operator's `fetch`; records it in the operator's sent list, an append-only file of
@@ -1431,7 +1433,7 @@ on a timer stops where a person must decide; these two verbs say so.
   `notify-worker-failed`, `notify-fetch-failed`, `notify-http-status`, `notify-answer-malformed`.
 - **Authority:** unchanged for Forge; the worker's is `exec("/bin/sh")`, a clock and pipes (`docs/authority-notify-send.txt`).
 
-**Where the design and the code differ.** None known. Not built: the rolling and per-change caps as items; an `Idempotency-Key` (cancho-fetch sends
+**Where the design and the code differ.** None known. Not built: the rolling cap as an item (the per-change caps are one, `cap:<change>`, built 2026-12-08: [`cap-waiting.md`](cap-waiting.md)); an `Idempotency-Key` (cancho-fetch sends
 no header the caller names); the last hop from cancho-hooks to a person (docs/notify.md section 7).
 
 ## 35. One more build from the review's items: a retry step ([`review-retry.md`](review-retry.md))

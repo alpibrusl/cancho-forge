@@ -382,3 +382,60 @@ fn test_the_ledgers_sum_the_days_and_the_changes[&h](heap: &!h Heap) -> [heap] i
     buffer.drop(heap, j);
     return 0;
 }
+
+// ---- a `cap:` approval (docs/cap-waiting.md) ------------------------------------------------------------------------------------------------------
+
+// The journal of change chg-0001 proposed (seq 2) and admitted (seq 3), then `rest`.
+fn admitted_change[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    var j = add(heap, buffer.empty(heap, 512), company_state.change_proposed(heap, 2, "chg-0001", "diff", "bug", "operator", "", "t", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 10, "defect"));
+    return add(heap, j, company_state.change_admitted(heap, 3, "chg-0001"));
+}
+
+fn test_a_cap_approval_lets_the_change_start_exactly_once_more[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, admitted_change(heap), spend(heap, 4, 3000000));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000) % 8, company_run.stop_change_cost());
+    }
+    // a rejected decision changes nothing
+    j = add(heap, j, company_state.gate_decided(heap, 5, "cap:chg-0001", "rejected", "ana", "no"));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000) % 8, company_run.stop_change_cost());
+    }
+    j = add(heap, j, company_state.gate_decided(heap, 6, "cap:chg-0001", "approved", "ana", "one more"));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000), 1);
+    }
+    // the start it allowed is made: held again
+    j = add(heap, j, company_state.admitted(heap, 7, "chg-0001.fix", "t1"));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000) % 8, company_run.stop_change_cost());
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_cap_approval_lifts_the_attempts_cap_once_too[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, admitted_change(heap), company_state.admitted(heap, 4, "chg-0001.fix", "t1"));
+    j = add(heap, j, company_state.admitted(heap, 5, "chg-0001.fix", "t2"));
+    j = add(heap, j, company_state.gate_decided(heap, 6, "cap:chg-0001", "approved", "ana", "one more"));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 0 - 1, 2), 0), 1);
+    }
+    j = add(heap, j, company_state.admitted(heap, 7, "chg-0001.fix", "t3"));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 0 - 1, 2), 0) % 8, company_run.stop_attempts());
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_cap_approval_for_a_change_that_is_not_admitted_counts_for_nothing[&h](heap: &!h Heap) -> [heap] int {
+    // no change records: the derived step is there, the change is not admitted
+    var j = add(heap, buffer.empty(heap, 256), spend(heap, 2, 3000000));
+    j = add(heap, j, company_state.gate_decided(heap, 3, "cap:chg-0001", "approved", "ana", "x"));
+    borrow j as &jb in {
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000) % 8, company_run.stop_change_cost());
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
