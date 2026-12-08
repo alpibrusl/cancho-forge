@@ -1,0 +1,78 @@
+edition 9;
+module forge.company_owners_io;
+
+import std.buffer;
+import std.json;
+import forge.company_cmd;
+import forge.company_manifest;
+import forge.company_owners;
+import forge.gate_task;
+import forge.repo_row;
+
+// The check of docs/repo-owners.md section 3, for `forge company run`, `publish` and `pr`: when the operator file (`op`, its tape `otp`,
+// a file `company_step.operator_ok` took) names an owners file, it is read and every repository of the manifest `m` the operator file
+// has a row for is looked up. True when the command is refused, the refusal and its lines already printed; false when it may go on
+// (an operator file with no `registry` is not checked). Nothing is written.
+pub fn refused[&h, &f, &i, &s, &t, &m](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, op: &s [byte], otp: &t [int], m: &m company_manifest.Manifest) -> [heap, fs_read(""), file_read, io_write] bool {
+    if !company_owners.named(op, otp) {
+        return false;
+    }
+    let path = repo_row.field_text(op, otp, 0, "registry");
+    if !gate_task.path_ok(path) {
+        company_cmd.refuse(io, company_owners.rule_registry_invalid());
+        company_cmd.line(io, "reason: ", "the registry path is not one Forge opens");
+        return true;
+    }
+    let (text, errno) = company_cmd.read_limited(heap, fs, path, company_owners.max_bytes());
+    var out = true;
+    if errno != 0 {
+        company_cmd.refuse(io, company_owners.rule_registry_invalid());
+        company_cmd.line(io, "reason: ", "the file cannot be read, or is over 64 KiB");
+    } else {
+        borrow text as &tb in {
+            let src = buffer.bytes(tb);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            var parsed = false;
+            borrow mut tape as &!tw in {
+                parsed = json.parse(src, contents(tw)) > 0;
+            }
+            borrow tape as &tr in {
+                let tp = contents(tr);
+                if !parsed {
+                    company_cmd.refuse(io, company_owners.rule_registry_invalid());
+                    company_cmd.line(io, "reason: ", "the file is not JSON");
+                } else {
+                    let why = company_owners.shape_reason(src, tp);
+                    if len(why) > 0 {
+                        company_cmd.refuse(io, company_owners.rule_registry_invalid());
+                        company_cmd.line(io, "reason: ", why);
+                    } else {
+                        out = said(io, src, tp, op, otp, m);
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+    }
+    buffer.drop(heap, text);
+    return out;
+}
+
+// The answer for a file of the shape: the first repository that is not the company's, printed, or false.
+fn said[&i, &r, &u, &s, &t, &m](io: &!i Io, reg: &r [byte], rtp: &u [int], op: &s [byte], otp: &t [int], m: &m company_manifest.Manifest) -> [io_write] bool {
+    let (k, a) = company_owners.first_refused(reg, rtp, op, otp, m);
+    if k < 0 {
+        return false;
+    }
+    let id = company_manifest.repo_id_at(m, k);
+    if a == 2 {
+        company_cmd.refuse(io, company_owners.rule_repo_owned());
+        company_cmd.line(io, "repo: ", id);
+        let row = repo_row.row_of(op, otp, id);
+        company_cmd.line(io, "company: ", company_owners.owner_of(reg, rtp, repo_row.field_text(op, otp, row, "slug")));
+    } else {
+        company_cmd.refuse(io, company_owners.rule_repo_unregistered());
+        company_cmd.line(io, "repo: ", id);
+    }
+    return true;
+}

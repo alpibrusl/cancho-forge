@@ -102,7 +102,8 @@ cross-company lock.
 
 **D1. One company per product, enforced.** The registry of `autonomy.md` section 3 is built, shared by every company of the operator,
 with an `owner` company id per repository. A company whose manifest lists a repository another owns is refused at `check`:
-`repo-owned`. The `company/` directory's `tools` row is removed when this is built, or the directory is retired. *Recommendation:
+`repo-owned`. The `company/` directory's `tools` row is removed when this is built, or the directory is retired. *Built 2026-12-08 as an owners file the operator file names ([`repo-owners.md`](repo-owners.md)), not yet as the
+whole registry; `company/` (`cancho-maintainers`) was retired the same day.* *Recommendation:
 yes; it is the smallest piece and closes a real overlap.*
 
 **D2. A step may say "this is another repository's fault".** The worker's reply gains a word, `blocked-on <sibling> <file>`: the

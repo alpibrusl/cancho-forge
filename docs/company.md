@@ -520,6 +520,9 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `patch-path-denied` | a path of the patch that the operator row's `publish_allow` does not allow, `publish_deny` denies, or that is not a plain relative path | 14 | unit `test_a_patch_outside_publish_allow_is_patch_path_denied`, `test_a_patch_inside_publish_deny_is_patch_path_denied` |
 | `patch-too-large` | more files than `max_patch_files` or more added lines than `max_patch_lines` | 14 | unit `test_a_patch_over_max_patch_lines_or_files_is_patch_too_large` |
 | `repo-unconfigured` | a `repo.change` step whose repository the operator file has no `repos` row for | 1 | run (company_change.sh) `unconfigured` |
+| `registry-invalid` | the operator file names an owners file (`registry`) that cannot be read, is over 64 KiB, is not JSON or is not of its shape (section 39); `run`, `publish` and `pr` start nothing | 1 | unit `test_a_file_that_is_not_an_owners_file_is_registry_invalid`; `company_owners.sh` |
+| `repo-unregistered` | with an owners file, a repository of the manifest whose operator row has no `slug`, or whose slug is on no row of it (section 39) | 1 | unit `test_a_slug_on_no_row_and_a_row_with_no_slug_are_repo_unregistered`; `company_owners.sh` |
+| `repo-owned` | with an owners file, a repository of the manifest that the file gives to another company (section 39) | 1 | unit `test_a_repository_another_company_owns_is_repo_owned`; `company_owners.sh` |
 | `repo-kind-mismatch` | the operator row's `kind` is not the manifest's for that repository | 1 | `kindmismatch` |
 | `repo-invalid` | the change worker's task names a repository id or compiler revision that is malformed (a worker check; Forge's own rows already hold them) | 1 | unit |
 | `repo-unusable` | the checkout is not a git checkout the worker can read, or its tracked files could not be copied; holds the step | 14 | `nogit` |
@@ -1610,3 +1613,11 @@ reads, with its rows, its refusals and its exit statuses; it writes nothing, tak
 `docs/company-board.html` draws it; `scripts/company-board.sh <forge> <company-dir> <out.html>` makes one page that opens from disk.
 Checked by `tests/company_board_test.cho` and `scripts/check_company_board.sh` (in the gate).
 
+## 39. One company per repository: the owners file ([`repo-owners.md`](repo-owners.md))
+
+*(built 2026-12-08)* The operator file may name `registry`, an absolute path to the operator's owners file, shared by every company it
+runs: `{"repos": {"<owner>/<name>": {"company": "<company id>"}}}`, keyed by slug. When it does, `forge company run` (and so `tick`),
+`publish` and `pr` look up the slug of every repository the manifest lists that has an operator row, before they start anything, and refuse
+`repo-owned` (another company's), `repo-unregistered` (no slug, or a slug on no row) or `registry-invalid` (the file). Nothing is written to
+the journal. An operator file without `registry` is not checked. `intake`, `notify`, `waiting`, `board`, `status`, `decide` and `authority`
+do not check: they write only the company's own files.
