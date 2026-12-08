@@ -1,6 +1,7 @@
 edition 9;
 module forge.review_verdict;
 
+import std.buffer;
 import std.bytes;
 import std.json;
 
@@ -10,8 +11,10 @@ import std.json;
 //   {"verdict":"approve"|"concerns","items":[{"file":"<1-200 bytes>","line":<0-10000000>,"claim":"<1-400 bytes>"} ...]}
 //
 // One JSON object and nothing around it (no text before or after, no code fence, no second object). Exactly the keys `verdict` and `items`; an item has exactly
-// `file`, `line` and `claim`. At most 20 items. `approve` has none and `concerns` has at least one. Every string is plain (no escape) and of printable ASCII (32 to
-// 126), so a claim can be printed on one line and put in no command, path or journal key as it stands. Anything else is unparsed, and the step is held, not accepted.
+// `file`, `line` and `claim`. At most 20 items. `approve` has none and `concerns` has at least one. Every string is of printable ASCII (32 to 126), so a claim can
+// be printed on one line and put in no command, path or journal key as it stands; every string is plain (no escape) except a claim, which may hold the two
+// escapes `\"` and `\\` and no other (docs/review-step.md section 12: a model quoting code writes them); its length is counted decoded. Anything else is
+// unparsed, and the step is held, not accepted. `claim_ok` and `claim_text` are how every reader of a claim reads it.
 
 pub fn approve() -> [] int {
     return 0;
@@ -41,6 +44,58 @@ pub fn max_line() -> [] int {
     return 10000000;
 }
 
+// Is `raw` (a string's bytes between its quotes) printable ASCII whose only escapes are `\"` and `\\`? Its decoded length, or -1 when it is not.
+pub fn simple_len[&r](raw: &r [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    while i < len(raw) {
+        let c = int_of(raw[i]);
+        if c < 32 || c > 126 {
+            return 0 - 1;
+        }
+        if c == 92 {
+            if i + 1 >= len(raw) {
+                return 0 - 1;
+            }
+            let d = int_of(raw[i + 1]);
+            if d != 34 && d != 92 {
+                return 0 - 1;
+            }
+            i = i + 1;
+        }
+        n = n + 1;
+        i = i + 1;
+    }
+    return n;
+}
+
+// Is `node` a claim: a string, plain or with only the escapes `\"` and `\\`, of printable ASCII, 1 to `max_claim()` bytes decoded?
+pub fn claim_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if node < 0 || json.is_string(tp, node) == false {
+        return false;
+    }
+    let n = simple_len(json.string_view(src, tp, node));
+    return n >= 1 && n <= max_claim();
+}
+
+// The text of the claim at `node`, its two escapes decoded; empty when it is not a claim (`claim_ok`).
+pub fn claim_text[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    if claim_ok(src, tp, node) == false {
+        return out;
+    }
+    let raw = json.string_view(src, tp, node);
+    var i = 0;
+    while i < len(raw) {
+        if int_of(raw[i]) == 92 {
+            i = i + 1;
+        }
+        out = buffer.push(heap, out, raw[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
 // Is `node` a plain string of printable ASCII, `low` to `high` bytes long?
 fn text_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, low: int, high: int) -> [] bool {
     if node < 0 || json.is_string(tp, node) == false || json.string_plain(tp, node) == false {
@@ -66,7 +121,7 @@ fn item_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
     if json.is_object(tp, node) == false || json.count(tp, node) != 3 {
         return false;
     }
-    if text_ok(src, tp, json.get(src, tp, node, "file"), 1, max_file()) == false || text_ok(src, tp, json.get(src, tp, node, "claim"), 1, max_claim()) == false {
+    if text_ok(src, tp, json.get(src, tp, node, "file"), 1, max_file()) == false || claim_ok(src, tp, json.get(src, tp, node, "claim")) == false {
         return false;
     }
     let line = json.get(src, tp, node, "line");

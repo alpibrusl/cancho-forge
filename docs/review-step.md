@@ -119,7 +119,7 @@ The review worker, built from `main` plus the two changes below, was run against
    unpriced model is `price-table-missing` before the step is admitted.
 2. **Parse, by Forge, in cancho.** A pure module `review_verdict` reads `reply.txt`: it accepts one JSON object, `{"verdict":"approve"|"concerns","items":[{"file":string,"line":int,"claim":string}]}`, and
    nothing else (text around the object, a code fence, a second object, a missing key, an extra key: **unparsed**). `approve` with items, or `concerns` with none, is **unparsed**. At most 20 items; `file` 1 to 200
-   bytes, `line` 0 to 10^7, `claim` 1 to 400 bytes; all printable ASCII (32 to 126) and written **plain**, with no JSON escape: a claim that quotes code with a `"` is unparsed and the step is held rather than the escape being decoded (*built*, `tests/review_verdict_test.cho`; if this holds too many good reviews, R-3 will show it as `review-unparsed` and decoding can be designed then). The text is **data**: it is never put in a command, a path, a journal key or another model's prompt.
+   bytes, `line` 0 to 10^7, `claim` 1 to 400 bytes; all printable ASCII (32 to 126) and written **plain**, with no JSON escape, except that a `claim` may hold `\"` and `\\`, decoded, its bound counted decoded (*corrected 2026-12-08*, section 12: the plain-only rule held both reviews of slice B's first week; any other escape is still unparsed) (*built*, `tests/review_verdict_test.cho`). The text is **data**: it is never put in a command, a path, a journal key or another model's prompt.
 3. **Record.** A well formed answer: Forge writes `steps/<id>/ev/review.json` (the validated object, the prompt hash, the model), hashes it, appends `company.step.reviewed` (`task` = the step, `verdict`,
    `items` count, `model`) and accepts the step (`company.step.accepted`). `concerns` prints, under the step, one line per item: `review: <file>:<line>: <claim>`.
 4. **Failures are holds, not acceptances.** The model was not reached, the provider answered an error or a refusal, the reply was cut at `max_tokens`, or the reply is unparsed: the step is **held**,
@@ -237,3 +237,20 @@ refuses (`review-unavailable`); a model's change always holds at least the file 
 everything, a hunk line that looks like a header starts no section, a patch of derived files only). `tests/conformance/company_review.sh`:
 a change that writes `generated/out.txt`, reviewed at a bound of its `src/` section's size, held without `derive` and accepted with it,
 the worker given that section only.
+
+## 12. A claim may quote code: `\"` and `\\` are decoded *(built 2026-12-08)*
+
+**What was found.** Both reviews of slice B's week on cancho-tools that reached a model (chg-0001 and chg-0002, Haiku) were held
+`review-unparsed`. Each reply was a well formed `concerns` object; each held a claim quoting code, written as JSON writes it, with `\"`.
+Section 2's rule (plain strings only) refused them. The prompt's line "never use a double quote or a backslash inside a claim" (section 9b)
+did not stop it: four samples there, two of two misses here.
+
+**What changed.** `review_verdict.claim_ok` takes a claim that is a string of printable ASCII whose only escapes are `\"` and `\\`, 1 to
+400 bytes **decoded** (`simple_len`, pure). Every other escape (`\n`, `\t`, `\/`, `\u....`), a lone or trailing backslash, a control or
+non-ASCII byte is still unparsed. `file` and `verdict` stay plain. Where a claim is printed (`company_review_step`'s `review:` lines,
+`retry_step`'s and `publish_plan`'s item text) it is decoded first (`claim_text`), so a person reads `"` and not `\"`. `review.json` keeps the
+object as the model wrote it. The text is still data, never put in a command, path, key or prompt.
+
+**Tests.** `tests/review_verdict_test.cho`: a claim with `\"`, with `\\` and of `\"` alone is concerns; a `\\` in the verdict word and a `\"` in
+`file` are unparsed; `\/`, `\u0041`, `\t` in a claim are unparsed; 400 bytes decoded (with a `\\"`) are taken and 401 refused; `claim_text`
+decodes both escapes and is empty for what is not a claim.

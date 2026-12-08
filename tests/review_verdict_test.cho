@@ -1,6 +1,8 @@
 edition 9;
 
 import std.buffer;
+import std.bytes;
+import std.json;
 import std.test;
 import forge.review_verdict;
 
@@ -84,8 +86,11 @@ fn test_a_file_is_1_to_200_bytes_and_a_claim_1_to_400[&h](heap: &!h Heap) -> [he
     return 0;
 }
 
-fn test_a_string_with_an_escape_or_a_control_or_a_non_ascii_byte_is_unparsed[&h](heap: &!h Heap) -> [heap] int {
-    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"say \\\"x\\\"\"}]}"), review_verdict.unparsed());
+fn test_a_string_with_another_escape_or_a_control_or_a_non_ascii_byte_is_unparsed[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\\\"b\",\"line\":1,\"claim\":\"x\"}]}"), review_verdict.unparsed());
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"a\\/b\"}]}"), review_verdict.unparsed());
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"a\\u0041b\"}]}"), review_verdict.unparsed());
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"a\\tb\"}]}"), review_verdict.unparsed());
     test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"a\\nb\"}]}"), review_verdict.unparsed());
     test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"café\"}]}"), review_verdict.unparsed());
     test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"a\tb\"}]}"), review_verdict.unparsed());
@@ -134,5 +139,67 @@ fn test_every_truncation_and_every_single_byte_change_is_a_verdict[&h](heap: &!h
         }
         at = at + 1;
     }
+    return 0;
+}
+
+// docs/review-step.md section 12: a claim may quote code with `\"` and hold `\\`; no other escape, and its bound is counted decoded.
+fn test_a_claim_may_hold_the_two_escapes_a_model_quoting_code_writes[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"checks only the prefix `{\\\"path\\\":{\\\"b64\\\":`\"}]}"), review_verdict.concerns());
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"a \\\\ b\"}]}"), review_verdict.concerns());
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"\\\"\"}]}"), review_verdict.concerns());
+    // a verdict word is plain
+    test.assert_eq(judge_of(heap, "{\"verdict\":\"concern\\\\s\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"x\"}]}"), review_verdict.unparsed());
+    return 0;
+}
+
+fn test_a_claim_is_bounded_by_its_decoded_length[&h](heap: &!h Heap) -> [heap] int {
+    // 398 bytes and `\"`: 399 decoded; 399 and `\"`: 400; 400 and `\"`: 401
+    let c398 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    test.assert_eq(len(c398), 398);
+    test.assert_eq(review_verdict.simple_len(c398), 398);
+    var b = buffer.append(heap, buffer.empty(heap, 512), "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"");
+    b = buffer.append(heap, buffer.append(heap, b, c398), "c\\\"\"}]}");
+    borrow b as &bb in {
+        test.assert_eq(judge_of(heap, buffer.bytes(bb)), review_verdict.concerns());
+    }
+    buffer.drop(heap, b);
+    var o = buffer.append(heap, buffer.empty(heap, 512), "{\"verdict\":\"concerns\",\"items\":[{\"file\":\"a\",\"line\":1,\"claim\":\"");
+    o = buffer.append(heap, buffer.append(heap, o, c398), "cc\\\"\"}]}");
+    borrow o as &ob in {
+        test.assert_eq(judge_of(heap, buffer.bytes(ob)), review_verdict.unparsed());
+    }
+    buffer.drop(heap, o);
+    test.assert_eq(review_verdict.simple_len("a\\\"b"), 3);
+    test.assert_eq(review_verdict.simple_len("a\\\\b"), 3);
+    test.assert_eq(review_verdict.simple_len("a\\"), 0 - 1);
+    test.assert_eq(review_verdict.simple_len("a\\nb"), 0 - 1);
+    return 0;
+}
+
+fn test_the_text_of_a_claim_is_decoded_and_of_anything_else_empty[&h](heap: &!h Heap) -> [heap] int {
+    let doc = "{\"a\":\"say \\\"x\\\" and \\\\ y\",\"b\":\"plain\",\"c\":\"bad \\n\",\"d\":7}";
+    let tape = box_slice(heap, json.tape_len(doc), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        test.assert(json.parse(doc, tp) > 0);
+        let a = review_verdict.claim_text(heap, doc, tp, json.get(doc, tp, 0, "a"));
+        borrow a as &ab in {
+            test.assert(bytes.equal(buffer.bytes(ab), "say \"x\" and \\ y"));
+        }
+        buffer.drop(heap, a);
+        let p = review_verdict.claim_text(heap, doc, tp, json.get(doc, tp, 0, "b"));
+        borrow p as &pb in {
+            test.assert(bytes.equal(buffer.bytes(pb), "plain"));
+        }
+        buffer.drop(heap, p);
+        test.assert(review_verdict.claim_ok(doc, tp, json.get(doc, tp, 0, "c")) == false);
+        test.assert(review_verdict.claim_ok(doc, tp, json.get(doc, tp, 0, "d")) == false);
+        let c = review_verdict.claim_text(heap, doc, tp, json.get(doc, tp, 0, "c"));
+        borrow c as &cb in {
+            test.assert_eq(len(buffer.bytes(cb)), 0);
+        }
+        buffer.drop(heap, c);
+    }
+    unbox_slice(heap, tape);
     return 0;
 }
