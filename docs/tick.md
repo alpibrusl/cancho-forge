@@ -93,8 +93,10 @@ flow as it is: the change (`fix`, `repo.change` by cancho-code's `repo.patch`), 
   withdrew for Haiku: replies are cut past about 18 KB), and the held step ended the run before the other four changes. The flows are now the
   change, `publish` and `pr`. The review was advisory and is not in section 6's pass rule. It comes back when cancho-forge leaves the
   regenerated files out of what the reviewer reads (`review-step.md` section 11, branch `review-derived`). Two setup faults of the same
-  morning, in `cancho-company`, not Forge: `tick.sh` makes each step's `steps/<id>/ev` (Forge does not, for these flows:
-  `step-dir-missing`), and the operator's `tools` is a directory holding `cancho-build`.)*
+  morning, in `cancho-company`, not Forge: the new company directory had no `steps/` (Forge's provisioner, `company.md` section 20,
+  makes a derived step's `steps/<id>/ev` only beneath an existing `steps/`, so every step was `step-dir-missing`), and the operator's
+  `tools` is a directory holding `cancho-build`, not the binary. *(This line first said Forge does not make the step directories for
+  these flows; that was wrong, corrected the same hour.)*)*
 
 ## 4. Admission (D8)
 
