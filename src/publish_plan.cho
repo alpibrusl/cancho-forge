@@ -136,6 +136,40 @@ pub fn dest_ok[&p](path: &p [byte]) -> [] bool {
     return start == false;
 }
 
+// Is `path` a place for a file the row's regeneration wrote (`derive.writes`, docs/company.md section 33; docs/auto-publish.md section 9)?
+// `dest_ok`, except that a component may start with a dot: not `.` or `..`, no component `.git`, and a first component not `.github`.
+// A publish names such a path only when Forge's side found it among the files the derive command wrote, and the worker checks both.
+pub fn derived_dest_ok[&p](path: &p [byte]) -> [] bool {
+    if len(path) < 1 || len(path) > 256 || int_of(path[len(path) - 1]) == 47 {
+        return false;
+    }
+    var at = 0;
+    var first = true;
+    while at <= len(path) {
+        var e = at;
+        while e < len(path) && int_of(path[e]) != 47 {
+            e = e + 1;
+        }
+        let part = path[at..e];
+        if len(part) == 0 || int_of(part[0]) == 45 || bytes.equal(part, ".") || bytes.equal(part, "..") || bytes.equal(part, ".git") {
+            return false;
+        }
+        if first && bytes.equal(part, ".github") {
+            return false;
+        }
+        var k = 0;
+        while k < len(part) {
+            if name_byte(int_of(part[k])) == false {
+                return false;
+            }
+            k = k + 1;
+        }
+        first = false;
+        at = e + 1;
+    }
+    return true;
+}
+
 // Is `name` a branch name Forge will create? 1 to 100 bytes of letters, digits and `._-`, with single slashes between components,
 // each component not empty and not starting with a dot or a dash, not ending in `.lock`, and the whole not ending in a dot: the shape
 // `dest_ok` takes, plus that.
@@ -707,7 +741,7 @@ pub fn request[&h, &c, &r, &b, &s, &n, &d, &x, &p, &g, &z](heap: &!h Heap, check
 // The request for a PATCH publish (docs/company.md section 21): the artifact is `src_name` beneath `src_dir`, accepted with `sha`; `dests` are the
 // files the patch touches (one per line); `base` is the revision the patch was made against (a commit of 40 digits, or for `vcs` cancho a change id of 64); the provenance goes to `prov_dest`. The worker
 // applies the patch itself, in cancho, to the checkout at `base`.
-pub fn request_patch[&h, &c, &r, &b, &s, &n, &d, &x, &y, &q, &p, &g, &k, &e, &i](heap: &!h Heap, checkout: &c [byte], repo: &r [byte], branch: &b [byte], src_dir: &s [byte], src_name: &n [byte], dests: &d [byte], sha: &x [byte], base: &y [byte], prov_dest: &q [byte], prov: &p [byte], message: &g [byte], adopt: bool, vcs: int, compiler: &k [byte], session: &e [byte], issue: &i [byte]) -> [heap] buffer.Buffer {
+pub fn request_patch[&h, &c, &r, &b, &s, &n, &d, &x, &y, &q, &p, &g, &k, &e, &i, &v](heap: &!h Heap, checkout: &c [byte], repo: &r [byte], branch: &b [byte], src_dir: &s [byte], src_name: &n [byte], dests: &d [byte], sha: &x [byte], base: &y [byte], prov_dest: &q [byte], prov: &p [byte], message: &g [byte], adopt: bool, vcs: int, compiler: &k [byte], session: &e [byte], issue: &i [byte], derived: &v [byte]) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 1024);
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "checkout");
@@ -724,6 +758,11 @@ pub fn request_patch[&h, &c, &r, &b, &s, &n, &d, &x, &y, &q, &p, &g, &k, &e, &i]
     w = json.put_string(heap, w, dests);
     w = json.put_key(heap, w, "sha256");
     w = json.put_string(heap, w, sha);
+    if len(derived) > 0 {
+        // the files of `dest` the row's regeneration wrote whose path has a dot component (one to a line); without any the request is the bytes it was
+        w = json.put_key(heap, w, "derived");
+        w = json.put_string(heap, w, derived);
+    }
     if adopt {
         w = json.put_key(heap, w, "adopt");
         w = json.put_bool(heap, w, true);
