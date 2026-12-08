@@ -99,6 +99,9 @@ For B's week the issues are the board's own. Proposed:
 - any other author's issue stays `proposed`, as now.
 
 This needs `gh issue list --json author` in `tick.sh` (a field Forge then reads).
+- *Built 2026-12-08* (cancho-forge `company.md` section 30, branch `tick-d8`): as proposed. The admission record is
+  `company.change.admitted` with `"by":"operator-rule"` and the `login`, and the intake line ends `admitted (operator rule: <login>)`.
+  The login must match exactly (`Board-1` is not `board-1`).
 
 ## 5. What a pass never does
 
