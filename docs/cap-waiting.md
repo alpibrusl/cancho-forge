@@ -26,7 +26,8 @@ them by reading a tick log. Both were abandoned on 2026-12-08 (`abandon:`, secti
    `attempts`). `detail` is one line of facts, never advice:
    `cost spent=<micro> cap=<micro> starts=<n> last=<tag> patch=<bytes>`, where `last` is the rule the change's last model start ended
    with (`change-stuck`, `script-test-failed`, ..., or `accepted`) and `patch` the bytes of the patch it made (0 for none). Both come from
-   the step's own record (`steps/<id>/journal.jsonl`, `steps/<id>/ev/report.json`), read as `retry:` reads a held step's tag. `change`
+   the step's own records (`steps/<id>/journal.jsonl`, `steps/<id>/ev/report.json`): the company journal does not hold how a start
+   ended (it holds `step.admitted` and `spend.recorded` only), so `waiting` reads them, new code; a record missing or torn is `last=unknown`. `change`
    and `title` are the change's. `notify` sends it as it sends any item; the board shows it under "Waiting for a person".
 2. **Two answers, both gates in the family of `admit:`, `retry:` and `abandon:`.**
    - `forge company decide <dir> abandon:<change> approved <reason>`: as today (section 32). The item is cleared, because the change is
@@ -59,12 +60,12 @@ become a manifest setting (`per_change.on_stuck: "abandon"`); not before it has 
    returns); no other change's caps move.
 3. `abandon:` clears the item; `notify` then records `cleared cap:<change>`.
 4. `cap:` on a change not at its cap is `gate-unknown`, exit 1, the journal unchanged.
-5. Replay of the cancho-tools journal of 2026-12-08 *before* seq 91 (the two `abandon:` records) lists exactly `cap:chg-0004` (`starts=1
+5. Replay of the cancho-tools journal of 2026-12-08 *before* seq 106 (the two `abandon:` records are 106 and 107) lists exactly `cap:chg-0004` (`starts=1
    last=change-stuck patch=0`) and `cap:chg-0006` (`starts=2 last=change-stuck patch=0`).
 
 ## 5. What it touches
 
-`company_state` (the allowance in replay), `company_run.next_action` (the caps read through it), `company_waiting` (the item),
-`company_decide` (the gate), section 23 and section 34 of `company.md` (their "not built" lines), and the tests: unit tests for replay
-and the item, conformance cases in `tests/conformance/company_notify.sh` and `company_change.sh`. No new authority: the step records
-are read by verbs that already read them.
+`company_state` (the allowance in replay), `company_run.next_action` (the caps read through it), `company_waiting` and `company_waiting_cmd` (the item and the step records),
+`company_cmd` and `company_state` (the gate, where `abandon:` is), section 23 and section 34 of `company.md` (their "not built" lines), and the tests: unit tests for replay
+and the item, conformance cases in `tests/conformance/company_notify.sh` and `company_change.sh`. No new authority expected: `waiting` already reads files of the
+company directory; `cancho authority` will say.
