@@ -126,3 +126,10 @@ checkout, the second the repository's own gate (`docs/tick.md` section 5, "it ne
 of `dest_ok` but the dot). `tests/conformance/company_change.sh` (`derive dot:`): a derive that writes `.vcs/m/state.txt` is accepted and
 published beside the model's file; one that writes `.github/x.yml` is accepted and its publish refused `publish-dest-invalid`, no branch.
 
+**What this did not fix** *(found 2026-12-08, on chg-0001's retry after this section was merged and the operator's binary rebuilt; corrected
+here in place)*. The section above implies that a cancho-tools change to `contract/` can now be published. chg-0001 still cannot: its
+publish was refused `patch-not-applicable` ("the patch touches files other than the ones the request names, or deletes one"). Regenerating
+`.cancho-vcs/toolbox.path/` does not only write files: it **deletes** two (an op record and a source, replaced by ones under new hashes;
+the patch's sections at `@@ -1,13 +0,0 @@` and `@@ -1,359 +0,0 @@`), and the worker refuses any patch that deletes a file
+(`apply_patch` returns 3). The conformance case above has a derive that writes one file and deletes none, so it could not see this.
+Publishing a regenerated deletion is a further, separate change, not made here.
