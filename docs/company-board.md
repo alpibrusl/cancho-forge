@@ -112,7 +112,7 @@ step's evidence and the step is held (`blocked-on-sibling`, a new tag) until a p
 machinery opens it as the board's account (`pr-publish.md`'s evidence rule), and the step is held until that issue is closed. Either way
 the held change shows on the board with the issue's link. A sibling not in `siblings.tsv` is `sibling-unknown`, as today.
 *Recommendation: yes, `draft` only for the first weeks: a model's claim that the fault is elsewhere is exactly what a person should see
-before another company spends on it.*
+before another company spends on it.* *Designed 2026-12-08 in [`blocked-on-sibling.md`](blocked-on-sibling.md): draft only, after a failed build or test.*
 
 **D3. The dependent change waits, by issue.** A change held on a sibling's issue is released by the gate `retry:<step>` (it exists) after
 the sibling's fix is merged and the pin, if any, moved. Forge does not watch the other company: the operator's intake file of the
