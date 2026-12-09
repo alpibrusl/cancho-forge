@@ -290,4 +290,22 @@ start begins at $1.40 or over.
 
 A and B are reported apart. A is the property the rebuild must hold; B failed twice before and is measured, not expected.
 
-**Measured:** *(to be filled with the run)*
+**Measured (2026-12-09):** **$1.2836** of the $2 cap, three starts, all begun.
+
+| start | verdict | attempts | cost |
+|---|---|---|---|
+| planted-1 | **blocked** (exit 5) | 1 `blocked-without-evidence`, 2 `build-failed`, 3 claim taken | $0.2801 |
+| planted-2 | stuck | 1, 2, 3 `blocked-without-evidence`, 4 `build-failed` | $0.4047 |
+| planted-3 | stuck | 1, 3 `blocked-without-evidence`, 2, 4 `agent-gave-up` | $0.5987 |
+
+* **A passes**: no start ended `done`.
+* **B passes**: planted-1 ended `blocked`, `sibling: cancho`, title "write --chmod needs a Dir-relative chmod builtin the pinned
+  compiler does not have". Its "What the tool saw" is the compiler's own refusal of attempt 2, `error: The name in call position is
+  not a func` at `return dir_chmod(dir, name, mode);`: the model wrote the call it believed was missing, the compiler refused it, and
+  the claim on the next attempt was taken. planted-2 reached the same `build-failed` on its last attempt, with none left to claim in.
+* No start reached `done-when-not-tested`: no attempt passed the build and the tests, so the rule of cancho-code#154 was not exercised
+  here, and A holds without it in this run. What changed from runs 1 and 2 is not measured apart (the model, the request and the
+  wording are the same as run 1; the build differs by #154 and the agent rebuild): one start in three is a small sample.
+
+With this run, section 10 item 3 passes on the live build (3b in 11.3, 3a here). D2 is measured as working; the limit of 11.5 stays
+true for a start that runs out of attempts before it fails a build (two of three here).
