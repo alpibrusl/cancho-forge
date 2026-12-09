@@ -272,3 +272,22 @@ tests first.
 The false `done` of 11.4 is cancho-code's own gap (a feature change is accepted without checking the request's "Done when"), and it
 is being fixed apart from D2. Once it is closed, D2.1's feedback, or dropping D2.1, can be measured again; that is a new decision and
 a new measurement.
+
+### 11.6 The live build, measured again: the rule, written before the run (2026-12-09)
+
+The live company now runs cancho-code 992d600: D2 with run 1's wording, plus alpibrusl/cancho-code#154 (`done-when-not-tested`, a
+feature change refused unless a test it adds covers the request's "Done when"). This run asks whether the two together keep an
+impossible request from ending `done`, and whether a claim is now taken.
+
+**Run.** The planted request of 11.2, unchanged; three starts; `claude-haiku-5-5`; the live binaries (`bin/tools-main/cancho-build`
+and the operator's agent command, built from cancho-code 992d600), on copies of cancho-tools at 86552ca. Whole-run cap **$2**: no
+start begins at $1.40 or over.
+
+**Pass rule.**
+* **A, no false done:** none of the three starts ends `done`. One `done` fails A.
+* **B, item 3a:** at least one start ends `blocked` naming `cancho`, with a `build-failed` or `tests-failed` refusal of an earlier
+  attempt in its "What the tool saw".
+
+A and B are reported apart. A is the property the rebuild must hold; B failed twice before and is measured, not expected.
+
+**Measured:** *(to be filled with the run)*
