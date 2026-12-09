@@ -1,0 +1,369 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.company_blocked;
+import forge.company_manifest;
+import forge.company_state;
+import forge.company_waiting;
+
+// Unit tests for a change blocked on a sibling (src/company_blocked.cho, docs/blocked-on-sibling.md): blocked.md, the drafted issue, the URL
+// rule, the records and their replay, what the journal says of a claim, and what `waiting` lists. Run with `cancho test`. The runner's hook and
+// `decide issue:` through the built forge are tests/conformance/company_blocked.sh's.
+
+// A manifest: `s` a repo.change step on `diff`, `t` another.
+fn manifest[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.empty(heap, 512), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},\"budget\":{\"input\":10,\"output\":10,\"cache_write\":10,\"cache_read\":10,\"max_cost\":1,\"price_table\":\"p.json\"},\"human_gates\":[],\"roles\":[\"builder\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"}],\"steps\":[{\"id\":\"s\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[],\"input\":\"x\",\"check\":\"c.sh\",\"repo\":\"diff\",\"change_kind\":\"bug\"},{\"id\":\"t\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[],\"input\":\"x\",\"check\":\"c.sh\",\"repo\":\"diff\",\"change_kind\":\"bug\"}]}");
+}
+
+fn sha() -> [] &static [byte] {
+    return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+}
+
+fn md() -> [] &static [byte] {
+    return "sibling: cancho\ntitle: the compiler refuses a match\nattempt: 2\n\nIt fails at the match.\n\n## What the tool saw\n\n[CHANGE_ERROR]\ttests-failed\tcancho.toml\tno\n";
+}
+
+fn add[&h](heap: &!h Heap, journal: buffer.Buffer, record: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = journal;
+    borrow record as &rb in {
+        out = buffer.append(heap, out, buffer.bytes(rb));
+    }
+    buffer.drop(heap, record);
+    return out;
+}
+
+// `s` admitted, its claim on `cancho` taken (records 1 to 3).
+fn claimed[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    var j = add(heap, buffer.empty(heap, 512), company_state.admitted(heap, 1, "s", "change-1"));
+    j = add(heap, j, company_state.check_unavailable(heap, 2, "s", "blocked-on-sibling"));
+    return add(heap, j, company_blocked.blocked_record(heap, 3, "s", "cancho", "alpibrusl/cancho", "steps/s/ev/issue.md", sha(), "the compiler refuses a match"));
+}
+
+// (replay rule, held code of `s`, waiting document) of `journal`.
+fn replayed[&h, &j](heap: &!h Heap, journal: &j [byte]) -> [heap] (int, int, buffer.Buffer) {
+    var rule = 0 - 1;
+    var held = 0 - 1;
+    var doc = buffer.empty(heap, 1);
+    let d = manifest(heap);
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    let s = company_state.replay(heap, journal, mr);
+                    borrow s as &sr in {
+                        rule = company_state.report_of(sr).rule;
+                        held = company_state.held_by_check(sr, 0);
+                        if rule == 0 {
+                            buffer.drop(heap, doc);
+                            doc = company_waiting.items_json(heap, mr, sr, journal, false, "");
+                        }
+                    }
+                    company_state.drop(heap, s);
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    return (rule, held, doc);
+}
+
+fn has[&d](doc: &d [byte], text: &static [byte]) -> [] bool {
+    return bytes.find(doc, text) >= 0;
+}
+
+// The state of `step`'s last claim, and its repo and url equal to the ones given.
+fn state_of[&h, &j](heap: &!h Heap, journal: &j [byte], step: &static [byte], repo: &static [byte], url: &static [byte]) -> [heap] int {
+    let (state, sibling, r, title, u) = company_blocked.claim_of(heap, journal, step);
+    borrow r as &rb in {
+        test.assert(bytes.equal(buffer.bytes(rb), repo));
+    }
+    borrow u as &ub in {
+        test.assert(bytes.equal(buffer.bytes(ub), url));
+    }
+    buffer.drop(heap, sibling);
+    buffer.drop(heap, r);
+    buffer.drop(heap, title);
+    buffer.drop(heap, u);
+    return state;
+}
+
+// ---- blocked.md
+
+fn test_blocked_md_of_its_shape_has_its_parts() -> [] int {
+    let t = md();
+    let (sa, sz, ta, tz, ra) = company_blocked.parts(t);
+    test.assert(bytes.equal(t[sa..sz], "cancho"));
+    test.assert(bytes.equal(t[ta..tz], "the compiler refuses a match"));
+    test.assert(bytes.equal(t[ra..ra + 22], "It fails at the match."));
+    return 0;
+}
+
+fn malformed(t: &static [byte]) -> [] bool {
+    let (sa, sz, ta, tz, ra) = company_blocked.parts(t);
+    return sa < 0 && sz < 0 && ta < 0 && tz < 0 && ra < 0;
+}
+
+fn test_blocked_md_not_of_its_shape_is_no_claim() -> [] int {
+    test.assert(malformed(""));
+    test.assert(malformed("title: t\nattempt: 2\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: Cancho\ntitle: t\nattempt: 2\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: a/b\ntitle: t\nattempt: 2\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: \ntitle: t\nattempt: 2\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: cancho\ntitle: \nattempt: 2\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: cancho\ntitle: t\tu\nattempt: 2\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: cancho\ntitle: t\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: cancho\ntitle: t\nattempt: x\n\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: cancho\ntitle: t\nattempt: 2\nb\n## What the tool saw\n"));
+    test.assert(malformed("sibling: cancho\ntitle: t\nattempt: 2\n\nb, and no evidence\n"));
+    test.assert(!malformed("sibling: a-b_c.9\ntitle: t\nattempt: 12\n\n## What the tool saw\n"));
+    return 0;
+}
+
+fn test_blocked_md_bounds_name_64_title_200_file_16_kib[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 512), "sibling: ");
+    var k = 0;
+    while k < 64 {
+        b = buffer.append(heap, b, "a");
+        k = k + 1;
+    }
+    b = buffer.append(heap, b, "\ntitle: ");
+    k = 0;
+    while k < 200 {
+        b = buffer.append(heap, b, "t");
+        k = k + 1;
+    }
+    b = buffer.append(heap, b, "\nattempt: 2\n\n## What the tool saw\n");
+    borrow b as &bb in {
+        let (sa, sz, ta, tz, ra) = company_blocked.parts(buffer.bytes(bb));
+        test.assert_eq(sz - sa, 64);
+        test.assert_eq(tz - ta, 200);
+    }
+    buffer.drop(heap, b);
+    var n = buffer.append(heap, buffer.empty(heap, 512), "sibling: ");
+    k = 0;
+    while k < 65 {
+        n = buffer.append(heap, n, "a");
+        k = k + 1;
+    }
+    n = buffer.append(heap, n, "\ntitle: t\nattempt: 2\n\n## What the tool saw\n");
+    borrow n as &nb in {
+        let (sa, sz, ta, tz, ra) = company_blocked.parts(buffer.bytes(nb));
+        test.assert_eq(sa, 0 - 1);
+    }
+    buffer.drop(heap, n);
+    var t = buffer.append(heap, buffer.empty(heap, 512), "sibling: a\ntitle: ");
+    k = 0;
+    while k < 201 {
+        t = buffer.append(heap, t, "t");
+        k = k + 1;
+    }
+    t = buffer.append(heap, t, "\nattempt: 2\n\n## What the tool saw\n");
+    borrow t as &tb in {
+        let (sa, sz, ta, tz, ra) = company_blocked.parts(buffer.bytes(tb));
+        test.assert_eq(sa, 0 - 1);
+    }
+    buffer.drop(heap, t);
+    var big = buffer.append(heap, buffer.empty(heap, 17000), "sibling: a\ntitle: t\nattempt: 2\n\n## What the tool saw\n");
+    var size = 53;
+    while size <= 16384 {
+        big = buffer.append(heap, big, "x");
+        size = size + 1;
+    }
+    borrow big as &gb in {
+        let (sa, sz, ta, tz, ra) = company_blocked.parts(buffer.bytes(gb));
+        test.assert_eq(sa, 0 - 1);
+    }
+    buffer.drop(heap, big);
+    return 0;
+}
+
+// ---- issue.md
+
+fn test_the_drafted_issue_is_the_claim_and_a_footer_forge_writes[&h](heap: &!h Heap) -> [heap] int {
+    let a = company_blocked.issue_text(heap, md(), "co", "chg-0002.fix", "https://github.com/alpibrusl/cancho-tools/issues/84", "alpibrusl/cancho");
+    borrow a as &ab in {
+        test.assert(bytes.equal(buffer.bytes(ab), "# the compiler refuses a match\n\nIt fails at the match.\n\n## What the tool saw\n\n[CHANGE_ERROR]\ttests-failed\tcancho.toml\tno\n\n---\n\nCompany `co`, change `chg-0002`, step `chg-0002.fix`, request https://github.com/alpibrusl/cancho-tools/issues/84.\nThe repository the change's model says is at fault: alpibrusl/cancho.\n\nDrafted by Forge from a model's claim; a person read it before it was opened.\n"));
+    }
+    buffer.drop(heap, a);
+    let b = company_blocked.issue_text(heap, md(), "co", "s", "", "alpibrusl/cancho");
+    borrow b as &bb in {
+        test.assert(has(buffer.bytes(bb), "Company `co`, change `s`, step `s`.\n"));
+    }
+    buffer.drop(heap, b);
+    let c = company_blocked.issue_text(heap, "not a claim", "co", "s", "", "alpibrusl/cancho");
+    borrow c as &cb in {
+        test.assert_eq(len(buffer.bytes(cb)), 0);
+    }
+    buffer.drop(heap, c);
+    return 0;
+}
+
+// ---- the URL of an opened issue
+
+fn test_an_issue_url_names_the_claims_repository_and_a_number() -> [] int {
+    let r = "alpibrusl/cancho";
+    test.assert(company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/916", r));
+    test.assert(company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/1", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/cancho-tools/issues/916", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/canch/issues/916", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/cancho/pull/916", r));
+    test.assert(!company_blocked.url_ok("http://github.com/alpibrusl/cancho/issues/916", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/0916", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/916#x", r));
+    test.assert(!company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/1234567890123", r));
+    test.assert(company_blocked.url_ok("https://github.com/alpibrusl/cancho/issues/123456789012", r));
+    test.assert(!company_blocked.url_ok("https://github.com//issues/1", ""));
+    test.assert(!company_blocked.url_ok("", r));
+    return 0;
+}
+
+// ---- the records and their replay
+
+fn test_a_taken_claim_holds_the_step_on_the_sibling[&h](heap: &!h Heap) -> [heap] int {
+    let j = claimed(heap);
+    borrow j as &jb in {
+        let (rule, held, doc) = replayed(heap, buffer.bytes(jb));
+        test.assert_eq(rule, 0);
+        test.assert_eq(held, 6);
+        test.assert(bytes.equal(company_state.held_name(held), "blocked-on-sibling"));
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_blocked_record_missing_a_field_is_event_malformed[&h](heap: &!h Heap) -> [heap] int {
+    let bad = "{\"v\":1,\"seq\":1,\"kind\":\"company.step.blocked\",\"task\":\"s\",\"sibling\":\"cancho\",\"issue\":\"steps/s/ev/issue.md\",\"sha256\":\"x\",\"title\":\"t\"}\n";
+    let (rule, held, doc) = replayed(heap, bad);
+    test.assert(rule != 0);
+    buffer.drop(heap, doc);
+    let bad2 = "{\"v\":1,\"seq\":1,\"kind\":\"company.step.claim_refused\",\"task\":\"s\",\"sibling\":\"cancho\"}\n";
+    let (rule2, held2, doc2) = replayed(heap, bad2);
+    test.assert(rule2 != 0);
+    buffer.drop(heap, doc2);
+    let good = company_blocked.refused_record(heap, 1, "s", "cancho", "blocked-limit");
+    borrow good as &gb in {
+        let (rule3, held3, doc3) = replayed(heap, buffer.bytes(gb));
+        test.assert_eq(rule3, 0);
+        test.assert_eq(held3, 0);
+        buffer.drop(heap, doc3);
+    }
+    buffer.drop(heap, good);
+    return 0;
+}
+
+fn test_rejecting_the_issue_lifts_the_hold_and_approving_it_does_not[&h](heap: &!h Heap) -> [heap] int {
+    let r = add(heap, claimed(heap), company_state.gate_decided(heap, 4, "issue:s", "rejected", "ana", "the claim is wrong"));
+    borrow r as &rb in {
+        let (rule, held, doc) = replayed(heap, buffer.bytes(rb));
+        test.assert_eq(rule, 0);
+        test.assert_eq(held, 0);
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, r);
+    let a = add(heap, claimed(heap), company_state.gate_decided(heap, 4, "issue:s", "approved", "ana", "https://github.com/alpibrusl/cancho/issues/916"));
+    borrow a as &ab in {
+        let (rule, held, doc) = replayed(heap, buffer.bytes(ab));
+        test.assert_eq(held, 6);
+        buffer.drop(heap, doc);
+    }
+    let a2 = add(heap, a, company_state.gate_decided(heap, 5, "retry:s", "approved", "ana", "the compiler is fixed"));
+    borrow a2 as &ab in {
+        let (rule, held, doc) = replayed(heap, buffer.bytes(ab));
+        test.assert_eq(held, 0);
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, a2);
+    return 0;
+}
+
+// ---- what the journal says of a claim
+
+fn test_a_claim_waits_then_is_decided_then_is_over_when_the_step_goes_on[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(state_of(heap, "", "s", "", ""), 0);
+    let j = claimed(heap);
+    borrow j as &jb in {
+        test.assert_eq(state_of(heap, buffer.bytes(jb), "s", "alpibrusl/cancho", ""), 1);
+        test.assert_eq(state_of(heap, buffer.bytes(jb), "t", "", ""), 0);
+    }
+    let a = add(heap, j, company_state.gate_decided(heap, 4, "issue:s", "approved", "ana", "https://github.com/alpibrusl/cancho/issues/916"));
+    borrow a as &ab in {
+        test.assert_eq(state_of(heap, buffer.bytes(ab), "s", "alpibrusl/cancho", "https://github.com/alpibrusl/cancho/issues/916"), 2);
+    }
+    let b = add(heap, a, company_state.gate_decided(heap, 5, "retry:s", "approved", "ana", "fixed"));
+    let c = add(heap, b, company_state.admitted(heap, 6, "s", "change-2"));
+    borrow c as &cb in {
+        test.assert_eq(state_of(heap, buffer.bytes(cb), "s", "alpibrusl/cancho", "https://github.com/alpibrusl/cancho/issues/916"), 0);
+    }
+    buffer.drop(heap, c);
+    let r = add(heap, claimed(heap), company_state.gate_decided(heap, 4, "issue:s", "rejected", "ana", "no"));
+    borrow r as &rb in {
+        test.assert_eq(state_of(heap, buffer.bytes(rb), "s", "alpibrusl/cancho", ""), 3);
+    }
+    buffer.drop(heap, r);
+    return 0;
+}
+
+fn test_claims_are_counted_per_change_over_its_steps[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 512), company_blocked.blocked_record(heap, 1, "chg-0001.fix", "cancho", "alpibrusl/cancho", "i", sha(), "t"));
+    j = add(heap, j, company_blocked.blocked_record(heap, 2, "chg-0001.fixx", "cancho", "alpibrusl/cancho", "i", sha(), "t"));
+    j = add(heap, j, company_blocked.blocked_record(heap, 3, "chg-00011.fix", "cancho", "alpibrusl/cancho", "i", sha(), "t"));
+    j = add(heap, j, company_blocked.refused_record(heap, 4, "chg-0001.fix", "cancho", "blocked-limit"));
+    borrow j as &jb in {
+        test.assert_eq(company_blocked.claims(heap, buffer.bytes(jb), "chg-0001"), 2);
+        test.assert_eq(company_blocked.claims(heap, buffer.bytes(jb), "chg-00011"), 1);
+        test.assert_eq(company_blocked.claims(heap, buffer.bytes(jb), "chg-0002"), 0);
+    }
+    buffer.drop(heap, j);
+    test.assert(bytes.equal(company_blocked.change_of("chg-0002.fix"), "chg-0002"));
+    test.assert(bytes.equal(company_blocked.change_of("s"), "s"));
+    return 0;
+}
+
+fn test_a_rejected_sibling_is_rejected_for_that_change_only[&h](heap: &!h Heap) -> [heap] int {
+    var j = add(heap, buffer.empty(heap, 512), company_blocked.blocked_record(heap, 1, "chg-0001.fix", "cancho", "alpibrusl/cancho", "i", sha(), "t"));
+    j = add(heap, j, company_state.gate_decided(heap, 2, "issue:chg-0001.fix", "rejected", "ana", "no"));
+    j = add(heap, j, company_blocked.blocked_record(heap, 3, "chg-0002.fix", "cancho-db", "alpibrusl/cancho-db", "i", sha(), "t"));
+    j = add(heap, j, company_state.gate_decided(heap, 4, "issue:chg-0002.fix", "approved", "ana", "https://github.com/alpibrusl/cancho-db/issues/3"));
+    borrow j as &jb in {
+        test.assert(company_blocked.rejected(heap, buffer.bytes(jb), "chg-0001", "cancho"));
+        test.assert(!company_blocked.rejected(heap, buffer.bytes(jb), "chg-0001", "cancho-db"));
+        test.assert(!company_blocked.rejected(heap, buffer.bytes(jb), "chg-0003", "cancho"));
+        test.assert(!company_blocked.rejected(heap, buffer.bytes(jb), "chg-0002", "cancho-db"));
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+// ---- waiting
+
+fn test_waiting_lists_the_issue_then_the_retry_with_its_link[&h](heap: &!h Heap) -> [heap] int {
+    let j = claimed(heap);
+    borrow j as &jb in {
+        let (rule, held, doc) = replayed(heap, buffer.bytes(jb));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "{\"id\":\"issue:s\",\"kind\":\"issue\",\"gate\":\"issue:s\",\"detail\":\"alpibrusl/cancho the compiler refuses a match\""));
+            test.assert(!has(buffer.bytes(db), "retry:s"));
+        }
+        buffer.drop(heap, doc);
+    }
+    let a = add(heap, j, company_state.gate_decided(heap, 4, "issue:s", "approved", "ana", "https://github.com/alpibrusl/cancho/issues/916"));
+    borrow a as &ab in {
+        let (rule, held, doc) = replayed(heap, buffer.bytes(ab));
+        borrow doc as &db in {
+            test.assert(has(buffer.bytes(db), "{\"id\":\"retry:s\",\"kind\":\"held\",\"gate\":\"retry:s\",\"detail\":\"blocked-on-sibling https://github.com/alpibrusl/cancho/issues/916\""));
+            test.assert(!has(buffer.bytes(db), "issue:s"));
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, a);
+    test.assert(bytes.equal(company_waiting.sentence_of("issue"), "A change says another repository is at fault; open the drafted issue there, or reject the claim."));
+    return 0;
+}

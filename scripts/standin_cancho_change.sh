@@ -2,7 +2,7 @@
 # The stand-in for Cancho Code's `cancho-build --repo DIR --change FILE --kind K --checker C --work W --agent A --provider P --model M`
 # (cancho-code docs/repo-patch.md), used by tests/conformance/repo_change.sh and tests/conformance/company_change.sh. The first line of the
 # change file says what to do. Like the real tool it works on a copy of --repo inside the work directory (base/ and tree/), writes
-# `change.patch` as `diff -ruN base tree`, prints `[CHANGE_VERDICT]` and exits 0 (done), 1 (stuck), 2 (usage) or 4 (provider error).
+# `change.patch` as `diff -ruN base tree`, prints `[CHANGE_VERDICT]` and exits 0 (done), 1 (stuck), 2 (usage), 4 (provider error) or 5 (blocked).
 # It is a test oracle's fixture, not product logic: nothing Forge decides is written in it. It is copied to `cancho-build` in a tools directory.
 repo= change= work= kind=
 prev=
@@ -50,6 +50,15 @@ case "$mode" in
   nopatch)   prepare; printf '[CHANGE_VERDICT]\tdone\n'; exit 0 ;;
   linkpatch) prepare; ln -s /etc/hostname "$work/change.patch"; printf '[CHANGE_VERDICT]\tdone\n'; exit 0 ;;
   stuck)     prepare; printf '[CHANGE_VERDICT]\tstuck\n'; exit 1 ;;
+  blocked)   # a claim that the sibling named by the second word is at fault (cancho-code docs/repo-patch.md, "Blocked on another repository"):
+             # blocked.md as the real tool writes it, verdict blocked, exit 5 (tests/conformance/company_blocked.sh)
+             prepare; usage 400
+             printf 'sibling: %s\ntitle: the compiler refuses a match\nattempt: 2\n\nEvery attempt fails at the match.\n\n## What the tool saw\n\n[CHANGE_ERROR]\ttests-failed\tcancho.toml\tno\n' "$arg" > "$work/blocked.md"
+             printf '[CHANGE_BLOCKED]\t%s/blocked.md\n[CHANGE_VERDICT]\tblocked\n' "$work"; exit 5 ;;
+  blockedbad) prepare; printf 'sibling: cancho\nno title\n' > "$work/blocked.md"; printf '[CHANGE_VERDICT]\tblocked\n'; exit 5 ;;
+  blockedbig) # a blocked.md over 16 KiB: the worker gives no evidence
+             prepare; { printf 'sibling: cancho\ntitle: t\nattempt: 2\n\n## What the tool saw\n'; i=0; while [ $i -lt 400 ]; do printf '%050d\n' $i; i=$((i + 1)); done; } > "$work/blocked.md"
+             printf '[CHANGE_VERDICT]\tblocked\n'; exit 5 ;;
   stuckspend) # a build that spent tokens and then gave up: its spend is recorded all the same
              prepare; usage 700; printf '[CHANGE_VERDICT]\tstuck\n'; exit 1 ;;
   provider)  prepare; printf '[CHANGE_VERDICT]\tprovider_error\n'; exit 4 ;;

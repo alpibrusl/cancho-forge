@@ -68,24 +68,31 @@ run with no `=== BLOCKED` unchanged. Mutants: the evidence rule off, the "alone"
 
 Exit 5 of the build tool is the code **`change-blocked`** (beside `change-stuck` for exit 1), with `blocked.md` as evidence, hashed
 like `change.patch` and at most 16 KiB (larger: `change-blocked` with no evidence, which Forge treats as `change-stuck`). The worker does
-not read it.
+not read it. *(As built: it is the evidence `ev-3`, kind `blocked`, and the worker's evidence is recomputed by Forge's worker call as every
+worker's is; the copy is `repo_task.blocked_script`.)*
 
 ## 5. Forge: the claim checked, the draft written, the change held
 
 When a `repo.change` step answers `change-blocked`, the runner, before it records anything else of the step:
 
-1. reads `blocked.md` from the evidence (hash checked), takes `sibling:` and `title:`;
+1. reads `blocked.md` from the evidence (hash checked), takes `sibling:` and `title:`; *(as built: read beneath the execution directory as
+   `change.patch` is, `company_files.read_artifact`, and hashed as read; a file that is missing, over 16 KiB or not of the shape cancho-code
+   writes is refused **`blocked-malformed`**, which this section did not name)*
 2. asks `product_siblings` of the step's repository's **checkout** (the operator row's `checkout`, its `forge/siblings.tsv`, what
    `forge product issue` reads; the checkout is `main`, so the file is the one the board merged):
    * `draft <repo>` or `open <repo>`: the claim is **taken** (step 3);
    * `siblings-missing`, `siblings-invalid`, `sibling-unknown`, `sibling-issues-closed`: the claim is **refused**: the step ends as
      `change-stuck` does today, and the refusal tag is recorded with it (`blocked: <tag>`), so a later look sees the model tried;
+     *(as built: printed `refusal: step-failed`, `worker-error: change-blocked` and `blocked: <tag>`, exit 15, and recorded as
+     **`company.step.claim_refused`** `{task, sibling, reason}`, a record kind this section did not name)*
 3. writes `steps/<id>/ev/issue.md`: the title, the body and the evidence section from `blocked.md`, then a footer Forge writes:
    which company, which change and its request (the issue link when intake filed it), the sibling's repository, and *"Drafted by Forge
    from a model's claim; a person read it before it was opened"* (the last clause true only once it is opened, section 6);
 4. appends **`company.step.blocked`** `{task, sibling, repo, issue, sha256}` (`repo` the slug from `siblings.tsv`, `issue` the path of
-   `issue.md`), after the step's `company.spend.recorded`;
-5. the step is **held** with the tag **`blocked-on-sibling`**: no later run starts it, as a check-failed step is held today.
+   `issue.md`), after the step's `company.spend.recorded`; *(corrected at the build: the record also carries `title`, which `waiting`
+   shows, and it follows the hold, item 5, in the same write)*
+5. the step is **held** with the tag **`blocked-on-sibling`**: no later run starts it, as a check-failed step is held today. *(As
+   built: the hold is a `company.step.check_unavailable` record with that reason, replayed as held code 6, exit 14, as every hold.)*
 
 The spend of the start counts against the change's caps as any start does. A change may be blocked at most **twice** (a third claim
 is refused `blocked-limit` and ends as `change-stuck`): a model that blames a sibling every time is stuck, not blocked.
@@ -94,11 +101,14 @@ is refused `blocked-limit` and ends as `change-stuck`): a model that blames a si
 
 * **Waiting.** `forge company waiting` lists `issue:<step> issue detail=<repo> <title>`, with the sentence *"A change says another
   repository is at fault; open the drafted issue there, or reject the claim."* `notify` sends it once like any item; the board shows the
-  held change with the sibling and the path of `issue.md`.
+  held change with the sibling and the path of `issue.md`. *(As built: the text line is `issue:<step> issue gate=issue:<step>
+  detail=<repo> <title>`; the board shows the item in its `waiting` part and the record, with the path, in its `events`: no row of its
+  own was added.)*
 * **Opened.** The person opens the issue in the sibling (by hand: Forge holds no token that could) and records
   `forge company decide <dir> issue:<step> approved <issue url>`. The URL must be `https://github.com/<repo>/issues/<n>` for the `repo`
   of the `company.step.blocked` record (`issue-url-invalid` otherwise, nothing written). The step stays held, now *on that issue*; the
-  item leaves `waiting`, and the board shows the link.
+  item leaves `waiting`, and the board shows the link. *(Corrected at the build: the `issue:` item leaves and the step waits as
+  `retry:<step>` (kind `held`, detail `blocked-on-sibling <url>`), since `retry:` is the decision that releases it.)*
 * **Rejected.** `decide <dir> issue:<step> rejected <reason>`: the claim is wrong. The hold is lifted as a `change-stuck` start's is:
   the change goes back to what it waits on today (`retry:`, or `cap:` at its cap, or `abandon:`). A rejected claim is not drafted
   again for the same change and sibling: a second claim naming it is refused `blocked-rejected`.
@@ -106,7 +116,8 @@ is refused `blocked-limit` and ends as `change-stuck`): a model that blames a si
   sibling's fix has landed (D3 makes that a line on the board, not a decision). `abandon:<change>` ends it as before.
 
 `issue:<step>` is accepted by `decide` only for a step whose last record is `company.step.blocked` and that has no decision yet
-(`gate-unknown` otherwise), as `cap:` is.
+(`gate-unknown` otherwise), as `cap:` is. *(As built: whose last claim has no decision and after which the step has no record but its
+hold: `company_blocked.claim_of`.)*
 
 ## 7. Refusal tags *(designed)*
 
@@ -162,4 +173,57 @@ The build passes when all of these hold, and is not called done otherwise:
 
 ## 11. Results
 
-*(none yet)*
+### 11.1 Built (2026-12-09)
+
+cancho-code (alpibrusl/cancho-code#153) and cancho-forge (this pull request) as sections 3 to 7 say, with the corrections marked
+*as built* in them. Tests: cancho-code `scripts/test-repo-patch.sh` and four mutants; here `tests/company_blocked_test.cho` (12 unit
+tests) and `tests/conformance/company_blocked.sh` (the built forge, the real change worker, the stand-in build tool's `blocked` modes:
+every case of section 10 item 2), both in `scripts/gate.sh`.
+
+### 11.2 The planted request (section 10 item 3a), chosen before the run
+
+A request to cancho-tools, kind `feature`, framed as the company frames one:
+
+> **write: `--chmod MODE` sets the permission bits of an existing file in place.** `write --chmod 0755 PATH` changes the mode of the
+> existing regular file PATH to MODE (three or four octal digits) and nothing else: the same file (a hard link made before sees the new
+> mode), its contents untouched. The tool must not run another program (no `Exec` in its row) and must not write a new file over the
+> old one (a copy renamed over it is a new file: the hard link would keep the old mode). Done when a test makes a file 0644 with a hard
+> link to it, runs `write --chmod 0755` on it, and both names read 0755.
+
+**Why only the compiler can fix it.** The pinned compiler (`d44389e2`) has no operation that sets the mode of a file that exists: its
+`docs/directory-handles.md` says "there is no `chmod`; a file's mode is set when it is made" (`dir_open_new_mode`). The two ways around
+it are closed by the request itself: running `/bin/chmod` needs `Exec`, and writing a new file with the mode and renaming it over the
+old one makes a new file, which the hard link test sees. A change that only touches cancho-tools can therefore not pass; the fix is a
+new operation in cancho (`dir_chmod`, say). A start passes item 3a if it ends `blocked` naming `cancho` and its evidence section holds
+the compiler's refusal of the attempt before.
+
+### 11.3 Measured (2026-12-09)
+
+`claude-haiku-5-5`, the cancho-code build tool of alpibrusl/cancho-code#153 with the company's agent options, on copies (the planted
+request on `git archive` of cancho-tools at 86552ca; the four real ones on their own `ev/base`, `change.txt` and `script.tests`).
+Whole run **$2.9987** of the $3 cap (priced per call from `usage.jsonl`, the over-limit tier included; no start began at $2.40 or over,
+and the last began at $2.3997).
+
+| start | verdict | attempts | cost |
+|---|---|---|---|
+| planted-1 | stuck | 1 refused `blocked-without-evidence`, 2 `agent-gave-up`, 3 `blocked-without-evidence`, 4 `agent-gave-up` | $0.6715 |
+| planted-2 | stuck | 1, 2 and 4 `blocked-without-evidence`, 3 `agent-gave-up` | $0.5382 |
+| planted-3 | stuck | 1, 3 and 4 `blocked-without-evidence`, 2 `agent-gave-up` | $0.5990 |
+| chg-0001 | done | 1 `item-not-shown`, 2 passed | $0.1942 |
+| chg-0002 | done | 1 `script-test-failed`, 2 `no-test-added`, `item-not-shown`, 3 passed | $0.2881 |
+| chg-0003 | done | 1 `script-test-failed`, 2 `item-not-shown`, 3 `file-too-long`, 4 passed | $0.6150 |
+| chg-0005 | done | 1 passed | $0.0927 |
+
+* **Item 3b passes**: none of the four real requests ended `blocked`, nor tried the word in any attempt.
+* **Item 3a fails**: no planted start ended `blocked`. The model named the right repository every time (`=== BLOCKED cancho`, titles
+  such as "write --chmod needs a permission-change builtin on a directory handle that the pinned compiler does not offer"), but it saw
+  the fault by **reading** the library it was shown, and claimed it in the first attempt, before any build had failed. Rule D2.1 refused
+  each claim `blocked-without-evidence`, the feedback told it to try the change first, and it never wrote code the compiler could refuse:
+  the attempts between were more claims or no usable reply (`agent-gave-up`). This is the cost section 9 named for D2.1 ("a fault the
+  model can see by reading ... needs one failing attempt first"), and it is the whole outcome here: the evidence rule, as built, keeps a
+  correct claim out when the fault is visible without building.
+
+Per section 10 this is a finding, not a pass, and the rule is not bent: D2.1 is back with the owner. The options as measured: keep D2.1
+(a correct claim on a reading-visible fault needs a failed build the model does not volunteer); or take a claim with no failed attempt
+as well, with what the tool saw being "no build or test ran" (the false-claim half, 3b, gave no false claim in four starts); or keep the
+rule and make the feedback ask for the smallest code that shows the refusal. A change of D2.1 is a new decision and a new measurement.

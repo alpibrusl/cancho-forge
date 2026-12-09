@@ -4,6 +4,7 @@ module forge.company_waiting;
 import std.buffer;
 import std.bytes;
 import std.json;
+import forge.company_blocked;
 import forge.company_budget;
 import forge.company_change;
 import forge.company_graph;
@@ -12,7 +13,7 @@ import forge.company_run;
 import forge.company_state;
 
 // What a person is waited on (docs/notify.md section 2), derived from a replayed journal and the manifest. Pure: no row beyond `heap`. Each item
-// has a stable id (`admit:<change>`, `gate:<name>`, `retry:<step>`, `publish:<step>`, `pr:<step>`, `cap:<change>`, `budget:lifetime`), so a notifier can tell a
+// has a stable id (`admit:<change>`, `gate:<name>`, `retry:<step>`, `publish:<step>`, `pr:<step>`, `cap:<change>`, `issue:<step>`, `budget:lifetime`), so a notifier can tell a
 // new item from one it has seen. `forge company waiting` prints them (src/company_waiting_cmd.cho) and `forge company notify` sends them.
 //
 // The document, one object and a newline:
@@ -38,6 +39,9 @@ pub fn sentence_of[&k](kind: &k [byte]) -> [] &static [byte] {
     }
     if bytes.equal(kind, "cap") {
         return "A change is held by its own cap; abandon it or allow it one more start.";
+    }
+    if bytes.equal(kind, "issue") {
+        return "A change says another repository is at fault; open the drafted issue there, or reject the claim.";
     }
     if bytes.equal(kind, "budget") {
         return "The budget is spent; no model step will start.";
@@ -325,18 +329,55 @@ pub fn items_json[&h, &m, &s, &j, &f](heap: &!h Heap, m: &m company_manifest.Man
         }
         i = i + 1;
     }
-    // steps held by their check
+    // steps held by their check; a step held on a claim (docs/blocked-on-sibling.md section 6) waits on `issue:<step>` until that is decided,
+    // then on `retry:<step>` with the opened issue as its detail
     i = 0;
     while i < n {
         let held = company_state.held_by_check(s, i);
         if held != 0 && company_state.accepted_at(s, i) == false {
             let step = company_manifest.step_id(m, company_manifest.step_at(m, i));
-            let gate = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 48), company_state.retry_prefix()), step);
             let cid = change_of(m, i);
+            var claim = 0;
+            var detail = buffer.append(heap, buffer.empty(heap, 64), company_state.held_name(held));
+            if held == 6 {
+                let (state, sibling, repo, title, url) = company_blocked.claim_of(heap, journal, step);
+                claim = state;
+                buffer.drop(heap, detail);
+                detail = buffer.empty(heap, 128);
+                if state == 1 {
+                    borrow repo as &rb in {
+                        detail = buffer.push(heap, buffer.append(heap, detail, buffer.bytes(rb)), byte_of(32));
+                    }
+                    borrow title as &tb in {
+                        detail = buffer.append(heap, detail, buffer.bytes(tb));
+                    }
+                } else {
+                    detail = buffer.append(heap, detail, company_state.held_name(held));
+                    borrow url as &ub in {
+                        if len(buffer.bytes(ub)) > 0 {
+                            detail = buffer.append(heap, buffer.push(heap, detail, byte_of(32)), buffer.bytes(ub));
+                        }
+                    }
+                }
+                buffer.drop(heap, sibling);
+                buffer.drop(heap, repo);
+                buffer.drop(heap, title);
+                buffer.drop(heap, url);
+            }
+            var prefix = company_state.retry_prefix();
+            var kind = "held";
+            if claim == 1 {
+                prefix = company_blocked.issue_prefix();
+                kind = "issue";
+            }
+            let gate = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 48), prefix), step);
             borrow gate as &gb in {
-                w = put_item(heap, w, "retry:", step, "held", buffer.bytes(gb), company_state.held_name(held), cid, company_state.change_field(s, cid, 2));
+                borrow detail as &db in {
+                    w = put_item(heap, w, prefix, step, kind, buffer.bytes(gb), buffer.bytes(db), cid, company_state.change_field(s, cid, 2));
+                }
             }
             buffer.drop(heap, gate);
+            buffer.drop(heap, detail);
         }
         i = i + 1;
     }

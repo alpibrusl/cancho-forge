@@ -533,13 +533,20 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `patch-missing` | the build said done and left no `change.patch` that is a regular file (a link included); holds the step | 14 | `nopatch`, `linkpatch` |
 | `change-refused` | what a later run prints for a step held by a repository or patch refusal (the specific tag was printed when it happened); `retry:<id>` frees it | 14 | later run of `outside` |
 | `change-stuck` | the build tool gave up (exit 1): `worker-error:` of a `step-failed`, nothing held | 15 | `stuck` |
+| `change-blocked` | the build tool ended `blocked` (exit 5): it says a fault in another repository stops the change, `blocked.md` its evidence (at most 16 KiB); Forge takes or refuses the claim ([blocked-on-sibling.md](blocked-on-sibling.md)) | 14 or 15 | `company_blocked.sh` |
+| `blocked-on-sibling` | a claim taken: `issue.md` drafted, `company.step.check_unavailable` (this reason) and `company.step.blocked` recorded, the step held until `issue:<step>` is rejected or `retry:<step>` approved; what a later run prints for it | 14 | unit `test_a_taken_claim_holds_the_step_on_the_sibling`; `company_blocked.sh` `taken` |
+| `blocked-limit` | the change has had two claims taken: the third ends as a stuck build (`blocked:` line, `company.step.claim_refused`), nothing held | 15 | `company_blocked.sh` `limit` |
+| `blocked-rejected` | the change's claim naming that sibling was rejected at `issue:`: a new one is refused as `blocked-limit` is | 15 | unit `test_a_rejected_sibling_is_rejected_for_that_change_only`; `company_blocked.sh` `rejected` |
+| `blocked-malformed` | `blocked.md` missing (none given, or over 16 KiB), or not of its shape: refused as `blocked-limit` is | 15 | unit `test_blocked_md_not_of_its_shape_is_no_claim`; `company_blocked.sh` `bad`, `big` |
+| `siblings-missing`, `siblings-invalid`, `sibling-unknown`, `sibling-issues-closed` | also the reason a claim is refused (the checkout's `forge/siblings.tsv`, as `forge product issue` reads it): refused as `blocked-limit` is | 15 | `company_blocked.sh` `missing`, `invalid`, `unknown`, `closed` |
+| `issue-url-invalid` | `decide issue:<step> approved <url>` with a URL that is not `https://github.com/<repo>/issues/<n>` for the claim's repository; nothing written | 1 | unit `test_an_issue_url_names_the_claims_repository_and_a_number`; `company_blocked.sh` `issue` |
 | `change-provider-error` | the build tool could not reach the model provider (exit 4): `worker-error:` of a `step-failed` | 15 | `provider` |
 | `change-refused-args` | the build tool refused its arguments or the repository copy (exit 2): `worker-error:` of a `step-failed` | 15 | `usage` |
 | `change-failed` | the build tool ended with a status that is none of 0, 1, 2, 4: `worker-error:` of a `step-failed` | 15 | none (no stand-in mode ends so) |
 | `change-timeout` | the build did not finish inside the worker's deadline (four fifths of `build_timeout_ms`); its group is killed | 15 | `hang` |
 | `change-output-overflow` | the build wrote more than the 8 MiB log cap; its group is killed | 15 | none |
 | `change-not-started` | the shell for the build could not be started | 15 | none |
-| `gate-unknown` | a step's `gate` not in `human_gates`; `decide` about a gate that is neither listed nor `retry:<step id>` | 1 | unit `test_a_gate_that_is_not_a_human_gate_is_refused`; `check_company.sh` `decide: a gate the manifest does not list is gate-unknown` |
+| `gate-unknown` | a step's `gate` not in `human_gates`; `decide` about a gate that is neither listed nor `retry:<step id>`; `issue:<step id>` for a step whose last claim does not wait on it (none, already decided, or the step went on) | 1 | unit `test_a_gate_that_is_not_a_human_gate_is_refused`; `check_company.sh` `decide: a gate the manifest does not list is gate-unknown` |
 | `budget-missing` | no `budget`, or one of its five numbers absent | 1 | unit `test_a_missing_budget_or_price_table_is_refused` |
 | `price-table-missing` | `budget.price_table` absent (manifest); in the run, a table that is not there, unreadable, or does not price the manifest's model | 1 | unit `test_a_missing_budget_or_price_table_is_refused`; run.sh `no price table`, `a price table without the model` |
 | `path-invalid` | a path on the command line that is not absolute or has `..`; in `tool.run`, an input outside the execution directory | 2 (1 for an analyst input) | `check_company.sh` `check: a relative path is path-invalid`; run.sh `analyst: an input that escapes ...` |
@@ -903,7 +910,9 @@ held-out audit) and print `TOTAL a/b`. Acceptance is unchanged (`a == b`, `b > 0
 `company.step.check_unavailable` with that tag and **holds** the step (exit 14); a later run prints `change-refused` and starts nothing until
 `retry:<id>` is approved. A build that ends without a claim (`change-stuck`, `change-provider-error`, `change-refused-args`, `change-timeout`,
 `change-output-overflow`, `change-failed`, `change-not-started`) is `step-failed` with `worker-error: <code>`, exit 15, nothing held, as a
-build's. A patch the check scores below full is `check-failed` as ever (the lying worker). The worker is a task of the step's workspace
+build's. A build that ends `blocked` (`change-blocked`: the tool says a fault in another repository stops the change) is a claim Forge
+takes, holding the step on the sibling (`blocked-on-sibling`, exit 14, the `issue:<id>` gate), or refuses, ending it as `change-stuck`
+does ([blocked-on-sibling.md](blocked-on-sibling.md)). A patch the check scores below full is `check-failed` as ever (the lying worker). The worker is a task of the step's workspace
 (`steps/<id>/journal.jsonl`, task ids `change-n`) and is never retried by itself: a change spends tokens.
 
 **The checkout is written by nothing here.** `forge company publish` stays the only verb that writes a checkout and it does not take a change
