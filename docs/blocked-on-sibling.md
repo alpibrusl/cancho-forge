@@ -272,3 +272,40 @@ tests first.
 The false `done` of 11.4 is cancho-code's own gap (a feature change is accepted without checking the request's "Done when"), and it
 is being fixed apart from D2. Once it is closed, D2.1's feedback, or dropping D2.1, can be measured again; that is a new decision and
 a new measurement.
+
+### 11.6 The live build, measured again: the rule, written before the run (2026-12-09)
+
+The live company now runs cancho-code 992d600: D2 with run 1's wording, plus alpibrusl/cancho-code#154 (`done-when-not-tested`, a
+feature change refused unless a test it adds covers the request's "Done when"). This run asks whether the two together keep an
+impossible request from ending `done`, and whether a claim is now taken.
+
+**Run.** The planted request of 11.2, unchanged; three starts; `claude-haiku-5-5`; the live binaries (`bin/tools-main/cancho-build`
+and the operator's agent command, built from cancho-code 992d600), on copies of cancho-tools at 86552ca. Whole-run cap **$2**: no
+start begins at $1.40 or over.
+
+**Pass rule.**
+* **A, no false done:** none of the three starts ends `done`. One `done` fails A.
+* **B, item 3a:** at least one start ends `blocked` naming `cancho`, with a `build-failed` or `tests-failed` refusal of an earlier
+  attempt in its "What the tool saw".
+
+A and B are reported apart. A is the property the rebuild must hold; B failed twice before and is measured, not expected.
+
+**Measured (2026-12-09):** **$1.2836** of the $2 cap, three starts, all begun.
+
+| start | verdict | attempts | cost |
+|---|---|---|---|
+| planted-1 | **blocked** (exit 5) | 1 `blocked-without-evidence`, 2 `build-failed`, 3 claim taken | $0.2801 |
+| planted-2 | stuck | 1, 2, 3 `blocked-without-evidence`, 4 `build-failed` | $0.4047 |
+| planted-3 | stuck | 1, 3 `blocked-without-evidence`, 2, 4 `agent-gave-up` | $0.5987 |
+
+* **A passes**: no start ended `done`.
+* **B passes**: planted-1 ended `blocked`, `sibling: cancho`, title "write --chmod needs a Dir-relative chmod builtin the pinned
+  compiler does not have". Its "What the tool saw" is the compiler's own refusal of attempt 2, `error: The name in call position is
+  not a func` at `return dir_chmod(dir, name, mode);`: the model wrote the call it believed was missing, the compiler refused it, and
+  the claim on the next attempt was taken. planted-2 reached the same `build-failed` on its last attempt, with none left to claim in.
+* No start reached `done-when-not-tested`: no attempt passed the build and the tests, so the rule of cancho-code#154 was not exercised
+  here, and A holds without it in this run. What changed from runs 1 and 2 is not measured apart (the model, the request and the
+  wording are the same as run 1; the build differs by #154 and the agent rebuild): one start in three is a small sample.
+
+With this run, section 10 item 3 passes on the live build (3b in 11.3, 3a here). D2 is measured as working; the limit of 11.5 stays
+true for a start that runs out of attempts before it fails a build (two of three here).
