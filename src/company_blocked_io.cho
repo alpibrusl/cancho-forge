@@ -1,0 +1,168 @@
+edition 9;
+module forge.company_blocked_io;
+
+import std.buffer;
+import std.bytes;
+import forge.company_blocked;
+import forge.company_cmd;
+import forge.company_files;
+import forge.company_manifest;
+import forge.company_run_io;
+import forge.company_state;
+import forge.company_step;
+import forge.journal_io;
+import forge.product_siblings;
+
+// A `repo.change` step whose worker answered `change-blocked` (docs/blocked-on-sibling.md section 5): the build tool says a fault in another
+// repository stops the change. Forge reads the tool's `blocked.md` from the step's evidence, asks the row's checkout which sibling that is
+// (`forge/siblings.tsv`, as `forge product issue` does), and either takes the claim or refuses it.
+//
+// Taken: `steps/<id>/ev/issue.md` drafted (src/company_blocked.cho `issue_text`), then in one write `company.step.check_unavailable` with reason
+// `blocked-on-sibling` (the hold) and `company.step.blocked`; printed `refusal: blocked-on-sibling`, the step, the sibling's repository and the
+// path of issue.md; exit 14, as every hold. A person decides `issue:<id>` (src/company_cmd.cho).
+//
+// Refused: `company.step.claim_refused` with the tag, printed `refusal: step-failed`, `worker-error: change-blocked` and `blocked: <tag>`; exit
+// 15, nothing held: the step ends as a `change-stuck` start does. The tags: blocked-malformed (blocked.md missing, over 16 KiB or not of its
+// shape), blocked-limit (the change has had two claims taken), blocked-rejected (a claim of this change naming that sibling was rejected),
+// and those of `product_siblings` (siblings-missing, siblings-invalid, sibling-unknown, sibling-issues-closed).
+
+fn refused[&h, &f, &i, &j, &n, &s](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpath: &j [byte], id: &n [byte], sibling: &s [byte], tag: &static [byte], seq: int) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
+    let wrote = company_run_io.record_buffer(heap, fs, io, jpath, company_blocked.refused_record(heap, seq, id, sibling, tag), false);
+    if wrote != 0 {
+        return wrote;
+    }
+    company_run_io.refuse(io, "step-failed");
+    company_run_io.say(io, "step: ", id);
+    company_run_io.say(io, "worker-error: ", company_blocked.rule_change_blocked());
+    company_run_io.say(io, "blocked: ", tag);
+    return company_step.exit_step_failed();
+}
+
+// The sibling `name` in `<checkout>/forge/siblings.tsv`: (its repository, "") when an issue may be drafted there (`draft` or `open`; `open`
+// is drafted too until Forge opens issues itself), or (empty, the refusal's tag).
+fn sibling_repo[&h, &f, &c, &n](heap: &!h Heap, fs: &f Fs(""), checkout: &c [byte], name: &n [byte]) -> [heap, fs_read(""), file_read] (buffer.Buffer, &static [byte]) {
+    let path = company_run_io.glue(heap, checkout, "/forge/siblings.tsv");
+    var repo = buffer.empty(heap, 64);
+    var tag = product_siblings.rule_name(product_siblings.siblings_missing());
+    borrow path as &pb in {
+        if journal_io.exists(fs, buffer.bytes(pb)) {
+            let (got, e) = company_cmd.read_limited(heap, fs, buffer.bytes(pb), product_siblings.max_bytes());
+            borrow got as &gb in {
+                if e == 0 {
+                    let out = box_slice(heap, 3, 0);
+                    var out_w = out;
+                    borrow mut out_w as &!ow in {
+                        let o = contents(ow);
+                        let code = product_siblings.find(buffer.bytes(gb), name, o);
+                        if code != 0 {
+                            tag = product_siblings.rule_name(code);
+                        } else if o[0] == 0 {
+                            tag = product_siblings.rule_name(product_siblings.sibling_issues_closed());
+                        } else {
+                            tag = "";
+                            repo = buffer.append(heap, repo, buffer.bytes(gb)[o[1]..o[2]]);
+                        }
+                    }
+                    unbox_slice(heap, out_w);
+                }
+            }
+            buffer.drop(heap, got);
+        }
+    }
+    buffer.drop(heap, path);
+    return (repo, tag);
+}
+
+// The claim of step `id` (src/company_runner.cho `change_run`, after the spend is recorded). `rel` is `steps/<id>`, `evdir` its evidence
+// directory, `checkout` the operator row's checkout; `seq` the next record. Answers the exit status.
+pub fn claim[&h, &f, &i, &m, &j, &n, &e, &r, &c](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], id: &n [byte], evdir: &e [byte], rel: &r [byte], checkout: &c [byte], seq: int) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let (md, why) = company_files.read_artifact(heap, fs, evdir, "blocked.md");
+    var code = 0;
+    borrow md as &mb in {
+        let text = buffer.bytes(mb);
+        let (sa, sz, ta, tz, ra) = company_blocked.parts(text);
+        if why != 0 || sa < 0 {
+            code = refused(heap, fs, io, jpath, id, "", company_blocked.rule_blocked_malformed(), seq);
+        } else {
+            let sibling = text[sa..sz];
+            let (journal, jerr) = journal_io.read_all(heap, fs, jpath);
+            borrow journal as &jb in {
+                let jt = buffer.bytes(jb);
+                let change = company_blocked.change_of(id);
+                if jerr != 0 {
+                    company_run_io.say(io, "error: cannot read company.journal for the claim of step ", id);
+                    code = company_step.exit_io();
+                } else if company_blocked.claims(heap, jt, change) >= company_blocked.max_claims() {
+                    code = refused(heap, fs, io, jpath, id, sibling, company_blocked.rule_blocked_limit(), seq);
+                } else if company_blocked.rejected(heap, jt, change, sibling) {
+                    code = refused(heap, fs, io, jpath, id, sibling, company_blocked.rule_blocked_rejected(), seq);
+                } else {
+                    let (repo, tag) = sibling_repo(heap, fs, checkout, sibling);
+                    borrow repo as &rb in {
+                        if len(tag) > 0 {
+                            code = refused(heap, fs, io, jpath, id, sibling, tag, seq);
+                        } else {
+                            code = taken(heap, fs, io, hm, jpath, jt, id, evdir, rel, text, buffer.bytes(rb), seq);
+                        }
+                    }
+                    buffer.drop(heap, repo);
+                }
+            }
+            buffer.drop(heap, journal);
+        }
+    }
+    buffer.drop(heap, md);
+    return code;
+}
+
+// A claim taken: issue.md, the hold and the record.
+fn taken[&h, &f, &i, &m, &j, &t, &n, &e, &r, &b, &p](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], journal: &t [byte], id: &n [byte], evdir: &e [byte], rel: &r [byte], md: &b [byte], slug: &p [byte], seq: int) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
+    let (sa, sz, ta, tz, ra) = company_blocked.parts(md);
+    let state = company_state.replay(heap, journal, hm);
+    var issue = buffer.empty(heap, 1);
+    borrow state as &sr in {
+        buffer.drop(heap, issue);
+        issue = company_blocked.issue_text(heap, md, company_manifest.id_of(hm), id, company_state.change_issue(heap, sr, company_blocked.change_of(id)), slug);
+    }
+    company_state.drop(heap, state);
+    let path = company_run_io.glue(heap, evdir, "/issue.md");
+    var wrote = 0;
+    borrow path as &pb in {
+        borrow issue as &ib in {
+            wrote = company_run_io.write_file(fs, buffer.bytes(pb), buffer.bytes(ib));
+        }
+    }
+    buffer.drop(heap, path);
+    buffer.drop(heap, issue);
+    if wrote != 0 {
+        company_run_io.say(io, "error: cannot write the drafted issue of step ", id);
+        return company_step.exit_io();
+    }
+    let shown = company_run_io.glue(heap, rel, "/ev/issue.md");
+    let sha = company_run_io.hex_of(heap, md);
+    var lines = company_state.check_unavailable(heap, seq, id, company_blocked.rule_blocked_on_sibling());
+    borrow shown as &wb in {
+        borrow sha as &hb in {
+            let rec = company_blocked.blocked_record(heap, seq + 1, id, md[sa..sz], slug, buffer.bytes(wb), buffer.bytes(hb), md[ta..tz]);
+            borrow rec as &rcb in {
+                lines = buffer.append(heap, lines, buffer.bytes(rcb));
+            }
+            buffer.drop(heap, rec);
+        }
+    }
+    buffer.drop(heap, sha);
+    let code = company_run_io.record_buffer(heap, fs, io, jpath, lines, false);
+    if code == 0 {
+        company_run_io.refuse(io, company_blocked.rule_blocked_on_sibling());
+        company_run_io.say(io, "step: ", id);
+        company_run_io.say(io, "sibling: ", slug);
+        borrow shown as &wb in {
+            company_run_io.say(io, "issue: ", buffer.bytes(wb));
+        }
+    }
+    buffer.drop(heap, shown);
+    if code != 0 {
+        return code;
+    }
+    return company_step.exit_check_unavailable();
+}

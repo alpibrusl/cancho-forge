@@ -1,0 +1,378 @@
+edition 9;
+module forge.company_blocked;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.event;
+
+// A change blocked on a sibling (docs/blocked-on-sibling.md): what a build tool's claim is, the issue Forge drafts from it, the two
+// records it writes, and what the company journal says of a step's claim. Pure: text in, text or numbers out, `[heap]` at most.
+//
+// `blocked.md`, written by the build tool (cancho-code docs/repo-patch.md, "Blocked on another repository"):
+//   sibling: <name>          1 to 64 bytes of a-z 0-9 - _ .
+//   title: <title>           1 to 200 bytes, no control byte
+//   attempt: <n>             a number
+//                            an empty line
+//   <body>                   the model's words, then the line `## What the tool saw` and the tool's evidence: the rest of the file
+// At most 16 KiB. Anything else is not a claim Forge reads (`blocked-malformed`).
+//
+// The records (company journal):
+//   company.step.blocked         sibling, repo, issue, sha256, title   a claim taken: `issue` the path of the drafted issue.md under the
+//                                                                      company directory, `sha256` of blocked.md, `title` its title (untrusted)
+//   company.step.claim_refused   sibling, reason                       a claim refused, `reason` its tag
+// Each is preceded, for a taken claim, by `company.step.check_unavailable` with reason `blocked-on-sibling`: that record is the hold.
+
+pub fn kind_blocked() -> [] &static [byte] {
+    return "company.step.blocked";
+}
+
+pub fn kind_claim_refused() -> [] &static [byte] {
+    return "company.step.claim_refused";
+}
+
+// The gate a person decides a drafted issue on: `issue:<step id>`.
+pub fn issue_prefix() -> [] &static [byte] {
+    return "issue:";
+}
+
+// The worker's code of a build tool that ended `blocked`.
+pub fn rule_change_blocked() -> [] &static [byte] {
+    return "change-blocked";
+}
+
+// A claim taken: the step is held on the sibling.
+pub fn rule_blocked_on_sibling() -> [] &static [byte] {
+    return "blocked-on-sibling";
+}
+
+// A third claim of one change.
+pub fn rule_blocked_limit() -> [] &static [byte] {
+    return "blocked-limit";
+}
+
+// A claim naming a sibling a person rejected a claim on before, for the same change.
+pub fn rule_blocked_rejected() -> [] &static [byte] {
+    return "blocked-rejected";
+}
+
+// blocked.md missing, larger than 16 KiB, or not of its shape.
+pub fn rule_blocked_malformed() -> [] &static [byte] {
+    return "blocked-malformed";
+}
+
+// `decide issue:<step> approved <url>` with a URL that is not an issue of the record's repository.
+pub fn rule_issue_url_invalid() -> [] &static [byte] {
+    return "issue-url-invalid";
+}
+
+pub fn max_claims() -> [] int {
+    return 2;
+}
+
+pub fn max_bytes() -> [] int {
+    return 16384;
+}
+
+fn line_end[&t](t: &t [byte], i: int) -> [] int {
+    var e = i;
+    while e < len(t) && int_of(t[e]) != 10 {
+        e = e + 1;
+    }
+    return e;
+}
+
+fn starts[&t](t: &t [byte], i: int, word: &static [byte]) -> [] bool {
+    return i + len(word) <= len(t) && bytes.equal(t[i..i + len(word)], word);
+}
+
+fn name_byte(c: int) -> [] bool {
+    return c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95 || c == 46;
+}
+
+// The parts of blocked.md: where the sibling's name, the title and the rest (body and evidence) are, as (name start, name end, title start,
+// title end, rest start); every one -1 when the text is not of the shape above.
+pub fn parts[&t](md: &t [byte]) -> [] (int, int, int, int, int) {
+    let no = (0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1);
+    if len(md) > max_bytes() || !starts(md, 0, "sibling: ") {
+        return no;
+    }
+    let e1 = line_end(md, 0);
+    let sa = 9;
+    if e1 - sa < 1 || e1 - sa > 64 || e1 >= len(md) {
+        return no;
+    }
+    var k = sa;
+    while k < e1 {
+        if !name_byte(int_of(md[k])) {
+            return no;
+        }
+        k = k + 1;
+    }
+    let t0 = e1 + 1;
+    if !starts(md, t0, "title: ") {
+        return no;
+    }
+    let e2 = line_end(md, t0);
+    let ta = t0 + 7;
+    if e2 - ta < 1 || e2 - ta > 200 || e2 >= len(md) {
+        return no;
+    }
+    k = ta;
+    while k < e2 {
+        if int_of(md[k]) < 32 || int_of(md[k]) == 127 {
+            return no;
+        }
+        k = k + 1;
+    }
+    let a0 = e2 + 1;
+    if !starts(md, a0, "attempt: ") {
+        return no;
+    }
+    let e3 = line_end(md, a0);
+    if e3 - (a0 + 9) < 1 || e3 - (a0 + 9) > 4 || e3 + 1 >= len(md) || int_of(md[e3 + 1]) != 10 {
+        return no;
+    }
+    k = a0 + 9;
+    while k < e3 {
+        if int_of(md[k]) < 48 || int_of(md[k]) > 57 {
+            return no;
+        }
+        k = k + 1;
+    }
+    let ra = e3 + 2;
+    if bytes.find(md[ra..len(md)], "## What the tool saw\n") < 0 {
+        return no;
+    }
+    return (sa, e1, ta, e2, ra);
+}
+
+// The change a step belongs to: its id up to the first `.` (`chg-0002.fix` -> `chg-0002`); a step of the manifest's own, its id.
+pub fn change_of[&s](step: &s [byte]) -> [] &s [byte] {
+    var k = 0;
+    while k < len(step) && int_of(step[k]) != 46 {
+        k = k + 1;
+    }
+    return step[0..k];
+}
+
+fn belongs[&t, &c](task: &t [byte], change: &c [byte]) -> [] bool {
+    return bytes.equal(task, change) || len(task) > len(change) && bytes.equal(task[0..len(change)], change) && int_of(task[len(change)]) == 46;
+}
+
+// issue.md: the claim's title and its words and evidence as blocked.md has them, then a footer Forge writes. `request` is the change's
+// request (the issue intake filed it from, or empty).
+pub fn issue_text[&h, &t, &c, &s, &r, &p](heap: &!h Heap, md: &t [byte], company: &c [byte], step: &s [byte], request: &r [byte], slug: &p [byte]) -> [heap] buffer.Buffer {
+    let (sa, sz, ta, tz, ra) = parts(md);
+    var b = buffer.empty(heap, len(md) + 512);
+    if sa < 0 {
+        return b;
+    }
+    b = buffer.append(heap, buffer.append(heap, b, "# "), md[ta..tz]);
+    b = buffer.append(heap, buffer.append(heap, b, "\n\n"), md[ra..len(md)]);
+    if int_of(md[len(md) - 1]) != 10 {
+        b = buffer.push(heap, b, byte_of(10));
+    }
+    b = buffer.append(heap, buffer.append(heap, b, "\n---\n\nCompany `"), company);
+    b = buffer.append(heap, buffer.append(heap, b, "`, change `"), change_of(step));
+    b = buffer.append(heap, buffer.append(heap, b, "`, step `"), step);
+    b = buffer.append(heap, b, "`");
+    if len(request) > 0 {
+        b = buffer.append(heap, buffer.append(heap, b, ", request "), request);
+    }
+    b = buffer.append(heap, buffer.append(heap, b, ".\nThe repository the change's model says is at fault: "), slug);
+    return buffer.append(heap, b, ".\n\nDrafted by Forge from a model's claim; a person read it before it was opened.\n");
+}
+
+fn opened[&h, &k, &t](heap: &!h Heap, seq: int, kind: &k [byte], step: &t [byte]) -> [heap] json.Writer {
+    var w = json.writer(heap, 256);
+    w = json.begin_object(heap, w);
+    w = json.put_int(heap, json.put_key(heap, w, "v"), event.schema_version());
+    w = json.put_int(heap, json.put_key(heap, w, "seq"), seq);
+    w = json.put_string(heap, json.put_key(heap, w, "kind"), kind);
+    return json.put_string(heap, json.put_key(heap, w, "task"), step);
+}
+
+fn closed[&h](heap: &!h Heap, w: json.Writer) -> [heap] buffer.Buffer {
+    return buffer.push(heap, json.finish(json.end_object(heap, w)), byte_of(10));
+}
+
+pub fn blocked_record[&h, &s, &n, &r, &i, &d, &t](heap: &!h Heap, seq: int, step: &s [byte], sibling: &n [byte], repo: &r [byte], issue: &i [byte], sha: &d [byte], title: &t [byte]) -> [heap] buffer.Buffer {
+    var w = opened(heap, seq, kind_blocked(), step);
+    w = json.put_string(heap, json.put_key(heap, w, "sibling"), sibling);
+    w = json.put_string(heap, json.put_key(heap, w, "repo"), repo);
+    w = json.put_string(heap, json.put_key(heap, w, "issue"), issue);
+    w = json.put_string(heap, json.put_key(heap, w, "sha256"), sha);
+    w = json.put_string(heap, json.put_key(heap, w, "title"), title);
+    return closed(heap, w);
+}
+
+pub fn refused_record[&h, &s, &n](heap: &!h Heap, seq: int, step: &s [byte], sibling: &n [byte], reason: &static [byte]) -> [heap] buffer.Buffer {
+    var w = opened(heap, seq, kind_claim_refused(), step);
+    w = json.put_string(heap, json.put_key(heap, w, "sibling"), sibling);
+    w = json.put_string(heap, json.put_key(heap, w, "reason"), reason);
+    return closed(heap, w);
+}
+
+// Is `url` an issue of `slug`: `https://github.com/<slug>/issues/<n>`, n 1 to 12 digits not starting with 0, nothing after?
+pub fn url_ok[&u, &s](url: &u [byte], slug: &s [byte]) -> [] bool {
+    let head = "https://github.com/";
+    let mid = "/issues/";
+    let a = len(head) + len(slug) + len(mid);
+    if len(slug) == 0 || len(url) <= a || len(url) - a > 12 || !bytes.equal(url[0..len(head)], head) {
+        return false;
+    }
+    if !bytes.equal(url[len(head)..len(head) + len(slug)], slug) || !bytes.equal(url[len(head) + len(slug)..a], mid) || int_of(url[a]) == 48 {
+        return false;
+    }
+    var k = a;
+    while k < len(url) {
+        if int_of(url[k]) < 48 || int_of(url[k]) > 57 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+fn text[&h, &l, &t](heap: &!h Heap, line: &l [byte], tp: &t [int], key: &static [byte]) -> [heap] buffer.Buffer {
+    let n = json.get(line, tp, 0, key);
+    if n >= 0 && json.is_string(tp, n) && json.string_plain(tp, n) {
+        return buffer.append(heap, buffer.empty(heap, 64), json.string_view(line, tp, n));
+    }
+    return buffer.empty(heap, 1);
+}
+
+fn is_gate[&l, &t, &s](line: &l [byte], tp: &t [int], step: &s [byte]) -> [] bool {
+    let g = json.get(line, tp, 0, "gate");
+    if g < 0 || !json.is_string(tp, g) || !json.string_plain(tp, g) {
+        return false;
+    }
+    let v = json.string_view(line, tp, g);
+    return len(v) == len(issue_prefix()) + len(step) && bytes.equal(v[0..len(issue_prefix())], issue_prefix()) && bytes.equal(v[len(issue_prefix())..len(v)], step);
+}
+
+// The last claim of `step` in `journal` (a company journal's lines; one that does not parse is passed over, as replay has judged them):
+// (state, sibling, repo, title, url). State 0 none (no claim, or the step went on after it: admitted again, accepted, refused anew), 1 waiting
+// on its `issue:` gate, 2 approved (`url` the decision's reason, the issue's URL), 3 rejected.
+pub fn claim_of[&h, &j, &s](heap: &!h Heap, journal: &j [byte], step: &s [byte]) -> [heap] (int, buffer.Buffer, buffer.Buffer, buffer.Buffer, buffer.Buffer) {
+    var state = 0;
+    var sibling = buffer.empty(heap, 1);
+    var repo = buffer.empty(heap, 1);
+    var title = buffer.empty(heap, 1);
+    var url = buffer.empty(heap, 1);
+    var pos = 0;
+    while pos < len(journal) {
+        let e = line_end(journal, pos);
+        let line = journal[pos..e];
+        if bytes.find(line, step) >= 0 {
+            let tape = box_slice(heap, json.tape_len(line), 0);
+            borrow mut tape as &!tw in {
+                let tp = contents(tw);
+                if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+                    let kn = json.get(line, tp, 0, "kind");
+                    let tn = json.get(line, tp, 0, "task");
+                    if json.is_string(tp, kn) && json.is_string(tp, tn) {
+                        let kind = json.string_view(line, tp, kn);
+                        let task = json.string_view(line, tp, tn);
+                        if bytes.equal(kind, kind_blocked()) && bytes.equal(task, step) {
+                            buffer.drop(heap, sibling);
+                            buffer.drop(heap, repo);
+                            buffer.drop(heap, title);
+                            buffer.drop(heap, url);
+                            state = 1;
+                            sibling = text(heap, line, tp, "sibling");
+                            repo = text(heap, line, tp, "repo");
+                            title = text(heap, line, tp, "title");
+                            url = buffer.empty(heap, 1);
+                        } else if bytes.equal(kind, "company.gate.decided") && state == 1 && is_gate(line, tp, step) {
+                            let v = json.get(line, tp, 0, "verdict");
+                            if v >= 0 && json.is_string(tp, v) && json.string_equals(line, tp, v, "approved") {
+                                state = 2;
+                                buffer.drop(heap, url);
+                                url = text(heap, line, tp, "reason");
+                            } else if v >= 0 && json.is_string(tp, v) && json.string_equals(line, tp, v, "rejected") {
+                                state = 3;
+                            }
+                        } else if bytes.equal(task, step) && starts(kind, 0, "company.step.") && !bytes.equal(kind, "company.step.check_unavailable") {
+                            state = 0;
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        pos = e + 1;
+    }
+    return (state, sibling, repo, title, url);
+}
+
+// Does step `step`'s last claim in `journal` wait on its gate and name `name`?
+fn names[&h, &j, &s, &n](heap: &!h Heap, journal: &j [byte], step: &s [byte], name: &n [byte]) -> [heap] bool {
+    let (state, sibling, repo, title, url) = claim_of(heap, journal, step);
+    var same = false;
+    borrow sibling as &gb in {
+        same = state == 1 && bytes.equal(buffer.bytes(gb), name);
+    }
+    buffer.drop(heap, sibling);
+    buffer.drop(heap, repo);
+    buffer.drop(heap, title);
+    buffer.drop(heap, url);
+    return same;
+}
+
+// How many claims of change `change` were taken (`company.step.blocked` records of its steps).
+pub fn claims[&h, &j, &c](heap: &!h Heap, journal: &j [byte], change: &c [byte]) -> [heap] int {
+    var n = 0;
+    var pos = 0;
+    while pos < len(journal) {
+        let e = line_end(journal, pos);
+        let line = journal[pos..e];
+        if bytes.find(line, kind_blocked()) >= 0 {
+            let tape = box_slice(heap, json.tape_len(line), 0);
+            borrow mut tape as &!tw in {
+                let tp = contents(tw);
+                if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+                    let kn = json.get(line, tp, 0, "kind");
+                    let tn = json.get(line, tp, 0, "task");
+                    if json.is_string(tp, kn) && json.is_string(tp, tn) && json.string_equals(line, tp, kn, kind_blocked()) && belongs(json.string_view(line, tp, tn), change) {
+                        n = n + 1;
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        pos = e + 1;
+    }
+    return n;
+}
+
+// Did a person reject a claim of change `change` that named `sibling` (`issue:<step>` rejected, the step's claim before it naming it)?
+pub fn rejected[&h, &j, &c, &n](heap: &!h Heap, journal: &j [byte], change: &c [byte], sibling: &n [byte]) -> [heap] bool {
+    var found = false;
+    var pos = 0;
+    while !found && pos < len(journal) {
+        let e = line_end(journal, pos);
+        let line = journal[pos..e];
+        if bytes.find(line, "company.gate.decided") >= 0 && bytes.find(line, issue_prefix()) >= 0 {
+            let tape = box_slice(heap, json.tape_len(line), 0);
+            borrow mut tape as &!tw in {
+                let tp = contents(tw);
+                if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+                    let g = json.get(line, tp, 0, "gate");
+                    let v = json.get(line, tp, 0, "verdict");
+                    if g >= 0 && json.is_string(tp, g) && json.string_plain(tp, g) && v >= 0 && json.is_string(tp, v) && json.string_equals(line, tp, v, "rejected") {
+                        let gate = json.string_view(line, tp, g);
+                        if len(gate) > len(issue_prefix()) && bytes.equal(gate[0..len(issue_prefix())], issue_prefix()) && belongs(gate[len(issue_prefix())..len(gate)], change) {
+                            // the claim of that step as the journal stood before this decision
+                            found = names(heap, journal[0..pos], gate[len(issue_prefix())..len(gate)], sibling);
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        pos = e + 1;
+    }
+    return found;
+}

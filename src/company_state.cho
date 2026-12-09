@@ -6,6 +6,7 @@ import std.bytes;
 import std.json;
 import std.map;
 import std.option;
+import forge.company_blocked;
 import forge.company_budget;
 import forge.company_change;
 import forge.company_graph;
@@ -31,6 +32,9 @@ import forge.task;
 //                               outcome (retried | stands | skipped) and, for `stands`, reason (docs/review-retry.md section 4)
 //   company.step.check_failed   score, total       the check ran and did not pass
 //   company.step.check_unavailable   reason        the check could not judge the step (reason: the rule tag printed)
+//   company.step.blocked, company.step.claim_refused   a change's claim on a sibling, taken or refused (src/company_blocked.cho); replay
+//                               checks their shape only. A check_unavailable record with reason `blocked-on-sibling` is the hold of a taken
+//                               one (held code 6); a rejection of `issue:<step>` lifts it, an approval does not
 //   company.gate.decided        gate, verdict (approved | rejected), user, reason
 //   company.spend.recorded      input, output, cache_write, cache_read   tokens a step used, and (since the run, task 8b)
 //                               cost_micro   what Forge derived they cost, in micro-dollars, when it recorded them
@@ -193,6 +197,16 @@ pub fn retry_step[&m, &g](m: &m company_manifest.Manifest, gate: &g [byte]) -> [
         return 0 - 1;
     }
     if bytes.equal(gate[0..len(p)], p) == false {
+        return 0 - 1;
+    }
+    return company_graph.index_of(m, gate[len(p)..len(gate)]);
+}
+
+// The step number an issue gate names (`issue:<id>`, docs/blocked-on-sibling.md section 6), or -1 for any other name. A rejection of it lifts
+// the hold of the claim (`blocked-on-sibling`); an approval does not: the step stays held on the opened issue until `retry:<id>`.
+pub fn issue_step[&m, &g](m: &m company_manifest.Manifest, gate: &g [byte]) -> [] int {
+    let p = company_blocked.issue_prefix();
+    if len(gate) <= len(p) || bytes.equal(gate[0..len(p)], p) == false {
         return 0 - 1;
     }
     return company_graph.index_of(m, gate[len(p)..len(gate)]);
@@ -1041,7 +1055,22 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                         if change_reason(json.string_view(line, tp, why)) {
                             code = 5;
                         }
+                        if json.string_equals(line, tp, why, company_blocked.rule_blocked_on_sibling()) {
+                            code = 6;
+                        }
                         set_held(held, company_graph.index_of(man, id), code);
+                    }
+                } else if bytes.equal(kind, company_blocked.kind_blocked()) || bytes.equal(kind, company_blocked.kind_claim_refused()) {
+                    // a claim taken or refused (docs/blocked-on-sibling.md): its shape only; the hold is the check_unavailable record before it
+                    let sib = json.get(line, tp, 0, "sibling");
+                    var shaped = named && json.is_string(tp, sib);
+                    if bytes.equal(kind, company_blocked.kind_blocked()) {
+                        shaped = shaped && json.string_plain(tp, json.get(line, tp, 0, "repo")) && json.string_plain(tp, json.get(line, tp, 0, "issue")) && json.string_plain(tp, json.get(line, tp, 0, "sha256")) && json.is_string(tp, json.get(line, tp, 0, "title"));
+                    } else {
+                        shaped = shaped && json.string_plain(tp, json.get(line, tp, 0, "reason"));
+                    }
+                    if shaped == false {
+                        rule = bad;
                     }
                 } else if bytes.equal(kind, kind_gate_decided()) {
                     let gate = json.get(line, tp, 0, "gate");
@@ -1062,6 +1091,7 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                     } else if json.string_equals(line, tp, verdict, "rejected") {
                         gs = map.put(heap, gs, json.string_view(line, tp, gate), 2);
                         cs = decide_change(heap, cs, json.string_view(line, tp, gate), 3);
+                        set_held(held, issue_step(man, json.string_view(line, tp, gate)), 0);
                     } else {
                         rule = bad;
                     }
@@ -1588,6 +1618,9 @@ pub fn held_name(code: int) -> [] &static [byte] {
     }
     if code == 5 {
         return "change-refused";
+    }
+    if code == 6 {
+        return "blocked-on-sibling";
     }
     return "check-unavailable";
 }

@@ -21,6 +21,7 @@
 #   repository layer    each question of src/repo_vcs.cho asked of a git and of a cancho vcs repository with the same files (tests/conformance/repo_vcs.sh)
 #   company review      `forge company run` of a repo.review step, the model reviewer's worker a stand-in (tests/conformance/company_review.sh)
 #   company retry       `forge company run` of a retry step and its publish, the build tool and the reviewer stand-ins (tests/conformance/company_retry.sh)
+#   company blocked     a change blocked on a sibling: the claim held, the issue: gate, retry:, every refusal (tests/conformance/company_blocked.sh)
 #   company change add  `forge company change add` and the `admit:` gate end to end, every tag of the verb (tests/conformance/company_change_add.sh)
 #   company intake      `forge company intake` of a file of issues end to end, every skip and refusal of the verb (tests/conformance/company_intake.sh)
 #   company tick        `forge company tick` end to end: intake of each sensed file, the shadow outcomes, run, notify, every refusal (tests/conformance/company_tick.sh)
@@ -305,6 +306,12 @@ mkdir "$scratch/company-change" || exit 1
 CANCHO="$C" sh tests/conformance/company_change.sh "$scratch/company-change" > "$scratch/company-change.out" || fail=1
 cat "$scratch/company-change.out"
 if grep -q '^FAIL ' "$scratch/company-change.out"; then fail=1; fi
+
+echo "== a change blocked on a sibling (docs/blocked-on-sibling.md: a claim taken and held, the issue: gate, retry:, the third claim, a rejection, each refusal; tests/conformance/company_blocked.sh)"
+mkdir "$scratch/company-blocked" || exit 1
+CANCHO="$C" sh tests/conformance/company_blocked.sh "$scratch/company-blocked" > "$scratch/company-blocked.out" || fail=1
+cat "$scratch/company-blocked.out"
+if grep -q '^FAIL ' "$scratch/company-blocked.out"; then fail=1; fi
 
 echo "== forge company run of a repo.review step (the change worker real, the model reviewer's worker a stand-in with no network: approve, concerns, an unparsed reply, a failed worker, a patch over the bound, no grant, no price; tests/conformance/company_review.sh)"
 mkdir "$scratch/company-review" || exit 1

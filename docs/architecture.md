@@ -922,6 +922,10 @@ ones by `tests/conformance/journal_files.cho`):
 | `patch-missing` | the build said done and left no `change.patch` that is a regular file (a link included); holds the step | `nopatch` and `linkpatch` cases of `company_change.sh` |
 | `change-refused` | what a later run prints for a step held by a repository or patch refusal (the specific tag was printed when it happened); `retry:<id>` frees it | unit `test_a_repo_or_patch_refusal_holds_the_step_as_change_refused`; `outside` case of `company_change.sh` |
 | `change-stuck` | the build tool gave up (exit 1): `worker-error:` of a `step-failed`, nothing held | `stuck` case |
+| `change-blocked` | the build tool ended `blocked` (exit 5), `blocked.md` its evidence; Forge takes the claim (`blocked-on-sibling`) or refuses it | `company_blocked.sh` |
+| `blocked-on-sibling` | a claim taken: the step held, `issue.md` drafted, `issue:<step>` waits on a person (docs/blocked-on-sibling.md) | `company_blocked.sh` `taken` |
+| `blocked-limit`, `blocked-rejected`, `blocked-malformed` | a claim refused: a third of the change, a sibling rejected before, a `blocked.md` that is missing or not of its shape; the step ends as a stuck build | `company_blocked.sh` |
+| `issue-url-invalid` | `decide issue:<step> approved` with a URL that is not an issue of the claim's repository | `company_blocked.sh` `issue` |
 | `change-provider-error` | the build tool could not reach the model provider (exit 4): `worker-error:` of a `step-failed` | `provider` case |
 | `change-refused-args` | the build tool refused its arguments or the repository copy (exit 2): `worker-error:` of a `step-failed` | `usage` case |
 | `change-failed` | the build tool ended with a status that is none of 0, 1, 2, 4: `worker-error:` of a `step-failed` | not reached by a test: the arm exists so that no status is guessed |

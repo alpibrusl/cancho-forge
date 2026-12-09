@@ -331,8 +331,21 @@ fn shell_fault(status: int, bad: &static [byte]) -> [] &static [byte] {
 
 // The evidence and the answer once the run is over: `build.log` and `report.json` always (they say what happened), `change.patch` when the
 // run left one that passed every stage. `code` empty is `succeeded`.
-fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), request_id: &r [byte], task_id: &k [byte], exec_dir: &p [byte], repo: &q [byte], kind: &b [byte], base: &t [byte], tree: &u [byte], log: &w [byte], code: &static [byte], message: &static [byte], ending: &static [byte], builder_exit: int, with_patch: bool) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
+fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), request_id: &r [byte], task_id: &k [byte], exec_dir: &p [byte], repo: &q [byte], kind: &b [byte], base: &t [byte], tree: &u [byte], log: &w [byte], code: &static [byte], message: &static [byte], ending: &static [byte], builder_exit: int, with_patch: bool, with_blocked: bool) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
     var patch_bytes = 0;
+    var blocked_bytes = 0;
+    var blocked_sha = buffer.empty(heap, 1);
+    if with_blocked {
+        let (data, why) = company_files.read_artifact(heap, fs, exec_dir, "blocked.md");
+        if why == 0 {
+            buffer.drop(heap, blocked_sha);
+            borrow data as &db in {
+                blocked_sha = snapshot.hex_digest(heap, buffer.bytes(db));
+                blocked_bytes = buffer.size(db);
+            }
+        }
+        buffer.drop(heap, data);
+    }
     var patch_sha = buffer.empty(heap, 1);
     if with_patch {
         let (data, why) = company_files.read_artifact(heap, fs, exec_dir, "change.patch");
@@ -374,6 +387,11 @@ fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io
                             w = entry(heap, w, "ev-3", "patch", "change.patch", buffer.bytes(ps), patch_bytes);
                         }
                     }
+                    if blocked_bytes > 0 {
+                        borrow blocked_sha as &bsh in {
+                            w = entry(heap, w, "ev-3", "blocked", "blocked.md", buffer.bytes(bsh), blocked_bytes);
+                        }
+                    }
                 }
             }
             w = json.end_array(heap, w);
@@ -386,6 +404,7 @@ fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io
         buffer.drop(heap, report_sha);
     }
     buffer.drop(heap, patch_sha);
+    buffer.drop(heap, blocked_sha);
     buffer.drop(heap, log_sha);
     buffer.drop(heap, log_path);
     buffer.drop(heap, report_path);
@@ -444,6 +463,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     var message = "";
     var ending = "not-started";
     var builder_exit = 0 - 1;
+    var with_blocked = false;
     var log = buffer.empty(heap, 1);
     var state1 = buffer.empty(heap, 1);
     var with_patch = false;
@@ -546,6 +566,9 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
                 } else if status == 2 {
                     code = "change-refused-args";
                     message = "the build tool refused its arguments or the repository copy";
+                } else if status == 5 {
+                    code = "change-blocked";
+                    message = "the build tool says a fault in another repository stops the change (blocked.md)";
                 } else if status == 4 {
                     code = "change-provider-error";
                     message = "the build tool could not reach the model provider";
@@ -580,6 +603,17 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
                 buffer.drop(heap, out);
             }
             buffer.drop(heap, us);
+        }
+        // 4c. a claim of the build tool (docs/blocked-on-sibling.md section 4): its blocked.md, a regular file of at most 16 KiB, is the evidence;
+        // without one the ending is still `change-blocked`, which Forge treats as `change-stuck`
+        if bytes.equal(code, "change-blocked") {
+            let bks = repo_task.blocked_script(heap, ev);
+            borrow bks as &bkb in {
+                let (status, out) = sh(heap, exec, clock, buffer.bytes(bkb), buffer.bytes(eb), 4096, 10000);
+                with_blocked = status == 0;
+                buffer.drop(heap, out);
+            }
+            buffer.drop(heap, bks);
         }
         // 5. the patch, the checkout again, the patch against the fresh copy
         if len(code) == 0 {
@@ -655,7 +689,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     }
     borrow state1 as &s1b in {
         borrow log as &lb in {
-            finish(heap, io, fs, request_id, task_id, ev, repo, kind, repo_task.state_head(buffer.bytes(s1b)), repo_task.state_tree(buffer.bytes(s1b)), buffer.bytes(lb), code, message, ending, builder_exit, with_patch);
+            finish(heap, io, fs, request_id, task_id, ev, repo, kind, repo_task.state_head(buffer.bytes(s1b)), repo_task.state_tree(buffer.bytes(s1b)), buffer.bytes(lb), code, message, ending, builder_exit, with_patch, with_blocked);
         }
     }
     buffer.drop(heap, state1);
