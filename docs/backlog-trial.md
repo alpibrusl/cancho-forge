@@ -67,6 +67,38 @@ Each is reported with its number whatever the verdict. A failure names which mea
 PRs 88 and 90 (two of the five earlier issues) are open, waiting for the owner. They are not in the trial's set; their outcome is
 reported beside it.
 
-## 7. Results
+## 7. The set (filed 2026-12-09T21:11Z)
+
+Four finders (jsonq/peek/seek; write/move/replace; list/tally/hash/run; the archive codecs and `contract/`) returned 21 defects. Each
+test was applied alone to a clean, built copy at `86552ca` and run with `script-test.sh conformance`: all 21 fail. The owner approved 19;
+a-04 and a-05 were left out (the two each finder named its weakest that no finder could tie to an explicit rule). Filed unedited, label
+`bug`, by `alpibrupa`. The proofs are kept outside the repository (`cancho-bin/scratch/backlog/found/`, not filed).
+
+| id | issue | title |
+|---|---|---|
+| a-01 | #93 | peek: `--count-lines` is silently ignored with `--bytes` |
+| a-02 | #94 | seek: the `precondition.no-match` error has no hint (`"hint": null`) |
+| a-03 | #95 | jsonq: an `args.*` error replaces argument bytes that are not UTF-8 with U+FFFD |
+| b-01 | #96 | write: `--create --parents` under a missing `--root` answers success and writes nothing |
+| b-02 | #97 | replace: a retried replace changes the file again when `--new` contains `--old` |
+| b-03 | #98 | write: a mistyped `--parent` gets a repair that adds `--parents`, a flag that makes directories |
+| b-04 | #99 | move: renames a file's lock sidecar, so a lock that is held stops holding |
+| b-05 | #100 | move: `--remove` refuses a 226 to 243 byte name, saying names "of up to 243 bytes" can be moved |
+| b-06 | #101 | replace: a file with a long but valid name (227 to 255 bytes) is refused as an OS write failure, exit 1 |
+| c-01 | #102 | run: a program whose interpreter is missing is reported as `run.program-not-found` |
+| c-02 | #103 | list: answers `io.read-failed` (exit 1), a rule and an exit code its own table does not have |
+| c-03 | #104 | run: a `--root` the operating system refuses is `io.read-failed` (exit 1), which run's table does not have |
+| c-04 | #105 | tally: `--delim` without `--field` is accepted and silently ignored |
+| c-05 | #106 | list: `list /` names every entry with two leading slashes (`//etc`) |
+| d-01 | #107 | archive: `create` refuses a 256-byte name that fits a ustar header (155-byte prefix + 100-byte name) |
+| d-02 | #108 | archive: `introspect` and `skill` say it is read-only and "never writes" |
+| d-03 | #109 | archive: `list` refuses a valid gzip whose header is over 64 KiB (a long FCOMMENT) as `archive.bad-gzip`, while `extract` reads it |
+| d-04 | #110 | archive: a V7 tar's directory (type `0`/NUL, name ending in `/`) is listed as a file, and the extract fails with `archive.duplicate-entry` |
+| d-05 | #111 | archive: a GNU-format header's atime field (offset 345) is read as a ustar prefix, so entries of `tar -G` archives get a made-up directory |
+
+Noted before the run, not changed: a-03, c-02, c-03 and d-02 need a fix in the shared `contract/`; c-05's test lists the real `/`, so it
+depends on the machine.
+
+## 8. Results
 
 *(none yet)*
