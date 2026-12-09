@@ -260,3 +260,15 @@ claim, and none of the four real requests made one.
   D2 absent; but the new feedback made it reachable here.
 
 D2.1 is back with the owner a second time. The rule is not bent.
+
+### 11.5 What ships (decided 2026-12-09)
+
+The owner chose to revert the asking feedback of 11.4 (alpibrusl/cancho-code#153, commit d62bdfb) and ship D2 as built in 11.1, with
+run 1's wording. As measured, D2 passes item 3b (no false claim in four real requests) and **fails item 3a**: a fault the model sees
+only by reading is claimed before any build fails, the claim is refused `blocked-without-evidence`, and the change ends `stuck`, as
+it would without D2. That is the known limit, not a pass. A claim is taken only when an attempt really failed to build or to pass its
+tests first.
+
+The false `done` of 11.4 is cancho-code's own gap (a feature change is accepted without checking the request's "Done when"), and it
+is being fixed apart from D2. Once it is closed, D2.1's feedback, or dropping D2.1, can be measured again; that is a new decision and
+a new measurement.
