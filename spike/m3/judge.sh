@@ -48,7 +48,10 @@ if [ -z "$wrong" ] && grep -q '^unmutated: pass' "$W.mutants.log" && grep -q ' m
 [ "$n" = base ] && exit 0
 case $n in 93|94|95) id=a/0$((n - 92)) ;; 9[6-9]|100|101) id=b/0$((n - 95)) ;; 10[2-6]) id=c/0$((n - 101)) ;; 10[7-9]|11[01]) id=d/0$((n - 106)) ;; esac
 p=$B/scratch/backlog/found/$id.patch
-f=$(grep '^+++ ' "$p" | sed 's|^+++ b/||; s|^+++ ||' | head -1)
-patch -p1 -s < "$p" || { echo "$n proof NOAPPLY ($id)"; exit 0; }
+# the proof is one new file; it is written under a name of its own, so a test the builder named the same cannot hide it or be run instead
+[ "$(grep -c '^+++ ' "$p")" = 1 ] && grep -q '^--- /dev/null' "$p" || { echo "$n proof NOT-ONE-NEW-FILE ($id)"; exit 0; }
+f=tests/conformance/test_m3_proof_$(echo $id | tr / _).py
+[ ! -e "$f" ] || { echo "$n proof NAME-TAKEN ($id)"; exit 0; }
+sed -n '/^@@ /,$p' "$p" | grep '^+' | sed 's/^+//' > "$f"
 "$L/script-test.sh" conformance "$(basename "$f")" > "$W.proof.log" 2>&1; rc=$?
 echo "$n proof rc=$rc ($id) $(grep -E '^(FAIL|ERROR):|^Ran|^OK' "$W.proof.log" | head -3 | tr '\n' ' ' | cut -c1-160)"

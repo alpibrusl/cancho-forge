@@ -294,3 +294,9 @@ not exist. For #94 the remote was corrected and only `publish` was retried (`ret
 
 **Found, not fixed:** the PR text `publish` writes (`steps/pr.md`) says "The request the builder was given" and shows the issue; with
 a `request` step the builder was given the writer's request. The provenance text is wrong for a flow with the step.
+
+**#94 judged: done** **[m]** (`judge.sh`): every CI step passes on `0b349a2` (base-relative, as above), and the hidden proof passes
+(2 of 2; on the base it fails, 2 of 2). The judge was first wrong here: the builder had named its own test file as the proof is named
+(`test_seek_no_match_hint.py`), and `patch` then half-reversed the proof. Fixed before any result was taken: the judge writes the proof
+under a name of its own (`test_m3_proof_<id>.py`) and refuses if that name exists. Checked on a known answer first: the trial's merged
+#94 fix (PR 124) on the base passes every step and the proof.
