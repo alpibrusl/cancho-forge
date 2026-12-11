@@ -101,4 +101,49 @@ depends on the machine.
 
 ## 8. Results
 
-*(none yet)*
+*Scored 2026-12-11. Events outside the agent's run, with times: `cancho-company/trial/events.md`.*
+
+**Verdict: not worth running as it is.** It fails on done and on cost; the owner's time was not measured. It is not wrong: every
+merged change passes its proof.
+
+**The trial was closed early**, on the owner's word, on 2026-12-11, two days into the 14-day window (section 3 says 14 days). From 03:50Z
+no change ran: the four left were over the per-change cap with no patch, or could not start at all (below). None of them could end as a
+merged PR without a person's act. The other way to reach 60% was for a person to edit the five open PRs that fail CI or their proof and
+merge them, which section 4 would count ("merged after edits"); the owner chose not to.
+
+| measure | rule | result | |
+|---|---|---|---|
+| done | at least 60% of 19 (12) | 9 of 19, 47% | **fails** |
+| not wrong | no merged change wrong | 0 of 9: all nine proofs pass on `main` at `1918809`; none reverted | passes |
+| cost | at most $0.50 per merged PR | $6.94 / 9 = $0.77 | **fails** |
+| owner's time | median at most 10 minutes | not logged (`trial/minutes.tsv` is empty); the PRs were reviewed by Claude, not the owner | not measured |
+
+Model spend on the 19 changes: **$6.94** of the $10 cap (the company's lifetime spend is $9.53, $2.59 of it before the trial).
+
+**Where each issue stopped.**
+
+| end | issues (change, PR, spend) |
+|---|---|
+| merged (9) | #94 (chg-0024, PR 124, $0.09); #96 (chg-0022, PR 123, $0.20); #97 (chg-0021, PR 122, $0.18); #99 (chg-0019, PR 120, $0.30); #105 (chg-0013, PR 118, $0.72); #106 (chg-0012, PR 116, $0.15); #107 (chg-0011, PR 115, $0.10); #108 (chg-0010, PR 114, $0.22); #109 (chg-0009, PR 117, $1.28) |
+| builder: PR opened, proof fails (3) | #110 (chg-0008, PR 113, $0.09): `list` still calls the V7 directory a file; #100 (chg-0018, PR 119, $0.19): the message still says "up to 243 bytes"; #93 (chg-0025, PR 125, $0.12): refuses correctly but writes `"data":{}` against `schemas/peek.v1.json`, and CI fails |
+| builder: PR opened, CI fails (2) | #98 (chg-0020, PR 121, $0.24): proof passes, `table-scan-mutants` fails on a mutant site the change removed; #103 (chg-0015, PR 126, $0.20): `gate` and `table-scan-mutants` fail, proof not run |
+| builder: stuck, over the cap, abandoned (4) | #111 (chg-0007, $0.54); #104 (chg-0014, $0.52, 11 starts: its own test failed); #102 (chg-0016, $0.89: stuck with a selection of 389,278 of 400,000 bytes); #101 (chg-0017, $0.89: its patch did not compile, a `res` value not consumed on every path) |
+| request: never started, abandoned (1) | #95 (chg-0023, $0): `bundle-too-large` on every run, 603,221 of 400,000 bytes; the issue names no function between backticks, so every word was read as a name |
+
+Outside the agent: #106's PR was opened by hand after `repo.pr` refused it with `pr-base-moved`, caused by our merge of a docs PR during
+a tick. The company was stopped for about 19 hours by its $5 lifetime ceiling until the owner raised it to $13 (rolling 7 days 500 to
+1,000 cents). chg-0009 got one more start under the cap rule (2026-12-08) and was merged. The review step said "concerns" on 12 of 13 PRs,
+right fixes and wrong ones alike, so it told the owner nothing (`acceptance-proof.md` section 2). Section 6: PRs 88 and 90 are still open.
+
+**What the result points to.** Of the 10 not done:
+- one is the request: the issue named no function, and no step turns an issue into a request the builder can read (`request-writer.md`;
+  the writer is not built into Forge);
+- nine are the builder: a fix that misses the issue's own "done when" (3), a change that breaks the repository's checks (2), and stuck
+  starts that never made a patch (4).
+
+Cost per merged PR fails mostly because of those stuck starts: the four abandoned changes spent $2.84, 41% of the trial's money, for
+nothing merged.
+
+Next, in order: build the request writer into Forge; give a new start the reason the last one failed, if it does not already have it (not checked) (its failing test, its compile
+error); build the acceptance proof (`acceptance-proof.md`) so a merge rests on a check and not on a person's review; then a second trial
+on a new set, with its pass rule fixed first.
