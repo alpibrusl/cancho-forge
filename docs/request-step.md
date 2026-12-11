@@ -1,6 +1,6 @@
 # The request step: the writer, built into Forge
 
-> **Status: built, M1 measured (2026-12-11); M2 and M3 not run.** Slices 1 to 4 are built (section 6); M1 passes: the prompt Forge
+> **Status: built, M1 passes, M2 FAILS (2026-12-11); M3 not run.** Slices 1 to 4 are built (section 6); M1 passes: the prompt Forge
 > writes equals `run.sh DRY=1`'s on all 19 trial issues (section 7). The design's first draft had one worker copy the repository and call
 > the model; it was split (section 5) so that no worker both starts programs and reaches the network. The writer's prompt and rules are `request-writer.md`'s, measured by R-19 there
 > (section 49: 8 of 12 done, none wrong, no size refusal). This document says how that writer becomes a step of a company, what is
@@ -155,5 +155,18 @@ $1.70 to $2.30. The rule's three conditions are unchanged.)
 trial; cap $8): at least 10 of 19 done (the trial had 9), and none wrong (a proof that fails on an accepted fix). M3 is on issues the trial
 has already seen, so passing it says the step does not make things worse there; whether the company is worth running is the next trial's
 question, on a new set.
+
+**M2: FAILED** (2026-12-11, $2.124269 by Forge's own journals, under the $2.50 cap) **[m]** (`spike/m2/`: `run.sh` one scratch
+company per issue, the change step behind an unapproved gate so no builder ran; `results.tsv`; `sel.tsv`; the replies that did not pass in
+`out/`). All three conditions fail:
+1. **16 of 19** answered `REQUEST` (17 needed); #95 is one of them. #102 was declined `unclear`. #104 and #111 were `request-unparsed`.
+2. **15 of 16** selections fit 400,000 bytes; #95's is 355,501. #109's request was refused by the builder, `bundle-too-large`.
+3. **Two unparsed** (none cut, none asked twice). Both are `REQUEST` replies whose title is over the parser's 80 bytes: 82 bytes (#104)
+   and 84 bytes (#111). The writer's instruction asks for at most 80 characters, and this document's section 3 fixed the parser at 80, but
+   `run.sh`, which R-19 measured, never held a title to it (it cut at 120), so R-19 could not have seen this ending.
+
+What this says, without bending the rule: in this run the step is the instrument R-19 was, apart from the title bound. On the prompt, #93's
+was compared with M1's and differs by one line, the blank line `gh` put after the issue's body, which intake does not keep. Every call was
+one call; no reply was cut. M3 is not run: its cost was justified by a writer that passed M2.
 
 The pass is reported with every number, and a failure names the issue and where it stopped (writer, selection, builder, proof).
