@@ -1,6 +1,6 @@
 # The request step: the writer, built into Forge
 
-> **Status: built, M1 passes, M2 FAILS (2026-12-11); section 8's fixes built and replayed at no cost, M2 not re-run; M3 not run.** Slices
+> **Status: built, M1 passes; M2 failed (2026-12-11), section 8's fixes built, and M2 run again PASSES ($2.11); M3 not run.** Slices
 > 1 to 4 are built (section 6); M1 passes: the prompt Forge writes equals `run.sh DRY=1`'s on all 19 trial issues (section 7). The design's first draft had one worker copy the repository and call
 > the model; it was split (section 5) so that no worker both starts programs and reaches the network. The writer's prompt and rules are `request-writer.md`'s, measured by R-19 there
 > (section 49: 8 of 12 done, none wrong, no size refusal). This document says how that writer becomes a step of a company, what is
@@ -219,3 +219,14 @@ included** (before each issue: the spend so far plus two calls of that issue, it
 (`request-unfit`) counts as a `REQUEST` whose selection does not fit. The pilot runs first: #109, #95 and the three largest prompts
 (#108, #110, #111); the other 14 follow only if the pilot shows no fault of the step (an ending the step should not produce, or a spend
 it did not record).
+
+**M2 again: PASSED** (2026-12-11, **$2.109370** by Forge's journals, cap $2.50; pilot $0.731961) **[m]** (`spike/m2/results2.tsv`):
+1. **18 of 19** answered `REQUEST` (17 needed), #95 one of them. #102 was declined `unclear` again, for the reason section 8 names
+   (`spike/m2/out2/102/reply.txt`).
+2. **Every one of the 18 selections fits** 400,000 bytes, checked by the step itself before it accepted; the largest 398,353 (#101), #95's
+   397,095. #109, `bundle-too-large` in M2, fits at 395,909 with a new reply.
+3. **None unparsed, none cut**: 19 calls, one per issue. One title is 86 bytes (#111), past the 80 asked; under M2's parser it would have been
+   unparsed again.
+
+What it does not measure: **the narrower try was never taken** (no request was refused), so section 8's second call is measured only by
+the stand-in (`tests/conformance/company_request.sh`). No builder ran; whether these requests build is M3's question.
