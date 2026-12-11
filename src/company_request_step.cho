@@ -1,0 +1,338 @@
+edition 9;
+module forge.company_request_step;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import std.json;
+import std.option;
+import forge.company_budget;
+import forge.company_cmd;
+import forge.company_derive;
+import forge.company_files;
+import forge.company_graph;
+import forge.company_manifest;
+import forge.company_needs;
+import forge.company_run_io;
+import forge.company_state;
+import forge.company_step;
+import forge.journal_io;
+import forge.repo_call;
+import forge.repo_row;
+import forge.request_build;
+import forge.request_reply;
+import forge.request_step;
+import forge.review_call;
+import forge.step_run;
+
+// A `repo.request` step (docs/request-step.md section 3): the request writer. Three calls, each with the authority it needs and no more:
+// the change worker with kind `copy` (the repository's tracked files at its checked state into `<ev>/base`; it builds nothing and reaches
+// no network), Forge's own prompt (`request_build`, from the copy and the operator's sheets), and the request worker (workers/repo_request.cho;
+// the network and no programs), which sends `prompt.txt` as it is and asks once more at twice `max_tokens` if the reply is cut.
+//
+// A `REQUEST` reply ACCEPTS the step; its artifact `request.txt` is what the `repo.change` step that needs it builds. Everything else HOLDS
+// it (`check-unavailable`, exit 14): `request-declined:<reason>` (the paragraph is printed), `request-cut` (cut twice), `request-unavailable`
+// (the model not reached, the provider refused, the worker failed), `request-unparsed`, `request-copy-failed` (the copy was not made),
+// `request-sheets-unreadable` (a sheet of the operator's `sheets` could not be read). What the calls spent is recorded whatever the ending.
+
+pub fn rule_copy_failed() -> [] &static [byte] {
+    return "request-copy-failed";
+}
+
+pub fn rule_sheets_unreadable() -> [] &static [byte] {
+    return "request-sheets-unreadable";
+}
+
+fn timeout_ms() -> [] int {
+    return 300000;
+}
+
+// The text of the field `name` of the operator's `request` object.
+fn field[&s, &t](op: &s [byte], tp: &t [int], name: &static [byte]) -> [] &s [byte] {
+    return json.string_view(op, tp, json.get(op, tp, json.get(op, tp, 0, "request"), name));
+}
+
+fn number[&s, &t](op: &s [byte], tp: &t [int], name: &static [byte]) -> [] int {
+    return json.to_int(op, tp, json.get(op, tp, json.get(op, tp, 0, "request"), name));
+}
+
+// The step. Refused before admission (exit 1, nothing written): `request-step-invalid`, `request-not-granted`, `price-table-missing`,
+// `repo-unconfigured`, a need that changed.
+pub fn request_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &q, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], prices_text: &q [byte], k: int, seq: int, existed: bool, before: company_budget.Usage, before_cost: int, needs: &n [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
+    let step = company_manifest.step_at(hm, k);
+    let id = company_manifest.step_id(hm, step);
+    let pre = request_step.preflight(hm, op, tp, k);
+    if pre == 1 {
+        company_run_io.refuse(io, request_step.rule_invalid());
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    if pre == 2 {
+        company_run_io.refuse(io, request_step.rule_not_granted());
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    let repo = company_manifest.step_repo(hm, step);
+    let row = repo_row.row_of(op, tp, repo);
+    if company_manifest.repo_index(hm, repo) < 0 || row < 0 {
+        company_run_io.refuse(io, "repo-unconfigured");
+        company_run_io.say(io, "step: ", id);
+        company_run_io.say(io, "repo: ", repo);
+        return company_step.exit_refused();
+    }
+    var prices = company_budget.Prices { input: 0, output: 0, cache_write: 0, cache_read: 0, prompt_limit: 0, has_over: false, over_input: 0, over_output: 0, over_cache_write: 0, over_cache_read: 0 };
+    var priced = false;
+    match company_budget.parse_prices_for(heap, prices_text, field(op, tp, "provider"), field(op, tp, "model")) {
+        option.Option::None => {
+            priced = false;
+        }
+        option.Option::Some(p) => {
+            prices = p;
+            priced = true;
+        }
+    }
+    if priced == false {
+        company_run_io.refuse(io, company_manifest.rule_name(company_manifest.Refusal::PriceTableMissing));
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    let rel = company_run_io.glue(heap, "steps/", id);
+    var stepdir = buffer.empty(heap, 1);
+    borrow rel as &rb in {
+        buffer.drop(heap, stepdir);
+        stepdir = company_cmd.under(heap, dir, buffer.bytes(rb));
+    }
+    var code = 0;
+    borrow rel as &rb in {
+        borrow stepdir as &sb in {
+            let evdir = company_run_io.glue(heap, buffer.bytes(sb), "/ev");
+            borrow evdir as &eb in {
+                if company_run_io.ev_ready(heap, fs, dir, id, k >= company_manifest.own_step_count(hm), buffer.bytes(eb)) == false {
+                    company_run_io.refuse(io, company_run_io.rule_step_dir_missing());
+                    company_run_io.say(io, "step: ", id);
+                    code = company_step.exit_refused();
+                } else {
+                    code = company_needs.take_needs(heap, fs, io, hm, dir, id, needs, false, buffer.bytes(eb));
+                    if code == 0 {
+                        code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.admitted(heap, seq, id, buffer.bytes(rb)), existed == false);
+                    }
+                    if code == 0 {
+                        code = request_run(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, row, seq + 1, before, before_cost, buffer.bytes(sb), buffer.bytes(eb));
+                    }
+                }
+            }
+            buffer.drop(heap, evdir);
+        }
+    }
+    buffer.drop(heap, rel);
+    buffer.drop(heap, stepdir);
+    return code;
+}
+
+// Admitted: the issue, the copy, the prompt, the call, the spend, the reply.
+fn request_run[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, seq: int, before: company_budget.Usage, before_cost: int, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, step);
+    let repo = company_manifest.step_repo(hm, step);
+    let workers = company_step.op_text(op, tp, "workers");
+    var next = seq;
+    // the issue as the change holds it: kept here, never shown to the builder
+    if company_run_io.write_decoded(heap, fs, hm, step, evdir, "/issue.txt") != 0 {
+        company_run_io.say(io, "error: cannot write the issue of step ", id);
+        return company_step.exit_io();
+    }
+    // the copy: the change worker, kind `copy`, which writes `<ev>/base` and builds nothing
+    let rev = repo_row.field_text(op, tp, row, "compiler_rev");
+    let (copied, copy_code) = repo_call.run_step(heap, fs, exec, clock, io, step_run.build_spec().timeout, stepdir, workers, repo, "copy", company_manifest.provider_of(hm), company_manifest.model_of(hm), rev, op, tp, json.get(op, tp, row, "pins"), json.get(op, tp, row, "script_tests"), json.get(op, tp, row, "derive"), 1, 0, repo_row.field_text(op, tp, row, "checkout"), company_step.op_text(op, tp, "tools"), company_step.op_text(op, tp, "checker"), company_step.op_text(op, tp, "agent"), evdir, repo_row.vcs_kind(op, tp, row));
+    if copied != 0 {
+        company_run_io.say_nat(heap, io, "copy: exit ", copied);
+        return company_run_io.change_refused(heap, fs, io, jpath, id, rule_copy_failed(), next);
+    }
+    // the operator's test environment, shown to the writer as the builder will be shown it
+    var env = buffer.empty(heap, 1);
+    let env_path = repo_row.script_env(op, tp, row);
+    if len(env_path) > 0 {
+        let (text, e) = journal_io.read_all(heap, fs, env_path);
+        buffer.drop(heap, env);
+        env = text;
+        if e != 0 {
+            buffer.drop(heap, env);
+            company_run_io.refuse(io, company_run_io.rule_script_env_unreadable());
+            company_run_io.say(io, "step: ", id);
+            company_run_io.say(io, "env: ", env_path);
+            return company_step.exit_io();
+        }
+    }
+    let (issue_file, iwhy) = company_files.read_artifact(heap, fs, evdir, "issue.txt");
+    let allowed = request_step.allowed_text(heap, op, tp, json.get(op, tp, row, "publish_allow"), json.get(op, tp, row, "publish_deny"));
+    let base = company_run_io.glue(heap, evdir, "/base");
+    var prompt = buffer.empty(heap, 1);
+    var sheets_ok = false;
+    borrow issue_file as &ib in {
+        let input = buffer.bytes(ib);
+        let issue = request_step.issue_of(input);
+        let line = request_build.repository_line(heap, request_step.url(input, issue), repo);
+        let text = request_build.issue_text(heap, request_step.title(input, issue), request_step.body(input, issue));
+        borrow line as &lb in {
+            borrow text as &tb in {
+                borrow env as &vb in {
+                    borrow allowed as &ab in {
+                        borrow base as &bb in {
+                            let (p, ok) = request_build.prompt(heap, fs, buffer.bytes(bb), field(op, tp, "sheets"), buffer.bytes(ab), repo_row.script_tests_dir(op, tp, row), buffer.bytes(vb), buffer.bytes(lb), buffer.bytes(tb));
+                            buffer.drop(heap, prompt);
+                            prompt = p;
+                            sheets_ok = ok && iwhy == 0;
+                        }
+                    }
+                }
+            }
+        }
+        buffer.drop(heap, line);
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, issue_file);
+    buffer.drop(heap, allowed);
+    buffer.drop(heap, base);
+    buffer.drop(heap, env);
+    if sheets_ok == false {
+        buffer.drop(heap, prompt);
+        return company_run_io.change_refused(heap, fs, io, jpath, id, rule_sheets_unreadable(), next);
+    }
+    let target = company_run_io.glue(heap, evdir, "/prompt.txt");
+    var wrote = 1;
+    borrow prompt as &pb in {
+        borrow target as &tb in {
+            wrote = company_run_io.write_file(fs, buffer.bytes(tb), buffer.bytes(pb));
+        }
+        company_run_io.say_nat(heap, io, "request: prompt bytes ", buffer.size(pb));
+    }
+    buffer.drop(heap, prompt);
+    buffer.drop(heap, target);
+    if wrote != 0 {
+        company_run_io.say(io, "error: cannot write the prompt of step ", id);
+        return company_step.exit_io();
+    }
+    let (ran, worker_code) = review_call.run_step(heap, fs, exec, clock, timeout_ms(), stepdir, workers, field(op, tp, "worker"), evdir, field(op, tp, "key_file"), field(op, tp, "host"), field(op, tp, "model"), number(op, tp, "max_tokens"), 0, true);
+    // What the calls spent is recorded whatever their ending.
+    let (spent_code, after_seq) = company_run_io.record_spend(heap, fs, io, jpath, id, evdir, prices, before, before_cost, next);
+    if spent_code != 0 {
+        return spent_code;
+    }
+    next = after_seq;
+    if ran != 0 {
+        if ran == 1 && bytes.equal(worker_code, request_step.rule_cut()) {
+            return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_cut(), next);
+        }
+        return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_unavailable(), next);
+    }
+    return settle(heap, fs, io, jpath, id, evdir, next);
+}
+
+// The reply: a `REQUEST` written as `request.txt` and accepted, a `DECLINE` held with its reason and its paragraph printed, anything else
+// held as unparsed.
+fn settle[&h, &f, &i, &j, &n, &e](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpath: &j [byte], id: &n [byte], evdir: &e [byte], seq: int) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let (reply, rwhy) = company_files.read_artifact(heap, fs, evdir, "reply.txt");
+    var answer = request_reply.unparsed();
+    if rwhy == 0 {
+        borrow reply as &yb in {
+            answer = request_reply.answer(buffer.bytes(yb));
+        }
+    }
+    if answer == request_reply.unparsed() {
+        buffer.drop(heap, reply);
+        return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_unparsed(), seq);
+    }
+    if answer == request_reply.decline() {
+        var tag = request_step.rule_unparsed();
+        borrow reply as &yb in {
+            tag = request_step.declined_tag(request_reply.reason(buffer.bytes(yb)));
+            company_run_io.say(io, "request: ", request_reply.paragraph(buffer.bytes(yb)));
+        }
+        buffer.drop(heap, reply);
+        return company_run_io.change_refused(heap, fs, io, jpath, id, tag, seq);
+    }
+    var doc = buffer.empty(heap, 1);
+    borrow reply as &yb in {
+        buffer.drop(heap, doc);
+        doc = request_step.request_text(heap, buffer.bytes(yb));
+    }
+    buffer.drop(heap, reply);
+    let target = company_run_io.glue(heap, evdir, "/request.txt");
+    var wrote = 1;
+    borrow doc as &db in {
+        borrow target as &tb in {
+            wrote = company_run_io.write_file(fs, buffer.bytes(tb), buffer.bytes(db));
+        }
+    }
+    buffer.drop(heap, target);
+    if wrote != 0 {
+        buffer.drop(heap, doc);
+        company_run_io.say(io, "error: cannot write the request of step ", id);
+        return company_step.exit_io();
+    }
+    var code = 0;
+    let (sha, hwhy) = company_run_io.hash_artifact(heap, fs, evdir, "request.txt");
+    let shown = company_step.artifact_rel(heap, id, company_step.Runner::Request);
+    borrow shown as &wb in {
+        if hwhy != 0 {
+            code = company_run_io.refuse_artifact(heap, fs, io, jpath, id, buffer.bytes(wb), hwhy, seq);
+        } else {
+            borrow sha as &hb in {
+                code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.accepted(heap, seq, id, buffer.bytes(wb), buffer.bytes(hb)), false);
+            }
+            if code == 0 {
+                company_run_io.say(io, "accepted: ", id);
+                borrow doc as &db in {
+                    company_run_io.say(io, "request: ", request_step.request_title(buffer.bytes(db)));
+                }
+                code = 0 - 1;
+            }
+        }
+    }
+    buffer.drop(heap, shown);
+    buffer.drop(heap, sha);
+    buffer.drop(heap, doc);
+    return code;
+}
+
+// The request a `repo.change` step builds when it needs a `repo.request` step (docs/request-step.md section 3, "How `fix` reads it"):
+// `change.txt` is the frame of a derived step (`company_derive.framed`) with the writer's title and the request's body, read from the
+// need's accepted `request.txt` (`take_needs` has checked its bytes against the journal). 0 when written, 1 when the step needs no
+// `repo.request` step (the caller writes its own input), 2 when the request could not be read or written.
+pub fn write_change_input[&h, &f, &m, &d, &e](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, dir: &d [byte], step: company_manifest.Step, evdir: &e [byte]) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
+    var j = 0;
+    var need = 0 - 1;
+    while j < company_manifest.step_needs_count(hm, step) {
+        let at = company_graph.index_of(hm, company_manifest.step_need(hm, step, j));
+        if at >= 0 && company_manifest.is_repo_request(company_manifest.step_at(hm, at)) {
+            need = j;
+        }
+        j = j + 1;
+    }
+    if need < 0 {
+        return 1;
+    }
+    var needev = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), company_manifest.step_need(hm, step, need));
+    needev = buffer.append(heap, needev, "/ev");
+    var code = 2;
+    borrow needev as &nb in {
+        let (text, why) = company_files.read_artifact(heap, fs, buffer.bytes(nb), "request.txt");
+        if why == 0 {
+            borrow text as &tb in {
+                let frame = company_derive.framed(heap, request_step.request_title(buffer.bytes(tb)), request_step.request_body(buffer.bytes(tb)));
+                let target = company_run_io.glue(heap, evdir, "/change.txt");
+                borrow frame as &fb in {
+                    borrow target as &gb in {
+                        if company_run_io.write_file(fs, buffer.bytes(gb), buffer.bytes(fb)) == 0 {
+                            code = 0;
+                        }
+                    }
+                }
+                buffer.drop(heap, frame);
+                buffer.drop(heap, target);
+            }
+        }
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, needev);
+    return code;
+}

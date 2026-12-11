@@ -15,7 +15,7 @@ import forge.retry;
 import forge.task;
 import forge.worker;
 
-// One call of the model reviewer's worker (docs/review-step.md section 7), by the shape of `repo_call`: a task in the step's own journal (`<step dir>/journal.jsonl`, under
+// One call of the model reviewer's worker, or (`writer`) of the request writer's, (docs/review-step.md section 7), by the shape of `repo_call`: a task in the step's own journal (`<step dir>/journal.jsonl`, under
 // the step's lock), ONE attempt (the review is paid for per call, so a failure is a hold and `decide retry:<id>` is the person's), the request built here, the worker
 // started by name from the workers directory, its answer settled by `worker.settle_run`. The worker's files are in the execution directory when it returns; reading them
 // is the step's (`company_review_step`), not this module's.
@@ -24,14 +24,44 @@ pub fn task_type() -> [] &static [byte] {
     return "repo.review";
 }
 
-pub fn task_id[&h](heap: &!h Heap, n: int) -> [heap] buffer.Buffer {
-    return buffer.push_nat(heap, buffer.append(heap, buffer.empty(heap, 16), "review-"), n);
+// The task type, the grant and the task id's prefix of a call: the reviewer's, or (`writer`) the request writer's (docs/request-step.md section 3),
+// whose worker (workers/repo_request.cho) takes the same request but for `max_diff_bytes`.
+pub fn writer_task_type() -> [] &static [byte] {
+    return "repo.request";
+}
+
+fn type_of(writer: bool) -> [] &static [byte] {
+    if writer {
+        return writer_task_type();
+    }
+    return task_type();
+}
+
+fn grant_of(writer: bool) -> [] &static [byte] {
+    if writer {
+        return "request";
+    }
+    return "review";
+}
+
+pub fn task_id[&h](heap: &!h Heap, n: int, writer: bool) -> [heap] buffer.Buffer {
+    var prefix = "review-";
+    if writer {
+        prefix = "request-";
+    }
+    return buffer.push_nat(heap, buffer.append(heap, buffer.empty(heap, 16), prefix), n);
 }
 
 // The codes of the worker's own refusals that are written to the journal as they are; any other is not copied (a worker cannot put its text in the journal).
 fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
     if bytes.equal(code, "review-unavailable") {
         return "review-unavailable";
+    }
+    if bytes.equal(code, "request-unavailable") {
+        return "request-unavailable";
+    }
+    if bytes.equal(code, "request-cut") {
+        return "request-cut";
     }
     if bytes.equal(code, "task-type-invalid") {
         return "task-type-invalid";
@@ -52,7 +82,7 @@ fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
 }
 
 // The request: the execution directory and the `review` grant (docs/review-step.md section 3).
-pub fn request[&h, &r, &k, &e, &f, &o, &m](heap: &!h Heap, request_id: &r [byte], task_id_text: &k [byte], execution_dir: &e [byte], key_file: &f [byte], host: &o [byte], model: &m [byte], max_tokens: int, max_diff_bytes: int, timeout_ms: int) -> [heap] buffer.Buffer {
+pub fn request[&h, &r, &k, &e, &f, &o, &m](heap: &!h Heap, request_id: &r [byte], task_id_text: &k [byte], execution_dir: &e [byte], key_file: &f [byte], host: &o [byte], model: &m [byte], max_tokens: int, max_diff_bytes: int, timeout_ms: int, writer: bool) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 512);
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "contract");
@@ -66,7 +96,7 @@ pub fn request[&h, &r, &k, &e, &f, &o, &m](heap: &!h Heap, request_id: &r [byte]
     w = json.put_key(heap, w, "id");
     w = json.put_string(heap, w, task_id_text);
     w = json.put_key(heap, w, "type");
-    w = json.put_string(heap, w, task_type());
+    w = json.put_string(heap, w, type_of(writer));
     w = json.put_key(heap, w, "input");
     w = json.begin_object(heap, w);
     w = json.end_object(heap, w);
@@ -80,7 +110,7 @@ pub fn request[&h, &r, &k, &e, &f, &o, &m](heap: &!h Heap, request_id: &r [byte]
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "execution_dir");
     w = json.put_string(heap, w, execution_dir);
-    w = json.put_key(heap, w, "review");
+    w = json.put_key(heap, w, grant_of(writer));
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "key_file");
     w = json.put_string(heap, w, key_file);
@@ -90,8 +120,10 @@ pub fn request[&h, &r, &k, &e, &f, &o, &m](heap: &!h Heap, request_id: &r [byte]
     w = json.put_string(heap, w, model);
     w = json.put_key(heap, w, "max_tokens");
     w = json.put_int(heap, w, max_tokens);
-    w = json.put_key(heap, w, "max_diff_bytes");
-    w = json.put_int(heap, w, max_diff_bytes);
+    if writer == false {
+        w = json.put_key(heap, w, "max_diff_bytes");
+        w = json.put_int(heap, w, max_diff_bytes);
+    }
     w = json.end_object(heap, w);
     w = json.end_object(heap, w);
     w = json.end_object(heap, w);
@@ -125,7 +157,7 @@ pub struct Finished {
     worker_code: &static [byte],
 }
 
-pub fn run[&h, &f, &x, &w, &c, &j, &k, &e, &o, &m, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), workers: &w Dir, clock: &c Clock, journal_path: &j [byte], worker_name: &k [byte], execution_dir: &e [byte], key_file: &o [byte], host: &m [byte], model: &n [byte], max_tokens: int, max_diff_bytes: int, timeout_ms: int) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write] Finished {
+pub fn run[&h, &f, &x, &w, &c, &j, &k, &e, &o, &m, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), workers: &w Dir, clock: &c Clock, journal_path: &j [byte], worker_name: &k [byte], execution_dir: &e [byte], key_file: &o [byte], host: &m [byte], model: &n [byte], max_tokens: int, max_diff_bytes: int, timeout_ms: int, writer: bool) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write] Finished {
     let (existing, report, recovered) = journal_io.recover(heap, fs, journal_path);
     if report.rule != 0 || recovered.errno != 0 {
         map.drop(heap, existing);
@@ -135,7 +167,7 @@ pub fn run[&h, &f, &x, &w, &c, &j, &k, &e, &o, &m, &n](heap: &!h Heap, fs: &f Fs
         }
         return Finished { outcome: Outcome::Journal(rule), worker_code: "" };
     }
-    let id = task_id(heap, report.tasks + 1);
+    let id = task_id(heap, report.tasks + 1, writer);
     var outcome = Outcome::Journal(0 - 1);
     var worker_code = "";
     borrow id as &ib in {
@@ -152,7 +184,7 @@ pub fn run[&h, &f, &x, &w, &c, &j, &k, &e, &o, &m, &n](heap: &!h Heap, fs: &f Fs
         if seq >= 0 {
             let request_id = gate_run.request_id_of(heap, tid, 1);
             borrow request_id as &rb in {
-                let req = request(heap, buffer.bytes(rb), tid, execution_dir, key_file, host, model, max_tokens, max_diff_bytes, timeout_ms);
+                let req = request(heap, buffer.bytes(rb), tid, execution_dir, key_file, host, model, max_tokens, max_diff_bytes, timeout_ms, writer);
                 borrow req as &qb in {
                     let (out, ran) = worker.run(heap, exec, workers, clock, worker_name, buffer.bytes(qb), 1048576, timeout_ms);
                     var ending = dispatch.Ending::Timeout;
@@ -210,7 +242,7 @@ pub fn run[&h, &f, &x, &w, &c, &j, &k, &e, &o, &m, &n](heap: &!h Heap, fs: &f Fs
 
 // The step's call: the lock of the step directory, the workers directory, one `run`. The result is 0 when the worker answered `succeeded`, 1 when it ran and did not (the
 // worker's own code, when it is a known one, in the second part), 3 when the workspace or the workers directory could not be used.
-pub fn run_step[&h, &f, &x, &c, &d, &w, &e, &o, &k, &m, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, timeout_ms: int, dir: &d [byte], workers: &w [byte], worker_name: &k [byte], execution_dir: &e [byte], key_file: &o [byte], host: &m [byte], model: &n [byte], max_tokens: int, max_diff_bytes: int) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write] (int, &static [byte]) {
+pub fn run_step[&h, &f, &x, &c, &d, &w, &e, &o, &k, &m, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, timeout_ms: int, dir: &d [byte], workers: &w [byte], worker_name: &k [byte], execution_dir: &e [byte], key_file: &o [byte], host: &m [byte], model: &n [byte], max_tokens: int, max_diff_bytes: int, writer: bool) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write] (int, &static [byte]) {
     let jpath = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/journal.jsonl");
     let lpath = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/lock");
     var code = 3;
@@ -233,7 +265,7 @@ pub fn run_step[&h, &f, &x, &c, &d, &w, &e, &o, &k, &m, &n](heap: &!h Heap, fs: 
                             DirOpened::Ok(opened) => {
                                 var wdir = opened;
                                 borrow wdir as &wd in {
-                                    let done = run(heap, fs, exec, wd, clock, buffer.bytes(jb), worker_name, execution_dir, key_file, host, model, max_tokens, max_diff_bytes, timeout_ms);
+                                    let done = run(heap, fs, exec, wd, clock, buffer.bytes(jb), worker_name, execution_dir, key_file, host, model, max_tokens, max_diff_bytes, timeout_ms, writer);
                                     worker_code = done.worker_code;
                                     code = 1;
                                     match done.outcome {

@@ -1,6 +1,8 @@
 # The request step: the writer, built into Forge
 
-> **Status: design (2026-12-11). Nothing built.** The writer's prompt and rules are `request-writer.md`'s, measured by R-19 there
+> **Status: built, M1 measured (2026-12-11); M2 and M3 not run.** Slices 1 to 4 are built (section 6); M1 passes: the prompt Forge
+> writes equals `run.sh DRY=1`'s on all 19 trial issues (section 7). The design's first draft had one worker copy the repository and call
+> the model; it was split (section 5) so that no worker both starts programs and reaches the network. The writer's prompt and rules are `request-writer.md`'s, measured by R-19 there
 > (section 49: 8 of 12 done, none wrong, no size refusal). This document says how that writer becomes a step of a company, what is
 > measured before it is called done (section 7, fixed before any run), and the order of the slices. Tags: **[m]** measured (a file or a
 > run, named), **[r]** read (a document or the code, named), **[d]** designed. A claim found false is corrected here, in place.
@@ -74,15 +76,29 @@ name it.
 Form-checked as `review` is (`operator-invalid` with a `reason:`): `max_tokens` 1 to 32,000 (the second call doubles it, so at most
 64,000); `sheets` an absolute directory. No other key. The key is a path, read only by the worker.
 
-## 5. What the writer is shown *(designed; the prompt of `spike/r6/run.sh`, in cancho)*
+## 5. What the writer is shown *(built; the prompt of `spike/r6/run.sh`, in cancho)*
 
-Forge assembles `prompt.txt` in the step's directory; the worker sends it verbatim and starts no program. In this order, with
-`run.sh`'s bounds:
+Three calls, each with the authority it needs **[m]** (`docs/authority-repo-request.txt`, equal to the review worker's: the network, no
+programs):
 
-1. From `sheets`: `instruction.txt`, `rules.txt`, `compiler.txt`, `std.txt`, `builtins.txt` (today's `spike/r6/` files; `std.txt` is
-   the public signatures of the standard library at the pinned compiler, written once by a script from `.cancho-rev` and checked by the
-   gate against that pin). The allowed paths in `rules.txt` become a line Forge writes from the repository's row (`publish_allow`), so
-   one sheet serves every repository.
+* the change worker (`workers/repo_change.cho`) with kind `copy`: it checks the checkout's state and pins as for a build, writes the
+  tracked files to `<ev>/base`, and builds nothing (no tool is started; no network);
+* Forge assembles `prompt.txt` from `<ev>/base` and the sheets (`src/request_build.cho`, reading every file beneath the copy with no link
+  followed);
+* the request worker (`workers/repo_request.cho`) sends `prompt.txt` verbatim, starts no program, and asks once more at twice
+  `max_tokens` when the reply is cut.
+
+Two endings this adds to section 3's: `request-copy-failed` (the copy was not made) and `request-sheets-unreadable` (a sheet could not be
+read); both are holds and neither starts the request worker.
+
+In this order, with `run.sh`'s bounds:
+
+1. From `sheets` (in this repository: `writer/`): `instruction.txt`, `rules.txt`, `compiler.txt`, then `std/<module>.txt` for each
+   standard module the repository's cancho files import, then `builtins.txt` (today's `spike/r6/` files; the `std/` sheets are the public
+   signatures of the standard library at the pinned compiler, written by `scripts/writer_std_sheets.sh` from `.cancho-rev`, which
+   `--check` compares). The line `@ALLOWED_PATHS@` in `rules.txt` is replaced by one Forge writes from the repository's row
+   (`publish_allow`, then `publish_deny` as `(never ...)`), so one sheet serves every repository. (Corrected 2026-12-11: the draft named
+   one `std.txt`; `run.sh` shows only the imported modules, so the sheets are per module.)
 2. The outline of the script-test helpers the repository's tests import (`def`, `class`, `self.x =` lines), and the operator's test
    environment (`script_tests.env`), as `run.sh` does.
 3. The issue: the step's input, framed as data.
@@ -92,9 +108,10 @@ Forge assembles `prompt.txt` in the step's directory; the worker sends it verbat
 6. The source files those import, one step, most used first, whole while 150,000 bytes last, then declarations.
 
 Pure parts (`src/request_prompt.cho`): which paths are named, the order, the bounds, the declaration lines, the imports. Read by Forge
-from the change's base checkout, which `fix` already prepares.
+from the copy (above), not from the checkout `fix` prepares: that one is made inside the change worker and Forge never sees it **[r]**.
 
-**The prompt's SHA-256** and the sheets' SHA-256s go in `report.json`, so a change of a sheet is a visible change of the instrument.
+**The prompt's SHA-256** goes in `report.json` **[m]** (`scripts/check_repo_request.sh`), and `prompt.txt` is kept in the step's
+directory, so a change of a sheet is a visible change of what was sent. (The draft also put each sheet's SHA-256 there; not built.)
 
 **Not built in this slice**, each a decision of its own: the selection check and the one rewrite of `run.sh` (the builder refused the
 request, so the writer is asked again with the refusal; section 49 had no size refusal after cancho-code PR 141, so it is left out until
@@ -104,8 +121,8 @@ one is seen); a person's choice after a decline (`spike/r6/choices/`); the 2,000
 
 1. **Pure:** `request_prompt` and `request_reply`, with unit tests: every refusal of the reply, the unquote rule, the named-file order
    and bounds against `run.sh`'s output on the 19 trial issues (`run.sh DRY=1` writes the prompt, so it is the oracle).
-2. **Manifest and grant:** `TaskType::RepoRequest`, the role rule, `operator_request.cho`, the preflight. `company_manifest.cho` is at
-   1,969 of 2,000 lines: its first commit moves a part out and adds nothing.
+2. **Manifest and grant:** `TaskType::RepoRequest`, the role rule, `operator_request.cho`, the preflight. `company_manifest.cho` was at
+   1,969 of 2,000 lines: three exhaustive predicates became name comparisons, which left room (1,916 after the slice).
 3. **Worker:** `workers/repo_request.cho` (the spike's `ask.cho`, which already sends `prompt.txt` verbatim), its authority file
    `docs/authority-repo-request.txt` compared by the gate, `scripts/check_repo_request.sh` offline as `check_repo_review.sh` is.
 4. **Runner:** the step, the cut retry, the holds, `fix` reading `request.txt`, with a stand-in worker
@@ -114,6 +131,12 @@ one is seen); a person's choice after a decline (`spike/r6/choices/`); the 2,000
 5. **Measured** (section 7), then the live company's flows gain the step, on the owner's word.
 
 ## 7. The pass rule *(fixed before any run)*
+
+**M1: PASSED** (2026-12-11) **[m]**: for each of the 19 trial issues at `86552ca`, `spike/r0_request_prompt.cho` (which calls
+`request_build.prompt`) wrote a prompt equal byte for byte to `run.sh DRY=1`'s, the allowed-paths line put in Forge's words; 19 of 19,
+246,364 to 819,160 bytes. The gate part is section 6's slice 4, run with the PR. The issue's text was read from `run.sh`'s `issue.txt`
+there; the runner reads it back from the change's framed input (`request_step.issue_of`, unit-tested), so the title is the change's,
+which can differ from the issue's current title.
 
 **M1, no model.** The gate passes with every case of slice 4, and the prompt Forge writes for each of the 19 trial issues at the
 trial's base (`86552ca`) is the prompt `run.sh DRY=1` writes, byte for byte, but for the allowed-paths line.

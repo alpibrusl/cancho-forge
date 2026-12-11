@@ -1,0 +1,65 @@
+edition 9;
+module forge.operator_request;
+
+import std.json;
+import forge.operator_review;
+
+// The operator file's `request` (docs/request-step.md section 4): what the operator allows a `repo.request` step to ask a model, and where
+// the writer's sheets are. Pure, like `operator_review`: it reads a parsed operator file and opens nothing. The key file is a path only the
+// worker opens; the model is priced by the budget when the step is admitted, not here.
+//
+//   "request": { "worker", "provider", "model", "key_file", "host", "max_tokens", "sheets" }
+//
+// Every key is required and no other is allowed. `reason` says why a file is `operator-invalid` ("" when there is no `request` or it is of
+// the shape).
+
+fn keys() -> [] &static [byte] {
+    return " worker provider model key_file host max_tokens sheets ";
+}
+
+// The first call's bound; the second, after a cut, asks for twice it (docs/request-step.md section 3).
+pub fn max_tokens_limit() -> [] int {
+    return 32000;
+}
+
+// Why the `request` of the operator file is refused, or "" when there is none or it is of the shape.
+pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let node = json.get(src, tp, 0, "request");
+    if node < 0 {
+        return "";
+    }
+    if json.is_object(tp, node) == false || operator_review.keys_of(src, tp, node, keys(), 7) == false {
+        return "request: not an object of exactly worker, provider, model, key_file, host, max_tokens and sheets";
+    }
+    if operator_review.token_ok(src, tp, json.get(src, tp, node, "worker"), 64) == false {
+        return "request.worker: not a file name of 1 to 64 bytes of A-Za-z0-9._-";
+    }
+    if operator_review.token_ok(src, tp, json.get(src, tp, node, "provider"), 32) == false {
+        return "request.provider: not a name of 1 to 32 bytes of A-Za-z0-9._-";
+    }
+    if operator_review.token_ok(src, tp, json.get(src, tp, node, "model"), 64) == false {
+        return "request.model: not a name of 1 to 64 bytes of A-Za-z0-9._-";
+    }
+    if operator_review.path_ok(src, tp, json.get(src, tp, node, "key_file")) == false {
+        return "request.key_file: not an absolute path";
+    }
+    if operator_review.host_ok(src, tp, json.get(src, tp, node, "host")) == false {
+        return "request.host: not a host name of letters, digits, dots and dashes";
+    }
+    if operator_review.number_ok(src, tp, json.get(src, tp, node, "max_tokens"), max_tokens_limit()) == false {
+        return "request.max_tokens: not a whole number from 1 to 32000";
+    }
+    if operator_review.path_ok(src, tp, json.get(src, tp, node, "sheets")) == false {
+        return "request.sheets: not an absolute path";
+    }
+    return "";
+}
+
+pub fn ok[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return len(reason(src, tp)) == 0;
+}
+
+// Is there a `request` of the shape?
+pub fn granted[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return json.get(src, tp, 0, "request") >= 0 && ok(src, tp);
+}
