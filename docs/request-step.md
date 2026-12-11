@@ -142,7 +142,11 @@ which can differ from the issue's current title.
 trial's base (`86552ca`) is the prompt `run.sh DRY=1` writes, byte for byte, but for the allowed-paths line.
 
 **M2, the writer alone** (a scratch copy of the company, the 19 trial issues, at `86552ca`, the step only, then the builder's
-`--select-only` check on each request; cap $1.50):
+`--select-only` check on each request; cap $2.50, corrected before the run: see below):
+(Cap corrected 2026-12-11, before any M2 call, on the owner's word: the draft's $1.50 came from R-19's costs, which `run.sh` priced at
+a flat $0.10 per million input tokens. Forge prices a prompt over 100,000 tokens at $0.50 (`prices.json`, `over_limit_prices`), and all 19
+prompts are over it: 8,779,258 bytes, about 3.7 million tokens at the 2.4 bytes per token measured on 180 earlier writer calls, so about
+$1.70 to $2.30. The rule's three conditions are unchanged.)
 1. at least 17 of 19 answer `REQUEST`, and #95 is one of them;
 2. every `REQUEST`'s selection fits the 400,000 bytes, #95's included;
 3. no reply unparsed and none cut twice.
