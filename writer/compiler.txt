@@ -1,0 +1,1290 @@
+=== cancho agent-guidelines (compiler 0.1.1, d44389e2) ===
+# Writing cancho
+
+> The entry point this repository did not have. `docs/` is **90,000
+> words across 42 documents** and none of them is a first page, so an
+> agent asked to write cancho had the choice of reading all of it or
+> guessing. This is the short version, and every rule in it is here
+> because something in this repository got it wrong first.
+>
+> `cancho agent-guidelines` prints this file. The compiler carries it,
+> so a checkout is not required to read it.
+>
+> **Every checked code block below is run by the test suite.** The ones
+> marked `cancho` must compile; the ones marked `cancho-refused` must
+> be refused, with the rule they name. A guideline that stops being true
+> is a red build, not a stale paragraph.
+
+---
+
+## 0. The loop
+
+```sh
+cancho check src/*.cho --std               # does it type-check?
+cancho check src/*.cho --std --output json # …and which rule, as data
+cancho authority src/*.cho --std           # what can it reach?
+cancho run src/*.cho --std                 # build and run in one step
+cancho fmt --check src/ tests/            # is it canonical? (`fmt src/` rewrites; docs/formatting.md)
+cancho test tests/*.cho --std              # run every `fn test_*`; exit 4 if one failed (docs/testing.md)
+```
+
+`check` reports **every** independent refusal, not the first. On a
+failure, read the `rule` field rather than the sentence: it is a stable
+name, there are 58 of them, and `docs/agent-errors.md` is the contract.
+One of them, `internal`, is the compiler's own failure, not your
+program's (`docs/internal-errors.md`).
+
+`cancho skill` and `cancho introspect` are how *this* page and the
+full command surface stay the same age: both are generated from one
+registration (`src/acli.rs`), not copied by hand, so a new command
+cannot ship without them (`docs/agent-cli.md`). Their "Exit codes" /
+"Output format" sections are the ACLI SDK's own generic template,
+though, not this binary's -- the real exit codes are at the top of
+`main.rs` and in `docs/agent-errors.md`.
+
+**Do not regenerate a body because it was refused.** Every rule below
+names what to change.
+
+---
+
+## 1. Ownership moves, and there is no `&mut self`
+
+`std.buffer`, `std.vec` and `std.list` take their resource **by value**
+and hand it back. A loop that fills one moves it round and round:
+
+```cancho
+import std.buffer;
+
+fn collect[&h, &i](heap: &!h Heap, io: &!i Io) -> [heap, io_read] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    var c = getchar(io);
+    while c >= 0 {
+        // The shape that repeats everywhere: take it, hand it back.
+        out = buffer.push(heap, out, byte_of(c));
+        c = getchar(io);
+    }
+    return out;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args);
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            let text = collect(h, i);
+            buffer.drop(h, text);
+        }
+    }
+    release(heap); release(io);
+    return 0;
+}
+```
+
+`out = f(h, out, x)` is three tokens longer than `f(&mut out, x)` every
+single time, and it is the cost of linearity stated honestly
+(`docs/porting.md` §9.2 — six sites in one program).
+
+**A function that owns a resource and can fail must hand it back on the
+failing path too.** `read_file` answers `(Buffer, int)` for exactly that
+reason: a tuple is not elegant, and it is not something you can forget
+to write.
+
+---
+
+## 2. A `res` value is consumed exactly once, on every path
+
+This is the largest family of refusals in the suite after plain type
+errors — 19 fixtures. Four ways to get it wrong:
+
+```cancho-refused
+//~ RULE linear-value-unconsumed
+
+// Nothing consumes `heap` before the block ends.
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(io); release(ffi); release(fs); release(args);
+    return 0;
+}
+```
+
+The others: using one after it has moved (`linear-use-after-move`, 8
+fixtures), consuming it in one branch and not another, and taking a
+field out of it instead of taking the whole value apart.
+
+**A capability is a `res` value like any other.** `main` owns what
+`split` hands it and must `release` each one; a helper **borrows**.
+
+---
+
+## 3. Own or borrow, and the row follows
+
+> Owning discharges. Borrowing declares.
+
+`main` owns its capabilities, so its row is `[]` — that is not a gap,
+it is the parameter list saying something stronger. A function handed
+`&!i Io` says `[io_write]`, because that is what it did with it.
+
+```cancho
+import std.io;
+
+// Borrowed, so the row is exact.
+fn greet[&i](io: &!i Io) -> [io_write] int {
+    return io.write_all(io, "hello\n");
+}
+
+// Owns, so the row is empty.
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(heap); release(args);
+    borrow mut io as &!i in { greet(i); }
+    release(io);
+    return 0;
+}
+```
+
+### 3.1 Narrow the body, never widen the row
+
+An effect row is **exact in both directions**: a label the body performs
+must appear, and a label that appears must be performed.
+
+```cancho-refused
+//~ RULE effect-not-declared
+
+import std.io;
+
+fn greet[&i](io: &!i Io) -> [] int {
+    return io.write_all(io, "hello\n");
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(heap); release(args);
+    borrow mut io as &!i in { greet(i); }
+    release(io);
+    return 0;
+}
+```
+
+The fix is `[io_write]` here, because that is what the body does. Where
+a row is wider than the body, **narrow the body** — do not widen the
+row to make the checker stop. `cancho authority` prints the union of
+what a program reaches, and a row that over-declares makes that report
+a lie.
+
+Labels: `io_read`, `io_write`, `err_write`, `fs_read(p)`, `fs_write(p)`,
+`heap`, `args`, `ffi(lib)`.
+
+`fs_read(p)` and `fs_write(p)` are a **text prefix** of the path, and a link inside
+`p` leads out of it: a program narrowed to `fs_read("/data")` reads
+`/data/link/secret` when `link` points elsewhere, and the report still says
+`bounded` (`--output json` marks these labels `"confinement": "lexical"`).
+When a program must stay inside a directory, open it with `open_dir` and use the
+`dir_*` calls on the handle (section 3.7): no link is followed.
+
+### 3.2 Knowing you were asked to stop is a capability, not `Ffi("libc")`
+
+`edition 6;` adds `Signals`, the eighth field of `Split`. Narrow it to the
+signals you claim, and the row says which: `signals("INT,TERM")`, which
+`cancho authority` prints and which keeps the report bounded (the
+`sigblock`/`signal` workaround through `Ffi("libc")` made it `UNBOUNDED`).
+`signals_pending` answers a bitmask of what arrived since the last call and
+never waits; `poller_add_signals` makes the claim something a `Poller`
+wakes for; `signals_close` ends it, and after it the next signal ends the
+process, which is "a second signal kills at once". Claim before the first
+`spawn` (`docs/signals.md`).
+
+```cancho
+edition 6;
+import std.signals as sg;
+
+fn stopped[&w](watch: &!w SignalWatch) -> [signals_read] bool {
+    return sg.any(signals_pending(watch), sg.stop_signals());
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args);
+    release(net); release(clock);
+    let claim = narrow(signals, "INT,TERM");
+    var status = 1;
+    borrow claim as &s in {
+        match signals_watch(s) {
+            Watching::Ok(w) => {
+                var watch = w;
+                borrow mut watch as &!wh in {
+                    if !stopped(wh) { status = 0; }
+                }
+                signals_close(watch);
+            }
+            Watching::Failed(e) => { status = 2; }
+        }
+    }
+    release(claim);
+    return status;
+}
+```
+
+### 3.3 Foreign code: say which library, and read which symbols
+
+`Ffi` is the one capability whose label does not bound what it authorises, so a program that calls C reports `bounded: false`. What it reports *with* that is exact:
+`cancho authority` lists every foreign symbol the program can reach as `scope:symbol` (`unbounded_by`, one per line in `--output json`, so a CI pin diffs an added symbol as one added
+line). A foreign function borrows **exactly one** `Ffi`, naming **one** library (anything else is `foreign-declaration`: a declaration with no capability used to be accepted and
+reported `bounded: true`). A program that calls two libraries narrows to a **set**, written in any order and answered alphabetically, and lends each function only what it needs:
+
+```cancho
+edition 5;
+
+extern fn labs[&f](ffi: &f Ffi("libc"), n: int) -> [ffi("libc")] int;
+extern fn pthread_self[&f](ffi: &f Ffi("libpthread")) -> [ffi("libpthread")] int;
+
+fn magnitude[&f](ffi: &f Ffi("libc"), n: int) -> [ffi("libc")] int {
+    return labs(ffi, n);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock } = split(world);
+    release(io); release(fs); release(heap); release(args); release(net); release(clock);
+    let native = narrow(ffi, "libpthread,libc");
+    var status = 1;
+    borrow native as &f in {
+        if magnitude(f, 0 - 7) == 7 && pthread_self(f) != 0 { status = 0; }
+    }
+    release(native);
+    return status;
+}
+```
+
+The library in `Ffi("...")` is a **claim** the declaration makes; the symbol is the fact. A set is not a text prefix (`Ffi("libc")` no longer narrows to `Ffi("libcrypto")`), and a
+malformed one is `foreign-scope` (`docs/foreign-authority.md`).
+
+### 3.4 Two paths: narrow into several
+
+A program that reads two unrelated files (entropy from `/dev/urandom` and a certificate directory) cannot hold one `Fs` for both without holding `Fs("")`, and then its report says
+`fs_read("")`, which is every file. `narrow` takes one literal or several. With several it consumes the `Fs` (or `Exec`) and answers a **tuple**, one capability narrowed to each literal,
+in the order written; each helper then borrows the one it needs and declares one label:
+
+```cancho
+fn entropy[&f, &o](fs: &f Fs("/dev/urandom"), out: &!o [byte]) -> [fs_read("/dev/urandom")] int {
+    return fs_read(fs, "/dev/urandom", out);
+}
+
+fn trust[&f, &o](fs: &f Fs("/etc/ssl/certs/ca-certificates.crt"), out: &!o [byte]) -> [fs_read("/etc/ssl/certs/ca-certificates.crt")] int {
+    return fs_read(fs, "/etc/ssl/certs/ca-certificates.crt", out);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(io); release(ffi); release(heap); release(args);
+    let (rng, ca) = narrow(fs, "/dev/urandom", "/etc/ssl/certs/ca-certificates.crt");
+    var got = 0;
+    region r {
+        let seed = alloc_slice[r](32, byte_of(0));
+        let pem = alloc_slice[r](4096, byte_of(0));
+        borrow rng as &x in { got = got + entropy(x, seed); }
+        borrow ca as &y in { got = got + trust(y, pem); }
+    }
+    release(rng);
+    release(ca);
+    return 0;
+}
+```
+
+The report names those two paths and nothing under the filesystem else. The literals must be **unrelated**: two equal, or one inside another, is `capability-not-narrowable` (the inner
+one grants nothing the outer does not), as is a literal that does not extend the capability's own path. A path chosen at run time cannot be a literal; the narrowest form for it is a
+fixed *directory* and a run-time name beneath it (`examples/tls_echo_fixed`). `Ffi` and `Signals` narrow to a *set* in one capability (`narrow(ffi, "libc,libm")`), and more than one
+literal on them, or on `Net`, is refused. [`docs/narrowing-into-several.md`](docs/narrowing-into-several.md) has the rule and its limits.
+
+### 3.5 A serial port is a capability, not a termios escape hatch
+
+Edition 8. A serial device is reached through `Tty`, which narrows by a
+device-path prefix exactly as `Fs` does — the same prefix rule, the same
+`narrow` forms, and the same refusal for an empty literal. The port
+handle is `Port`, a `res` value with one descriptor leaf (`Udp`'s shape),
+and the verbs are `tty_open`, `tty_configure` (raw mode, 8N1, a speed —
+one call, no mode algebra), `tty_read` (never blocks; the poller is the
+waiting story), `tty_write`, `tty_flush_input` and `tty_close`, plus
+`poller_add_tty`:
+
+```cancho
+edition 8;
+
+fn ping[&t, &b](tty: &t Tty("/dev"), bus: &b [byte]) -> [tty_open("/dev"), tty_read, tty_write] int {
+    match tty_open(tty, "/dev/ttyACM0") {
+        TtyOpened::Ok(port) => {
+            var got = 0 - 1;
+            borrow mut port as &!p in {
+                if tty_configure(p, 1000000) == 0 {
+                    region r {
+                        let reply = alloc_slice[r](16, byte_of(0));
+                        tty_write(p, bus);
+                        got = tty_read(p, reply);
+                    }
+                }
+            }
+            tty_close(port);
+            return got;
+        }
+        TtyOpened::Failed(errno) => { return 0 - 1; }
+    }
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args);
+    release(net); release(clock); release(signals); release(exec);
+    region r {
+        let bus = alloc_slice[r](1, byte_of(0));
+        let device = narrow(tty, "/dev");
+        borrow device as &t in { ping(t, bus); }
+        release(device);
+    }
+    return 0;
+}
+```
+
+The termios layout, the octal B-constants and the macOS `IOSSIOSPEED`
+two-step are the backend's, written once in Rust — not nine `extern fn`
+declarations carrying a per-platform ABI in program source, which is
+what the robot's spike measured and the whole reason the capability
+exists ([`docs/tty.md`](docs/tty.md)). The report answers `tty_open("/dev")`
+with the prefix and **no `foreign` line**: a program that moves a robot
+can be `bounded: true`.
+
+
+---
+
+### 3.6 A path outside the bound traps; ask first with `exec_covers` and `fs_covers`
+
+`exec_spawn` under `Exec("/opt/x")` and every `Fs("/data")` operation **trap** (the process ends with `SIGILL`, no
+value) when the path is outside the bound, has a `..` in it, or is 4096 bytes or more. That is the backstop. A
+program that has to turn a denied path into a recorded refusal and keep running (a supervisor, a policy layer) asks
+first, with the capability it is about to use (edition 9):
+
+* `exec_covers(exec, path)` and `fs_covers(fs, path)` answer a `bool`: `true` exactly when the operation would not
+  trap, by the same check the operation runs, so there is no second copy of the rule to keep in step. They have no
+  row: asking touches nothing, and `cancho authority` shows the same report with or without the question.
+* `true` is not "it exists" or "it is allowed to run": `/opt/x/missing` is covered and `exec_spawn` answers
+  `Spawned::Failed(ENOENT)`. The check is on the text of the path (no symlink is resolved, nothing is
+  normalised), and `true..x` is outside because the rule is two dots in a row, not a path component.
+* **`Exec("/usr/bin")` allows every program in `/usr/bin`, not one.** The report says `exec("/usr/bin")`, and `/usr/bin/env` or a shell can then
+  start anything. Narrow to the program, `narrow(exec, "/usr/bin/true")`: measured, starting `/usr/bin/env` under it is refused, and the report
+  says `exec("/usr/bin/true")`. The program it allows can still start others, so allow only programs that do not.
+* **`Fs("/data")` bounds the text of a path, not the files it reaches.** A symbolic link inside `/data` that points
+  outside it is followed by the operation, and so is a hard link, and the report still says `fs_read("/data")`.
+  Measured: both were read. If the directory must hold against links, open it once with `open_dir` and read beneath
+  the handle (§3.7): that refuses a symbolic link and is reported as `dir_read`. It does not refuse a hard link, which
+  is another name for the same file; keep untrusted writers out of the directory.
+* Do not write your own `starts_with` over the bound. It will agree with the runtime until the first `/opt/xevil`,
+  `a/../b` or 4096-byte path. `docs/processes.md` §4.13 has the rule.
+
+### 3.7 A directory given at deployment: `Dir`, and `exec_spawn_under`
+
+`narrow` takes a literal, so a directory chosen when the program is installed cannot be in a capability's type, and a function over `Fs("/x")` fixes `/x`. What takes its place is a handle:
+
+* **Files.** Open the directory once, `open_dir(fs, arg(g, 1))`, and write the library over `&Dir` (`std.dirs.open_file`, `dir_open_new`, `dir_rename`, ...). It is generic in the directory, its row is `dir_read`/`dir_write` with no
+  path, and no link is followed. The opener's report still says `fs_read("")`: the path is not known to the program.
+Reading a file whose name comes from outside (an argument, a request) is the case where this matters. Over `Fs("/srv/data")` the name `link/x`, with `link` a symbolic link to elsewhere, is read; over a `Dir` it is refused, and so is `..`. A complete program, checked by the suite:
+
+```cancho
+edition 6;
+
+import std.dirs;
+
+// Read the first chunk of the file called `name` beneath `dir`, or answer -1. The name may come from outside: a symbolic link, a `..` or a
+// name that leads through a link is refused, so the answer never describes a file outside the directory that was opened.
+fn first_chunk[&d, &n, &b](dir: &d Dir, name: &n [byte], into: &!b [byte]) -> [dir_read, file_read] int {
+    var got = 0 - 1;
+    match dirs.open_file(dir, name) {
+        Opened::Ok(file) => {
+            var f = file;
+            borrow mut f as &!h in {
+                match file_read(h, into) {
+                    Read::Got(n) => {
+                        got = n;
+                    }
+                    Read::End => {
+                        got = 0;
+                    }
+                    Read::Failed(e) => {
+                    }
+                }
+            }
+            file_close(f);
+        }
+        Opened::Failed(e) => {
+        }
+    }
+    return got;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(io); release(ffi); release(net); release(clock); release(signals);
+    let data = narrow(fs, "/srv/data");
+    var status = 1;
+    borrow data as &f in {
+        match open_dir(f, "/srv/data") {
+            DirOpened::Ok(d) => {
+                var held = d;
+                borrow args as &g in {
+                    borrow mut heap as &!h in {
+                        let buf = box_slice(h, 4096, byte_of(0));
+                        borrow held as &dd in {
+                            borrow mut buf as &!w in {
+                                if arg_count(g) > 1 {
+                                    if first_chunk(dd, arg(g, 1), contents(w)) >= 0 {
+                                        status = 0;
+                                    }
+                                }
+                            }
+                        }
+                        unbox_slice(h, buf);
+                    }
+                }
+                dir_close(held);
+            }
+            DirOpened::Failed(e) => {
+            }
+        }
+    }
+    release(data);
+    release(args);
+    release(heap);
+    return status;
+}
+```
+
+A hard link is the one thing this does not refuse: it is another name for a file that is already inside the directory, so no open flag can tell. Keep untrusted writers out of the directory.
+
+* **Programs** (edition 9). `exec_spawn_under(exec, dir, "worker.sh", args, env, stdin, stdout, stderr)` starts the program the name names *in that directory*, which is also the child's working directory. It needs the `Exec` that
+  bounds nothing (a narrowed one is `capability-misused`: a run-time directory cannot be shown to lie under a literal), and its row is `exec_under`, so the report says "programs of a directory I was given" and not `exec("")`. The name
+  is relative and has no `..` (`a/b` is fine); an empty one, a rooted one, `..` or 4096 bytes **trap**, so a supervisor asks first: `len(name) > 0 && name[0] != '/' && exec_covers(exec, name)`. `exec_spawn_detached_under` is the same for a worker that starts subprocesses of its own: the child leads a process group, so `capture`'s deadline and `child_kill_group` reach them too, and the row adds `exec_detached` (`docs/processes.md` §4.15).
+* Neither narrows a *prefix the type can show*, and the kernel follows a link inside the directory (`docs/processes.md` §4.14).
+
+## 4. A reference may not outlive its region
+
+11 fixtures. A region is an arena, a `borrow` block, or a caller's
+region parameter, and nothing that points into one may leave it:
+
+```cancho-refused
+//~ RULE reference-escapes-region
+
+fn leak() -> [] &static [byte] {
+    region a {
+        let bytes = alloc_slice[a](4, byte_of(65));
+        return bytes;
+    }
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args);
+    return 0;
+}
+```
+
+Take the region as a parameter instead — `fn f[&r](…) -> [] &r [byte]`
+— so the caller decides how long it lives.
+
+---
+
+## 5. `res` and `val`, and what a container may hold
+
+An arena and a boxed slice hold `val` data **only**: the fill is copied
+into every element, and freeing the run is one `free` that runs nothing,
+so a linear obligation put inside would be dropped rather than
+discharged. 11 fixtures.
+
+`std.vec` is `Vec[T: val]`, honestly. **`std.list` is the collection
+that holds resources**, and the difference is the *shape* rather than
+the generics — `docs/collections.md`.
+
+---
+
+## 6. Five things that cost this repository a compile each
+
+Not rules so much as facts. Each was found by writing a program, and
+each is a checked block below the table — **because the table itself was
+wrong once.**
+
+> **Corrected (#63).** This section shipped with a sixth row saying
+> *"there is no unary minus; write `0 - x`."* There is one: `UnOp::Neg`
+> is in the AST, `-x` parses, and it works on `int` and `float` alike —
+> `examples/newton.cho` had been using it since before that row was
+> written. The claim came from a golden-hash fixture that used `0 - a`,
+> and reading a fixture is not reading the language.
+>
+> The checked code blocks in this document are run by the suite. This
+> table was not, which is exactly why the wrong thing survived in it. It
+> is now.
+
+| | |
+|---|---|
+| **An arena is one 64 KiB chunk (65,536 bytes: 8,192 `int`s or 65,536 `byte`s in all), and exhaustion traps** | Not an error — SIGILL, with a line on stderr naming the cause; a constant size past the chunk is refused at `check` (`region-chunk-exceeded`, `docs/region-limit.md`). **Big data goes on the heap, in a `box_slice`.** `examples/cut/` sized a line buffer to what fit beside its bitmap, and `line-reading.md` §2 is what that cost: a longer line was silently truncated and the program answered the wrong field. **Use `std.buffer` on the heap when the size is not known** |
+| **`alloc_slice` already yields a reference** | A slice *is* a reference. `borrow mut` on one is a reference to a reference, and the refusal says `expected [byte], found &!a [byte]` |
+| **A struct field cannot be `[T]`** | *"`[T]` has no size of its own."* Use a reference, or keep the slice beside the struct rather than in it |
+| **Six escapes, and no `\x` or `\u`** | `\n \r \t \\ \" \0`. A source file is already UTF-8, so `"café 日 😀"` needs none — `docs/strings.md` §8 |
+| **A character is written as one: `'a'` is 97** | A third spelling of an integer, not a type — so `'0' + n % 10`, and `byte_of('\n')` where a `byte` is wanted. Same six escapes with `\'` for `\"`, and non-ASCII is refused — `docs/character-literals.md` |
+| **`len` is a builtin and may not be redeclared** | Nor may any other prelude name. `std.buffer` calls its length `size` for this reason |
+
+Each of those, in a program the suite compiles:
+
+```cancho
+fn facts(x: float) -> [] float {
+    // Unary minus exists, on `int` and `float` alike -- see the
+    // correction above.
+    let negated = -x;
+    // `sqrt` is a builtin and needs no capability: it is one
+    // instruction, so it reaches no library, and its row is `[]`
+    // (`docs/float-math.md` §3).
+    return negated + sqrt(4.0);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(io); release(ffi); release(fs); release(args);
+
+    // Six escapes and no `\x`; a source file is already UTF-8, so a
+    // literal says what it means rather than spelling it out.
+    let text = "café 日 😀";
+    var size = len(text);
+
+    // `alloc_slice` already yields a reference: no `borrow mut`.
+    region a {
+        let room = alloc_slice[a](16, byte_of(0));
+        size = size + len(room);
+        // A character literal is an `int`, so it adds to one directly and
+        // needs `byte_of` to become a byte -- the same conversion a
+        // number needed, with an argument that can be read.
+        room[0] = byte_of('0' + size % 10);
+    }
+    release(heap);
+
+    if facts(2.0) < 0.0 {
+        return size;
+    }
+    return 0;
+}
+```
+
+```cancho-refused
+//~ RULE unsized-type
+
+// A struct field cannot be `[T]`: it has no size of its own.
+struct Holder { bytes: [byte] }
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args);
+    return 0;
+}
+```
+
+---
+
+## 7. Use the library
+
+`std.bytes`, `std.io`, `std.math`, `std.buffer`, `std.option`,
+`std.result`, `std.list`, `std.vec`, `std.fmt`, `std.fmt32` (`f32` text,
+edition 6), `std.bignum`, `std.utf8`, `std.flags`, `std.crypto`, `std.ed25519`, `std.json`,
+`std.map`, `std.http`, `std.route`, `std.test`. Pass `--std` and write the `import` — there is no prelude.
+
+`std.json` parses into a **tape** you provide (`docs/json.md`) rather than
+building a tree, and writes through a `Writer` you move from call to
+call, like a `Buffer`:
+
+```cancho
+import std.buffer;
+import std.json;
+
+// Read `age` from a request body; answer `{"next_age":N}`, or `{"error":...}`.
+fn reply[&h, &s](heap: &!h Heap, body: &s [byte]) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, 64);
+    region a {
+        let tape = alloc_slice[a](json.tape_len(body), 0);
+        let nodes = json.parse(body, tape);
+        w = json.begin_object(heap, w);
+        if nodes < 0 {
+            w = json.put_key(heap, w, "error");
+            w = json.put_string(heap, w, json.error_message(json.error_code(nodes)));
+        } else {
+            w = json.put_key(heap, w, "next_age");
+            w = json.put_int(heap, w, json.to_int(body, tape, json.get(body, tape, 0, "age")) + 1);
+        }
+        w = json.end_object(heap, w);
+    }
+    return json.finish(w);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io);
+    borrow mut heap as &!h in {
+        let ok = reply(h, "{\"age\": 41}");
+        let bad = reply(h, "{\"age\": }");
+        buffer.drop(h, ok);
+        buffer.drop(h, bad);
+    }
+    release(heap);
+    return 0;
+}
+```
+
+A parse error is a value (`nodes < 0`), and a writer misused -- a key
+outside an object, a value with no key -- is a trap, not bad JSON.
+
+`std.http` parses one request head into an integer table you provide and
+`std.route` maps a method and path to an id you chose (`docs/http.md`);
+you `match` on the id, so there is no handler registry:
+
+```cancho
+import std.buffer;
+import std.http;
+import std.route;
+
+// One request in, one response out: 200 with the `:id` segment, 404, 405 or 400.
+fn handle[&h, &r, &q](heap: &!h Heap, router: &r route.Router, request: &q [byte]) -> [heap] buffer.Buffer {
+    let table = box_slice(heap, http.slots(32), 0);
+    let params = box_slice(heap, 2 * route.most_params(router), 0);
+    var out = buffer.empty(heap, 256);
+    borrow mut table as &!tw in {
+        borrow mut params as &!pw in {
+            let t = contents(tw);
+            let p = contents(pw);
+            let n = http.parse(request, t);
+            if n < 0 {
+                out = http.respond_head(heap, out, 400, "text/plain", 0, false);
+            } else {
+                let path = http.path(request, t);
+                let id = route.find(router, http.method(request, t), path, p);
+                if id == 1 {
+                    let who = path[p[0]..p[1]];
+                    out = http.respond_head(heap, out, 200, "text/plain", len(who), http.keeps_alive(t));
+                    out = buffer.append(heap, out, who);
+                } else if id == 0 - 2 {
+                    out = http.respond_head(heap, out, 405, "text/plain", 0, false);
+                } else {
+                    out = http.respond_head(heap, out, 404, "text/plain", 0, false);
+                }
+            }
+        }
+    }
+    unbox_slice(heap, params);
+    unbox_slice(heap, table);
+    return out;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io);
+    borrow mut heap as &!h in {
+        var router = route.empty(h);
+        router = route.add(h, router, "GET", "/users/:id", 1);
+        borrow router as &r in {
+            let ok = handle(h, r, "GET /users/42 HTTP/1.1\r\nHost: x\r\n\r\n");
+            let wrong = handle(h, r, "DELETE /users/42 HTTP/1.1\r\nHost: x\r\n\r\n");
+            buffer.drop(h, ok);
+            buffer.drop(h, wrong);
+        }
+        route.drop(h, router);
+    }
+    release(heap);
+    return 0;
+}
+```
+
+An incomplete head is a value too (`http.is_incomplete`): read more and call
+`parse` again. A request that is ambiguous about where its body ends --
+obsolete line folding, two different `Content-Length`s, a `Transfer-Encoding`
+beside a length -- is refused, not guessed at.
+
+**A function earns its way into `std` by a program asking for it**, and
+that is how most of these arrived — `std.crypto` is named as the one
+exception in `docs/crypto.md`'s own header. If you need something that
+is not there, write it in your program first; it moves into the library
+when a
+*second* program needs it.
+
+---
+
+### 7.1 `Option`, `Result`, loops and text: what a program that returns an error needs
+
+Four facts a model gets wrong when it brings habits from another language.
+Each is a checked block, so none of this can go stale.
+
+**`Option` and `Result` are enums you import, and you build a value with
+its variant, qualified by the module.** There are no `ok()`, `err()` or
+`some()` functions. The type is written with the module too:
+
+```cancho
+import std.option;
+import std.result;
+
+fn halve(n: int) -> [] result.Result[int, &static [byte]] {
+    if n < 0 {
+        return result.Result::Err("negative");
+    }
+    return result.Result::Ok(n / 2);
+}
+
+fn first_over(a: int, b: int, limit: int) -> [] option.Option[int] {
+    if a > limit {
+        return option.Option::Some(a);
+    }
+    if b > limit {
+        return option.Option::Some(b);
+    }
+    return option.Option::None;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(heap);
+    return 0;
+}
+```
+
+You take a value apart with `match`, and **every arm returns or assigns**:
+
+```cancho
+import std.option;
+import std.result;
+
+fn halve(n: int) -> [] result.Result[int, &static [byte]] {
+    if n < 0 {
+        return result.Result::Err("negative");
+    }
+    return result.Result::Ok(n / 2);
+}
+
+fn halved_or_zero(n: int) -> [] int {
+    match halve(n) {
+        result.Result::Ok(v) => { return v; }
+        result.Result::Err(_) => { return 0; }
+    }
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(heap);
+    return halved_or_zero(10) - 5;
+}
+```
+
+The helper-function spelling is refused, with the rule that says the name
+is not a function:
+
+```cancho-refused
+//~ RULE not-a-function
+import std.result;
+
+fn halve(n: int) -> [] result.Result[int, &static [byte]] {
+    return result.ok(n / 2);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(heap);
+    return 0;
+}
+```
+
+**There is no `break` and no `continue`.** Put the stop in the loop's
+condition, with a flag:
+
+```cancho
+fn index_of[&r](s: &r [byte], c: int) -> [] int {
+    var i = 0;
+    var found = 0 - 1;
+    while i < len(s) && found < 0 {
+        if int_of(s[i]) == c {
+            found = i;
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(heap);
+    return index_of("abc", 98) - 1;
+}
+```
+
+```cancho-refused
+//~ RULE unknown-name
+fn first_space[&r](s: &r [byte]) -> [] int {
+    var i = 0;
+    while i < len(s) {
+        if int_of(s[i]) == 32 {
+            break;
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(heap);
+    return 0;
+}
+```
+
+**There is no string type: text is bytes, and a `byte` is not an `int`.**
+`&r [byte]` is a string you read (`len(s)`, `s[i]`); a `Buffer` is text you
+build, and it is a resource, so you return it or drop it. Compare an
+element with `int_of`, and build with `append`, `push` and `push_nat`:
+
+```cancho
+import std.buffer;
+
+fn is_digit(c: int) -> [] bool {
+    return c >= 48 && c <= 57;
+}
+
+fn digits_then_unit[&h, &r](heap: &!h Heap, s: &r [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 16);
+    var i = 0;
+    var n = 0;
+    while i < len(s) && is_digit(int_of(s[i])) {
+        n = n * 10 + (int_of(s[i]) - 48);
+        i = i + 1;
+    }
+    out = buffer.append(heap, out, "n=");
+    out = buffer.push_nat(heap, out, n);
+    out = buffer.push(heap, out, byte_of(10));
+    return out;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io);
+    var shown = 0;
+    borrow mut heap as &!h in {
+        let text = digits_then_unit(h, "42s");
+        // Read it in a borrow that ends before the drop.
+        borrow text as &t in {
+            shown = buffer.size(t);
+        }
+        buffer.drop(h, text);
+    }
+    release(heap);
+    return shown - 5;
+}
+```
+
+A byte compared with an integer literal is the refusal a model meets first:
+
+```cancho-refused
+//~ RULE type-mismatch
+fn is_zero[&r](s: &r [byte]) -> [] bool {
+    return s[0] == 48;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(heap);
+    return 0;
+}
+```
+
+The second refusal is the one that repeats: a function wants text to read
+(`&r [byte]`) and you hold a `Buffer`. A `Buffer` is not a slice, so
+passing it is `expected [byte], found Buffer`, and writing it again the
+same way is refused again. Borrow the buffer, take its contents with
+`buffer.bytes`, and pass that:
+
+```cancho-refused
+//~ RULE type-mismatch
+import std.buffer;
+
+fn first[&r](s: &r [byte]) -> [] int {
+    return int_of(s[0]);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io);
+    var got = 0;
+    borrow mut heap as &!h in {
+        var b = buffer.empty(h, 4);
+        b = buffer.push(h, b, byte_of(7));
+        got = first(b);
+        buffer.drop(h, b);
+    }
+    release(heap);
+    return got;
+}
+```
+
+```cancho
+import std.buffer;
+
+fn first[&r](s: &r [byte]) -> [] int {
+    return int_of(s[0]);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi); release(fs); release(args); release(io);
+    var got = 0;
+    borrow mut heap as &!h in {
+        var b = buffer.empty(h, 4);
+        b = buffer.push(h, b, byte_of(7));
+        borrow b as &t in {
+            got = first(buffer.bytes(t));
+        }
+        buffer.drop(h, b);
+    }
+    release(heap);
+    return got - 7;
+}
+```
+
+---
+
+### 7.2 Lists and owned bytes (edition 5 or later)
+
+A collection of strings is a `std.list` of owned byte boxes. Four facts, each
+a checked block. The examples say `edition 7;`, whose `Split` has nine fields;
+`copy_into` needs edition 5 or later, and a file that does not say so does not
+see the name.
+
+**An owned string is a `Box` of bytes.** Make one with `box_slice`, fill it
+through a unique borrow with `copy_into`, read it through a borrow with
+`contents`, and free it with `unbox_slice`:
+
+```cancho
+edition 7;
+fn copy_of[&h, &r](heap: &!h Heap, s: &r [byte]) -> [heap] Box[[byte]] {
+    let b = box_slice(heap, len(s), byte_of(0));
+    borrow mut b as &!w in {
+        copy_into(contents(w), s);
+    }
+    return b;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(net); release(clock); release(signals); release(exec);
+    var n = 0;
+    borrow mut heap as &!h in {
+        let b = copy_of(h, "abc");
+        borrow b as &r in {
+            n = len(contents(r));
+        }
+        unbox_slice(h, b);
+    }
+    release(heap);
+    return n - 3;
+}
+```
+
+**A list is `list.List::Empty` or `list.List::Cons(head, rest)`, where `rest`
+is a `Box` of the rest.** `list.push` adds to the **front**; `list.length`
+counts; there is no `list.empty()`, `list.nil()` or `list.new()`, and no
+`Nil` variant. You read a list through a reference with `match`, stepping to
+the rest with `contents(rest)`, and you free it with a loop you write
+(`unbox(heap, rest)`), because only the owner of an element knows how to end
+one:
+
+```cancho
+edition 7;
+import std.list;
+
+fn copy_of[&h, &r](heap: &!h Heap, s: &r [byte]) -> [heap] Box[[byte]] {
+    let b = box_slice(heap, len(s), byte_of(0));
+    borrow mut b as &!w in {
+        copy_into(contents(w), s);
+    }
+    return b;
+}
+
+fn free_all[&h](heap: &!h Heap, fields: list.List[Box[Box[[byte]]]]) -> [heap] int {
+    match fields {
+        list.List::Empty => { return 0; }
+        list.List::Cons(field, rest) => {
+            unbox_slice(heap, unbox(heap, field));
+            return 1 + free_all(heap, unbox(heap, rest));
+        }
+    }
+}
+
+fn total_len[&l](fields: &l list.List[Box[Box[[byte]]]]) -> [] int {
+    match fields {
+        list.List::Empty => { return 0; }
+        list.List::Cons(field, rest) => {
+            return len(contents(contents(field))) + total_len(contents(rest));
+        }
+    }
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(net); release(clock); release(signals); release(exec);
+    var n = 0;
+    borrow mut heap as &!h in {
+        var fields: list.List[Box[Box[[byte]]]] = list.List::Empty;
+        fields = list.push(h, fields, box(h, copy_of(h, "bc")));
+        fields = list.push(h, fields, box(h, copy_of(h, "a")));
+        borrow fields as &r in {
+            n = total_len(r) + list.length(r);
+        }
+        free_all(h, fields);
+    }
+    release(heap);
+    return n - 5;
+}
+```
+
+**A list of strings is `List[Box[Box[[byte]]]]`, one `Box` more than it looks
+like it needs.** A plain `List[Box[[byte]]]` type-checks and then fails to
+compile once it is walked through a reference (the compiler cannot bind a
+payload wider than one leaf: alpibrusl/cancho#461), so each field is a `Box`
+holding the `Box` of bytes, as in the block above (`box(h, copy_of(h, ..))`
+to wrap, `contents(contents(field))` to read).
+
+The names a model brings from other languages are refused, each with the rule
+that tells it so:
+
+```cancho-refused
+//~ RULE not-a-function
+edition 7;
+import std.list;
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(net); release(clock); release(signals); release(exec);
+    var n = 0;
+    borrow mut heap as &!h in {
+        var fields: list.List[Box[Box[[byte]]]] = list.nil();
+        n = list.length(fields);
+    }
+    release(heap);
+    return n;
+}
+```
+
+```cancho-refused
+//~ RULE unknown-name
+edition 7;
+import std.list;
+
+fn count[&l](fields: &l list.List[int]) -> [] int {
+    match fields {
+        list.List::Nil => { return 0; }
+        list.List::Cons(_, rest) => { return 1 + count(contents(rest)); }
+    }
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi); release(fs); release(args); release(io); release(net); release(clock); release(signals); release(exec); release(heap);
+    return 0;
+}
+```
+
+---
+
+## 8. What this language does not have
+
+Saying these plainly saves a cycle: no borrow checker (regions instead),
+no traits, no closures or function values, no `break` or `continue`, no string type (§7.1), no `comptime` beyond
+`static` and constant folding, no async, no generics over effects, no
+warnings — a diagnostic is a refusal.
+
+`int` is 64-bit and **traps** on overflow rather than wrapping;
+`wrapping_add` and its two siblings are how you ask for wraparound when
+that is the intent.
+
+---
+
+## 9. Where to read more
+
+| | |
+|---|---|
+| The rules of the type system | `docs/linearity-and-effects.md` |
+| What a refusal means, as data | `docs/agent-errors.md` |
+| The CLI as data, not a doc that can drift | `docs/agent-cli.md` |
+| What a program can reach, and how it is reported | `docs/reach.md`, `docs/authority.md` |
+| Which collection holds a resource | `docs/collections.md` |
+| Everything else | `docs/README.md` indexes all 42, with a one-line status each |
+
+=== docs/editions.md section 7 at d44389e2: what each edition adds ===
+## 7. What `Net` needs from this
+
+**Edition 2 is edition 1 plus `Net`**: the `net` field on `Split`, the
+`net_in` and `net_out` labels, and the socket builtins. Built so far
+(slice 1, [`connect.md`](connect.md) §9): the `net` field, `net_out`,
+and `connect`. `net_in` and the rest of the socket builtins are slice
+3. An edition-1 file's `split` returns today's five fields, and its
+programs cannot reach `Net`, which they never could. The 210 files
+that destructure `Split` stay as they are. A program that wants the
+network writes `edition 2;` in the file whose `main` calls `split`.
+
+`Split` is two declarations of one source name rather than a sixth
+field appended to the existing one, and that is the part §6.2 did not
+anticipate: `Split` is `res` by inference, so a sixth field nothing
+edition-gated could unname would still have to be consumed by every
+caller, which is exactly the break an addition must not cause. Name
+resolution now asks two questions where it asked one — is this
+declaration visible at all, and (new) is it the latest one this file's
+edition can see — everywhere a written name resolves to a declaration,
+not only in `resolve_type_at`.
+
+A program can mix editions. Library files written in edition 1 are
+used by an edition-2 `main` unchanged, since nothing in them mentions
+`Net`. What an edition-1 file cannot do is name something only edition 2
+has, and that is refused like any other unknown name.
+
+**Edition 5 is edition 4 plus the socket handles**
+([`native-sockets.md`](native-sockets.md)): the types `Listener`, `Conn`,
+`Listening`, `Accepted`, `Received` and `Sent`, the builtins
+`tcp_listen`, `tcp_accept`, `conn_read`, `conn_write`, the two
+`*_nonblocking` and the two `*_close`, and the `conn_accept`,
+`conn_read` and `conn_write` labels. Purely additive, so no `Split`
+changes: an edition-5 file's `split()` is edition 2's, with `net`.
+
+One rule this edition tightened rather than added: a user type named like
+a *prelude* type used to be refused whatever the file's edition
+(`BuiltinRedeclared`), so a file that declared its own `Net` or `Thread`
+was refused even at an edition that cannot name them. The check now asks
+the file's edition, which `Conn` -- a name a great many programs want --
+would otherwise have broken (`tests/accept/socket_names_are_edition_five.cho`).
+
+**Edition 6 is edition 5 plus the signal capability**
+([`signals.md`](signals.md)): the types `Signals`, `SignalWatch` and
+`Watching`, the builtins `signals_watch`, `signals_pending`,
+`poller_add_signals` and `signals_close`, the labels `signals("...")` and
+`signals_read`, and **an eighth field on `Split`**. That last is the
+additive change this document's §5 names, and it is why this is an edition
+and not a fifth slice of edition 5: slice 4 of
+[`native-sockets.md`](native-sockets.md) added `clock` to edition 5's
+`Split` because no edition-5 file destructured it yet, and that argument
+expired when 48 `.cho` files in this repository (and the programs embedded
+in three conformance modules, and every service built on them) came to
+write the seven fields. `Split` is now four declarations of one name; an
+edition-5 file's `split()` still answers seven.
+
+Edition 6 also has the **directory handle**
+([`directory-handles.md`](directory-handles.md)): the types `Dir` and
+`DirOpened`, the builtins `open_dir`, `dir_enter`, `dir_open_read`,
+`dir_close`, `dir_open_new`, `dir_open_append`, `dir_rename`, `dir_remove` and
+`dir_sync`, and the labels `dir_read` and `dir_write`. Purely additive, like edition 5's
+later slices: no edition-6 file in this repository declared any of the names. The same holds
+for **directory listing** ([`directory-listing.md`](directory-listing.md)): the
+types `DirList`, `Listing`, `Listed` and `DirStat` and the builtins `dir_list`,
+`dir_next`, `dir_list_close` and `dir_stat`, under the existing `dir_read`.
+
+And it has **`value_barrier`** ([`value-barrier.md`](value-barrier.md)), a builtin for constant-time code. Purely additive in
+the same way: no edition-6 file declared the name. `std/bigmod.cho` and `std/ecdh.cho` are the first `std` modules to declare
+`edition 6;`, to use it.
+
+And it has **`f32`** ([`f32.md`](f32.md)): the type, the `f32` literal suffix, and the builtins `f32_of`,
+`float_of32`, `bits_of32` and `f32_of_bits`. Purely additive, and counted first as `file-handles.md`
+§4.2 asks: `f32` or any of the four names appears in **0 of the 547** `.cho` files under `tests/`,
+`examples/`, `std/`, `packages/` and `benches/`, so it joined edition 6 rather than opening a
+seventh, as `value_barrier` did. An earlier file still owns every one of those names
+(`tests/accept/f32_names_are_edition_five.cho`).
+
+**Edition 7 is edition 6 plus the capability to start a program**
+([`processes.md`](processes.md)): the types `Exec`, `Child`, `Pipe`, `ChildEnd`,
+`Stdio`, `Piped`, `Spawned` and `Exited`, the builtins `pipe_open`, `exec_spawn`,
+`exec_spawn_in`, `child_wait`, `child_kill`, `pipe_read`, `pipe_write`, `pipe_nonblocking`,
+`pipe_close`, `child_end_close`, `poller_add_pipe` and `poller_add_child`, the labels `exec("...")`, `child_signal`,
+`pipe_read` and `pipe_write`, and **a ninth field on `Split`**, `exec`. The ninth
+field is why this is an edition and not a later slice of edition 6, for the reason
+the eighth was: edition-6 files already destructure eight fields. `Split` is now five
+declarations of one name; an edition-6 file's `split()` still answers eight.
+
+Edition 7 also has **`float_of_bits`** ([`floating-point.md`](floating-point.md) §4.1), `bits_of`'s inverse, a
+bitcast and a name an older file may already declare (`tests/reject/float_of_bits_is_edition_seven.cho`), and
+**`dir_rename_new`** ([`directory-handles.md`](directory-handles.md) §3, slice 4), the rename
+that never replaces a name, and `dir_mode` and `dir_own_mode` ([`directory-listing.md`](directory-listing.md) §3.5).
+Each is a builtin under an existing label and a name an older file may already declare, so it is absent before
+edition 7 (`tests/reject/dir_rename_new_is_edition_seven.cho`) and nothing else about edition 6 changes.
+
+**Edition 12 is edition 11 plus the device capabilities** ([`camera.md`](camera.md), [`audio.md`](audio.md), [`device-backends.md`](device-backends.md)): the types `Camera`, `Cam`, `CameraOpened`, `Mic`, `Capture`, `MicOpened`, `Speaker`, `Playback` and `SpeakerOpened`, the builtins `camera_open`, `camera_configure`, `camera_next`, `camera_close`, `mic_open`, `mic_configure`, `mic_read`, `mic_close`, `speaker_open`, `speaker_configure`, `speaker_write` and `speaker_close`, the labels `camera_open("...")`, `camera_next`, `mic_open("...")`, `mic_read`, `speaker_open("...")` and `speaker_write`, and **three more `Split` fields**: `io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker`. `Split` changes shape, which is why this is an edition and not a later slice of 11, for the reason edition 8 and edition 11 were: an edition-11 file destructures eleven fields, and that pattern is `arity-mismatch` against an edition-12 `split()` (`tests/reject/split_eleven_is_edition_eleven.cho`). `Split` is now eight declarations of one name; an edition-11 file's `split()` still answers the eleven fields it did. *(The first version of `camera.md` §6 put the field behind edition 8 as "additive"; it is not, and was corrected before any code.)* Edition 12 also has **`dir_rmdir`** ([`directory-links.md`](directory-links.md) §3, slice 1): `unlinkat` with `AT_REMOVEDIR`, a name a program may declare for itself, so absent before edition 12 (`tests/reject/dir_rmdir_is_edition_twelve.cho`). It adds no type, no label (`dir_write`) and no `Split` field. So does **`dir_readlink`** (`dir_read`), and **`dir_symlink`** adds one label of its own, `dir_symlink` ([`directory-links.md`](directory-links.md) §4, D2), so that an authority report shows who could make a link; neither adds a type or a `Split` field (`tests/reject/dir_symlink_is_edition_twelve.cho`). So does **`dir_nlink`** (`dir_read`, [`directory-nlink.md`](directory-nlink.md)): how many names a file has, so a program can refuse a hard link; no type, no label and no `Split` field (`tests/reject/dir_nlink_is_edition_twelve.cho`). It is in the compiler in cancho only ([`builtin-tables.md`](builtin-tables.md)).
+
+**Edition 11 is edition 10 plus the network split in two** ([`net-bounds.md`](net-bounds.md) §3): the types `Out` and `Ports`, and
+**an eleventh `Split` field in place of `net`**: `io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty`. `Split` changes
+shape, which is why this is an edition and not a later slice of 10: an edition-10 file destructures `net`, and that pattern is
+`arity-mismatch` against an edition-11 `split()` (`tests/reject/split_net_is_edition_ten.cho`). The dial verbs take a borrowed `Out`
+(or `Net`) and the listen verbs a borrowed `Ports` (or `Net`), so a package written earlier and handed a `Net` keeps working;
+nothing in an edition-11 file can make a `Net`. `Split` is now seven declarations of one name; an edition-10 file's `split()`
+still answers the ten fields it did.
+
+**Edition 10 is edition 9 plus exact host matching in a `Net` bound** ([`net-bounds.md`](net-bounds.md) §2.3). Not a name but a
+meaning: before edition 10 the host half of a bound is a prefix (`127.0.0.1` admits `127.0.0.10`, `ns1.example.com` admits
+`ns1.example.com.attacker.net`), and from it the host is the whole name, or `*.suffix` for one more label, with an empty host
+half still admitting every name. That cannot join a closed or open earlier edition, since it would change what an existing file
+does, so it opens 10. `Split` is unchanged, no label or builtin is added, and a file that declares `edition 10` hashes differently from
+its edition-9 text (§6.3); no other file's hash moves.
+
+**Edition 9 is edition 8 plus the word-at-a-time scan** ([`word-scan.md`](word-scan.md)): the builtins `load_le64`,
+`byte_mask64`, `trailing_zeros`, `leading_zeros` and `popcount`. It exists because §6.4 closes edition 7 and edition 8 is the serial-port capability (the freeze: a name
+added to a closed edition could shadow a user's own), and these are exactly the names a program may declare for itself: `popcount` and
+`trailing_zeros` are what anyone writes by hand before the language has them (`tests/accept/word_scan_beside_own_names.cho`
+declares all five at edition 7 and means its own). `Split` is unchanged, so an edition-9 file destructures the ten fields
+edition 8 does. A file that declares `edition 9` hashes differently from its edition-8 text (§6.3), which touches only the
+files that adopt it; no other file's hash moves (`word-scan.md` §6 counts it).
+
+And **`read_bytes`** ([`standard-input.md`](standard-input.md) §7), standard input in bulk under the existing
+`io_read` label: `read_bytes(io, into) -> [io_read] Read`, with `file_read`'s own `Read`. A builtin under an existing
+label and a name a program may already declare (it is a natural name for a user function), so it is absent before
+edition 9 (`tests/reject/read_bytes_is_edition_nine.cho`) and nothing else about edition 8 changes. It adds no type, no
+label and no `Split` field. It was written against edition 7 and moved to edition 9 when that edition was found closed
+(§6.4) with word-scan opening 9. Adding it moved no identity: `cancho ids --std` over a program that imports every
+`std` module gives the same hashes before and after (counts in the PR), and the repository's programs give the same list
+(`std.json.parse_with`, which came in the same change, is a new `std` name, so it adds a `body` and a `sig` line and
+changes none; `std` modules are not editions).
+
+Edition 7 also has **`ghash_update`** ([`crypto-builtins.md`](crypto-builtins.md) §3), which #382 **retired but kept**. #382
+added **`aes_ctr32`, `ghash_powers`, `gcm_tag` and `gcm_tag_diff`** ([`gcm-wide.md`](gcm-wide.md) §3.4) to **edition 9**, the
+latest, for the reason the word-scan builtins are there: edition 7 is closed (§6.4) and these are names a program may declare
+for itself (`std/gcm.cho` declares `edition 9`). *(Corrected before merge: the first version of #382 put them in edition 7,
+written while edition 7 was still open.)* `std.gcm` stopped calling `ghash_update`, but the builtin still reads and still answers what it did (a block at a time,
+now computed with the new reduction), so a program written against it before #382 still compiles and runs. *(Corrected
+before merge: the first version of #382 removed it within the edition, and `scripts/history.py --explain`
+(`stability-exemptions.md`) showed the cost: `std/gcm.cho` as it stood before #382 stopped reading, a `not-a-function` past the
+recorded count. Keeping it costs one small function, emitted only in a module that calls it.)* A retired builtin is
+documented as such where it is declared, and nothing in this repository calls it.
+
+Edition 9 also has **`tcp_listen_on`** ([`native-sockets.md`](native-sockets.md) §12, #498): `tcp_listen` bound to one IPv4 address named by a
+string literal, under the existing `net_in` label, with the inbound bound reading as a port, a `host:port` or a host. A builtin under an existing label
+and a name a program may declare for itself, so it is absent before edition 9 (`tests/reject/tcp_listen_on_is_edition_nine.cho`). It adds no type, no label
+and no `Split` field, and `tcp_listen` is unchanged.
+
+Edition 9 also has **`hw_sha256`, `sha256_blocks` and `sha256_block_words`** ([`sha256-builtin.md`](sha256-builtin.md) §3,
+#445), for the same reason as #382's: edition 7 is closed and these are names a program may declare for itself. `std/crypto.cho`
+declares `edition 9` to call them, which moves its own hashes and no other file's (§6.3).
+
+Edition 9 also has **`exec_spawn_detached`, `child_release` and `child_pid`** ([`processes.md`](processes.md) §4.11, #524), and with them
+the label **`exec_detached`**: names a program may declare for itself, so absent before edition 9
+(`tests/reject/child_release_is_edition_nine.cho`). The label is reachable only through those builtins, so no older file can
+name it, perform it or be broken by it; it adds no type and no `Split` field. **`exec_spawn_detached_under`** ([`processes.md`](processes.md) §4.15, #562) is the same with a child that leads a session and a process group of its own, so `capture`'s deadline reaches what the worker started; its row is `exec_under` and `exec_detached`, and it is absent before edition 9 as well.
+
+Edition 9 also has **`child_kill_group`** ([`processes.md`](processes.md) §4.12, #533): `child_kill`'s signals to the process group a
+detached child leads, a name a program may declare for itself, so absent before edition 9
+(`tests/reject/child_kill_group_is_edition_nine.cho`). It is a second builtin and not a change to `child_kill` because edition 7
+is closed (§6.4). It adds no type, no label (`child_signal`) and no `Split` field; `std/process.cho` declares `edition 9` to call it,
+which moves its own hash and no other file's (§6.3).
+
+Edition 9 also has **`dir_mkdir`** ([`directory-handles.md`](directory-handles.md) §3, slice 5, #595): `mkdirat` with a mode, a name a
+program may declare for itself, so absent before edition 9 (`tests/reject/dir_mkdir_is_edition_nine.cho`). It adds no type, no label
+(`dir_write`) and no `Split` field, and no standard-library file changes edition for it.
+
+Edition 9 also has **`dir_open_new_mode`** ([`directory-handles.md`](directory-handles.md) §3 item 6, #596): `dir_open_new` with the permission bits the file is made with. It is a second builtin and not a change to `dir_open_new` because edition 7 is closed (§6.4), and a name a program may declare for itself, so absent before edition 9 (`tests/reject/dir_open_new_mode_is_edition_nine.cho`). It adds no type, no label and no `Split` field.
+
+Edition 9 also has **`exec_covers` and `fs_covers`** ([`processes.md`](processes.md) §4.13, #535): `bool` predicates that answer whether
+`exec_spawn` (or an `Fs` operation) would take a path under the capability's bound or trap, by the same emitted check. Names a program
+may declare for itself (cancho-forge's supervisor wrote its own), so absent before edition 9
+(`tests/reject/exec_covers_is_edition_nine.cho`, `fs_covers_is_edition_nine.cho`). They have no row, add no type, no label and no `Split`
+field, and the trap of an operation outside its bound is unchanged in every edition.
+
+Edition 9 also has **`exec_spawn_under`** ([`processes.md`](processes.md) §4.14, #534): `exec_spawn_in` whose program is a name resolved in the `Dir`, under the `Exec` that bounds nothing, with a new path-free label `exec_under`. A name a program may declare for itself, so absent before edition 9 (`tests/reject/exec_spawn_under_is_edition_nine.cho`); it adds no type and no `Split` field.
+
+---
+

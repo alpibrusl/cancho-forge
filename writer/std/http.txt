@@ -1,0 +1,152 @@
+// Where in the input the problem is, for a log line.
+pub fn error_position(result: int) -> [] int {
+// Which problem, `1` to `12`; `0` for a successful result.
+pub fn error_code(result: int) -> [] int {
+// `true` for the one refusal that is not a refusal: the head has not all
+// arrived. A server reads more and calls `parse` again.
+pub fn is_incomplete(result: int) -> [] bool {
+// The one-line reason, for a `400` body or a log.
+pub fn error_message(code: int) -> [] &static [byte] {
+// The largest request head accepted: past this with no blank line, the
+// answer is "too large" rather than "incomplete", so a peer cannot make a
+// server buffer without bound.
+pub fn max_head() -> [] int {
+// Integers the table needs for up to `max_headers` headers.
+//
+//     0  method ends here (it starts at 0)
+//     1  target starts      2  target ends      3  path ends
+//     4  version, 10 or 11
+//     5  header count
+//     6  where the body starts
+//     7  Content-Length, or -1 if there is none
+//     8  flags: 1 chunked, 2 keep-alive
+//     16 + 4*i  header i: name start, name end, value start, value end
+pub fn slots(max_headers: int) -> [] int {
+// Read one request head from `src` into `table`.
+//
+// `src` may hold more than the head -- the start of the body, or the next
+// request of a pipelined connection -- and `parse` does not look past the
+// blank line. On success the answer is the offset where the body starts.
+// `table` must be at least `slots(n)` long for the `n` headers a caller is
+// willing to accept; more than that is refused (`error_code` 7).
+//
+// Strictness is the point (the module comment). Every refusal says where.
+pub fn parse[&s, &t](src: &s [byte], table: &!t [int]) -> [] int {
+pub fn method[&s, &t](src: &s [byte], table: &t [int]) -> [] &s [byte] {
+// The whole request target, `/a/b?c=d` as sent.
+pub fn target[&s, &t](src: &s [byte], table: &t [int]) -> [] &s [byte] {
+// The part before any `?`, still percent-encoded.
+pub fn path[&s, &t](src: &s [byte], table: &t [int]) -> [] &s [byte] {
+// The part after the `?`, or empty.
+pub fn query[&s, &t](src: &s [byte], table: &t [int]) -> [] &s [byte] {
+// 10 or 11.
+pub fn version[&t](table: &t [int]) -> [] int {
+pub fn header_count[&t](table: &t [int]) -> [] int {
+// Where the body starts in the source `parse` was given.
+pub fn body_start[&t](table: &t [int]) -> [] int {
+// The declared body length, or -1 when there is none or it is chunked.
+pub fn content_length[&t](table: &t [int]) -> [] int {
+pub fn is_chunked[&t](table: &t [int]) -> [] bool {
+// Whether the connection stays open after this request: HTTP/1.1 unless it
+// said `close`, HTTP/1.0 only if it said `keep-alive`.
+pub fn keeps_alive[&t](table: &t [int]) -> [] bool {
+pub fn header_name[&s, &t](src: &s [byte], table: &t [int], i: int) -> [] &s [byte] {
+pub fn header_value[&s, &t](src: &s [byte], table: &t [int], i: int) -> [] &s [byte] {
+// The head of a response that has no body at all: `204 No Content` and `304
+// Not Modified`. Neither may carry a `Content-Length` (RFC 9110 §8.6, §15.3.5)
+// or has any use for a `Content-Type`, which `respond_head` always writes, so
+// they need their own: the status line, `Connection`, whatever `extra` lines
+// are given (`ETag: ...`, `Location: ...`), and the blank line.
+//
+// Traps on any other status -- a `200` with no length on a keep-alive
+// connection has no end the client can find -- and on a bad `extra`, as
+// `respond_head_with` does (a missing final CRLF is supplied, as there).
+pub fn respond_no_content[&h, &e](heap: &!h Heap, out: buffer.Buffer, status: int, keep_alive: bool, extra: &e [byte]) -> [heap] buffer.Buffer {
+// The index of the first header named `name` (compared ignoring ASCII
+// case; `name` is written lowercase), or -1.
+pub fn find_header[&s, &t, &n](src: &s [byte], table: &t [int], name: &n [byte]) -> [] int {
+// The value of the first header named `name`, or an empty slice. A header
+// that is present and empty and one that is absent look the same here;
+// `find_header` tells them apart.
+pub fn header[&s, &t, &n](src: &s [byte], table: &t [int], name: &n [byte]) -> [] &s [byte] {
+// The value of a hex digit (either case), or -1.
+pub fn hex_value(c: int) -> [] int {
+// Decode `%XX` escapes of `text` into `out`, answering how many bytes were
+// written, or -1 for a malformed escape or no room. `plus_is_space` is for
+// a query string, where `+` means a space; a path must not set it.
+//
+// A decoded `%00` is written like any other byte: it is the caller's to
+// refuse, and a router that matches on it as a path segment simply will
+// not find a route.
+pub fn percent_decode[&t, &o](text: &t [byte], out: &!o [byte], plus_is_space: bool) -> [] int {
+// The raw (still encoded) value of query parameter `key`, as `(start,
+// end)` in `query`, or `(-1, -1)`. The first of repeated keys wins. A key
+// with no `=` has an empty value. `key` is compared as written, so an
+// encoded key in the query matches only its encoded spelling.
+pub fn query_value[&q, &k](query: &q [byte], key: &k [byte]) -> [] (int, int) {
+// The standard reason phrase for the codes a server commonly sends.
+pub fn reason(status: int) -> [] &static [byte] {
+// Decode the chunked body that starts at `src[0]` -- just past the head, where
+// `parse` said the body starts -- into `out`.
+//
+// Answers `(consumed, decoded)`: how many bytes of `src` the whole body took,
+// the terminating chunk and its blank line included, and how many bytes of
+// `out` it filled. `consumed` is negative when there is no body to return:
+//
+//     -1  not all of it has arrived (decode again when more has)
+//     -2  a chunk size that is not 1-8 hex digits
+//     -3  framing that is not exactly CRLF where CRLF belongs (a bare LF, a
+//         chunk that is not followed by one, a size line with something after
+//         its digits)
+//     -4  the decoded body would not fit in `out`
+//     -5  a chunk extension (`;...`) or trailer fields, which this refuses
+//
+// **Strict on purpose.** Chunk extensions and trailers are where request
+// smuggling lives, nothing here needs them, and refusing is one line where
+// interpreting them correctly is a page. A decoded byte is copied once, from
+// `src` to `out`; `src` is not modified. When more bytes arrive the decode
+// starts again from the first chunk -- cost proportional to the body, which is
+// bounded by `out`.
+pub fn dechunk[&s, &o](src: &s [byte], out: &!o [byte]) -> [] (int, int) {
+// Whether `dechunk` is only waiting for more bytes.
+pub fn dechunk_incomplete(consumed: int) -> [] bool {
+// What a refusal from `dechunk` means, for a response body.
+pub fn dechunk_message(consumed: int) -> [] &static [byte] {
+// Whether `extra` is zero or more header lines -- `name: value`, each ended
+// by a CRLF, except that the last may stop at the end of the text -- and
+// nothing else: a name of token characters, a value of the characters a value
+// may hold, and no bare CR or LF anywhere. A missing final CRLF is what a
+// caller writing `"Allow: GET"` leaves out and the head writers supply, so it
+// is accepted; a bare CR or LF, a NUL, a line without `name: value`, or a
+// blank line is not, and stays refused (`docs/http.md`, the 405 row). It is
+// what `respond_head_with` and `respond_no_content` insist on before they let
+// a caller's text into a response head.
+pub fn valid_extra[&e](extra: &e [byte]) -> [] bool {
+// `respond_head`, with more header lines: `extra` is a block of lines --
+// `Allow: GET, POST\r\n` -- written between `Connection` and the blank line;
+// the last line's CRLF may be left out (`"Allow: GET"` and `"Allow: GET\r\n"`
+// give the same bytes). It is the one place a response head takes text from a
+// caller that is not a content type, so it is checked as strictly: **anything
+// but `name: value` lines traps** (`valid_extra`), for the reason a header
+// injection does. A caller that cannot afford a trap checks `valid_extra`
+// first; `http.server`'s `reply*` do and answer a 500.
+// `Content-Type`, `Content-Length` and `Connection` are this function's own;
+// naming one of them again in `extra` is the caller's bug and is not
+// detected (two of them is a malformed response, which a client is entitled
+// to refuse).
+pub fn respond_head_with[&h, &c, &e](heap: &!h Heap, out: buffer.Buffer, status: int, content_type: &c [byte], length: int, keep_alive: bool, extra: &e [byte]) -> [heap] buffer.Buffer {
+// Append `HTTP/1.1 <status> <reason>`, `Content-Type`, `Content-Length`,
+// `Connection` and the blank line to `out`. The body is the caller's to
+// append after it, and its length is `length` -- this module never sees
+// the body, so it cannot check that they agree.
+//
+// Traps if `content_type` holds a carriage return or line feed, or if
+// `status` is not three digits: both are a program writing a bug into its
+// own output, and a header injection is the worse one to find out about
+// from a client.
+pub fn respond_head[&h, &c](heap: &!h Heap, out: buffer.Buffer, status: int, content_type: &c [byte], length: int, keep_alive: bool) -> [heap] buffer.Buffer {
+// The answer for an application bug in a header string: a `500` with a fixed
+// body and no extra headers, which `http.server`'s `reply*` send instead of
+// trapping on a line `valid_extra` refuses, so one bad line does not end the
+// process and every connection with it (`docs/http-server.md` §13).
+pub fn respond_internal_error[&h](heap: &!h Heap, out: buffer.Buffer, keep_alive: bool) -> [heap] buffer.Buffer {

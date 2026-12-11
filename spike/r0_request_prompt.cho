@@ -1,0 +1,77 @@
+edition 9;
+
+import std.buffer;
+import std.io;
+import forge.company_run_io;
+import forge.journal_io;
+import forge.request_build;
+
+// M1 of docs/request-step.md section 7: write the prompt Forge assembles (`request_build.prompt`) for one issue, so it can be compared with
+// the one spike/r6/run.sh wrote (`DRY=1`). A measurement tool, not product code.
+// Usage: r0_request_prompt <base> <sheets> <allowed> <script dir or -> <env file or -> <issue url> <repo> <issue file> <out file>
+// The issue file is run.sh's `issue.txt` (`title: <title>`, a blank line, the body).
+
+fn text_or_empty[&h, &f, &p](heap: &!h Heap, fs: &f Fs(""), path: &p [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    if len(path) == 1 && int_of(path[0]) == 45 {
+        return buffer.empty(heap, 1);
+    }
+    let (b, e) = journal_io.read_all(heap, fs, path);
+    return b;
+}
+
+fn dash_empty[&p](path: &p [byte]) -> [] &p [byte] {
+    if len(path) == 1 && int_of(path[0]) == 45 {
+        return path[0..0];
+    }
+    return path;
+}
+
+fn run[&h, &f, &g](heap: &!h Heap, fs: &f Fs(""), args: &g Args) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write, args] int {
+    let env = text_or_empty(heap, fs, arg(args, 5));
+    let issue = text_or_empty(heap, fs, arg(args, 8));
+    let line = request_build.repository_line(heap, arg(args, 6), arg(args, 7));
+    var code = 1;
+    borrow env as &eb in {
+        borrow issue as &ib in {
+            borrow line as &lb in {
+                let (p, ok) = request_build.prompt(heap, fs, arg(args, 1), arg(args, 2), arg(args, 3), dash_empty(arg(args, 4)), buffer.bytes(eb), buffer.bytes(lb), buffer.bytes(ib));
+                borrow p as &pb in {
+                    if ok && company_run_io.write_file(fs, arg(args, 9), buffer.bytes(pb)) == 0 {
+                        code = 0;
+                    }
+                }
+                buffer.drop(heap, p);
+            }
+        }
+    }
+    buffer.drop(heap, env);
+    buffer.drop(heap, issue);
+    buffer.drop(heap, line);
+    return code;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(io);
+    var hp = heap;
+    var code = 2;
+    borrow mut hp as &!h in {
+        borrow fs as &f in {
+            borrow args as &g in {
+                if arg_count(g) >= 10 {
+                    code = run(h, f, g);
+                }
+            }
+        }
+    }
+    release(fs);
+    release(hp);
+    release(args);
+    return code;
+}
