@@ -1,0 +1,30 @@
+REQUEST
+title: tally: refuse --delim without --field (args.conflict, exit 2)
+kind: bug
+---
+Refuse `tally --delim D` when `--field` is not given, with exit 2 and an `args.conflict` rule that names `--delim`, so the flag is no longer silently ignored (cancho-tools issue 105, the whole issue: one slice).
+
+Today: in `tools/tally/tally.cho`, the function `body` checks the other flag values and never looks at `--delim` alone. Without `--field` the delimiter is ignored, so `printf 'red,1\nred,2\nblue,3\n' | tally --delim ,` answers `ok: true`, `total` 3, exit 0, counting whole lines as if `--delim` were not given. The toolbox flag rule (`contract/cli.cho`, opening comment) says a flag must not be silently passed over, and `write` already refuses `--parents` without `--create` with `args.conflict`. The `flag_problem` helper in the same file builds that kind of error, and `args.conflict` already exists in the shared catalogue (`contract/rules.cho`) with exit 2, so no contract file changes.
+
+Exactly what to change:
+
+1. In `tools/tally/tally.cho`, in the function `body`, add this check directly after the existing `--field` check (the `if cli.has(parsed, table, "field") && cli.nat(args, parsed, table, "field") < 1` block) and before the `--delim` length check:
+
+```
+    if cli.has(parsed, table, "delim") && !cli.has(parsed, table, "field") {
+        e = flag_problem(heap, e, "args.conflict", "--delim is the separator of --field, and --field was not given", "give --field N with --delim, or leave --delim out", "--delim");
+    }
+```
+
+2. In the same file, in the function `tool`, add the rule to the `rules` field of the `describe.Tool` literal, so that `tally introspect` lists it. Before: `args.duplicate-flag;path.empty;` After: `args.duplicate-flag;args.conflict;path.empty;`
+
+No other edit. The edition stays `edition 5;`.
+
+What must not change: the output of `tally --field N --delim D` and of `tally --field N` (same keys, same counts, same order); the existing flag table text; the `count_file` and `count_stdin` walks; every other rule name and exit code; `contract/**` and `generated/**` (no edits there).
+
+The test to add: `tests/conformance/test_tally_delim.py`, a new file (it is under tests/, so it is allowed). Imitate `tests/conformance/test_operands.py`: a `unittest.TestCase` that uses `harness.run`. It has two tests:
+
+- `test_delim_without_field_is_refused`: runs `harness.run("tally", "--delim", ",", stdin=b"red,1\nred,2\nblue,3\n")`. It checks that `status` is 2, that `first_rule()` is `args.conflict`, and that the error's `detail` `flags` value is `--delim`. Before the change this run exits 0, so the test fails.
+- `test_field_with_delim_is_unchanged`: runs `harness.run("tally", "--field", "1", "--delim", ",", stdin=b"red,1\nred,2\nblue,3\n")`. It checks that `status` is 0 and that `data.total` is 3 and `data.distinct` is 2, which is the answer the tool gives today.
+
+Out of scope: the rest of issue 105. Rewording the `--delim` help text so that it is written as part of `--field` (the issue's usage line), and any change to how `--delim` is documented in `tally introspect`'s flag table, are later changes. Also out of scope: the other tools' flags that act only with another flag.

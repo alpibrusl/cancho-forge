@@ -3,6 +3,7 @@ edition 9;
 import std.buffer;
 import std.bytes;
 import std.test;
+import forge.company_change;
 import forge.request_reply;
 
 // Unit tests for src/request_reply.cho (docs/request-step.md section 3): what Forge accepts as the request writer's reply. Run with `cancho test`.
@@ -43,10 +44,38 @@ fn test_a_request_out_of_shape_is_unparsed() -> [] int {
     return 0;
 }
 
-fn test_a_title_is_1_to_80_bytes_with_no_control_byte() -> [] int {
+// A reply whose title is `n` bytes of `x`.
+fn titled[&h](heap: &!h Heap, n: int) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, n + 64), "REQUEST\ntitle: ");
+    var i = 0;
+    while i < n {
+        b = buffer.append(heap, b, "x");
+        i = i + 1;
+    }
+    return buffer.append(heap, b, "\nkind: bug\n---\nx");
+}
+
+// docs/request-step.md section 8: the writer is asked for 80 bytes and Forge accepts what intake does, 200, so a title a few bytes over what was
+// asked (M2's #104 and #111: 82 and 84 bytes) is a request, not an unparsed reply.
+fn test_a_title_is_1_to_intakes_200_bytes_with_no_control_byte[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(request_reply.max_title(), company_change.max_title());
+    test.assert(request_reply.asked_title() < request_reply.max_title());
     test.assert_eq(request_reply.answer("REQUEST\ntitle: \nkind: bug\n---\nx"), request_reply.unparsed());
-    test.assert_eq(request_reply.answer("REQUEST\ntitle: 12345678901234567890123456789012345678901234567890123456789012345678901234567890\nkind: bug\n---\nx"), request_reply.request());
-    test.assert_eq(request_reply.answer("REQUEST\ntitle: 123456789012345678901234567890123456789012345678901234567890123456789012345678901\nkind: bug\n---\nx"), request_reply.unparsed());
+    let at84 = titled(heap, 84);
+    let at200 = titled(heap, 200);
+    let at201 = titled(heap, 201);
+    borrow at84 as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.request());
+    }
+    borrow at200 as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.request());
+    }
+    borrow at201 as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.unparsed());
+    }
+    buffer.drop(heap, at84);
+    buffer.drop(heap, at200);
+    buffer.drop(heap, at201);
     test.assert_eq(request_reply.answer("REQUEST\ntitle: a\tb\nkind: bug\n---\nx"), request_reply.unparsed());
     test.assert_eq(request_reply.answer("REQUEST\ntitle: a\rb\nkind: bug\n---\nx"), request_reply.unparsed());
     test.assert_eq(request_reply.answer("REQUEST\ntitle: café\nkind: bug\n---\nx"), request_reply.request());

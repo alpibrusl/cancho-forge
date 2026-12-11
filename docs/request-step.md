@@ -1,7 +1,7 @@
 # The request step: the writer, built into Forge
 
-> **Status: built, M1 passes, M2 FAILS (2026-12-11); M3 not run.** Slices 1 to 4 are built (section 6); M1 passes: the prompt Forge
-> writes equals `run.sh DRY=1`'s on all 19 trial issues (section 7). The design's first draft had one worker copy the repository and call
+> **Status: built, M1 passes, M2 FAILS (2026-12-11); section 8's fixes built and replayed at no cost, M2 not re-run; M3 not run.** Slices
+> 1 to 4 are built (section 6); M1 passes: the prompt Forge writes equals `run.sh DRY=1`'s on all 19 trial issues (section 7). The design's first draft had one worker copy the repository and call
 > the model; it was split (section 5) so that no worker both starts programs and reaches the network. The writer's prompt and rules are `request-writer.md`'s, measured by R-19 there
 > (section 49: 8 of 12 done, none wrong, no size refusal). This document says how that writer becomes a step of a company, what is
 > measured before it is called done (section 7, fixed before any run), and the order of the slices. Tags: **[m]** measured (a file or a
@@ -53,11 +53,13 @@ name it.
   with the writer's title and `request.txt`, then the operator's test environment as today. The issue's own text is kept in the
   `request` step's `issue.txt`, not shown to the builder. This is the one place the existing path changes; `company_retry_step` already
   rewrites `change.txt` the same way.
-* **The answer, parsed by Forge** (pure, `src/request_reply.cho`): exactly `REQUEST` then `title:` (1 to 80 bytes, plain) and `kind:`
+* **The answer, parsed by Forge** (pure, `src/request_reply.cho`): exactly `REQUEST` then `title:` (1 to 80 bytes, plain; **200 since
+  section 8**, intake's bound, with 80 asked) and `kind:`
   (`bug`, `feature`, `refactor`), a line `---`, and a body of 1 to 16,384 bytes; or `DECLINE <reason>` with one of the five reasons of
   `request-writer.md` section 2, then a paragraph. Anything else is `request-unparsed`.
 * **Endings.**
-  * `REQUEST`: accepted.
+  * `REQUEST`: accepted. **Since section 8:** accepted once the build tool's selection check fits it; asked once more, narrower, if
+    the check refuses it as too large, and held `request-unfit` if it refuses the second; held `request-check-failed` if the check fails.
   * `DECLINE`: the step is **held** (`check-unavailable`, exit 14, reason `request-declined:<reason>`), and the paragraph is shown by
     `waiting`. A person decides `abandon:<change>` or `retry:<step>`. It is never retried by `run`.
   * A reply cut at `max_tokens`: one more call at twice the bound, in the same run (`request-writer.md` section 50); both calls'
@@ -170,3 +172,45 @@ was compared with M1's and differs by one line, the blank line `gh` put after th
 one call; no reply was cut. M3 is not run: its cost was justified by a writer that passed M2.
 
 The pass is reported with every number, and a failure names the issue and where it stopped (writer, selection, builder, proof).
+
+## 8. After M2: the selection check, the narrower try, one title bound, replay before paying *(built 2026-12-11; replayed at no cost)*
+
+M2 failed on two things R-19's harness had and the step did not **[m]** (section 7):
+
+* **The selection check and the narrower try were left out.** `request-writer.md` section 14 (R-8) asked the build tool, after each
+  `REQUEST`, whether the request's selection fits (`cancho-build --select-only yes`, no model), and gave a refused request back to the
+  writer once with the refusal. R-19 measured the writer *with* that loop; the step as built (section 3) accepted any `REQUEST`. #109 is
+  what that costs: a request the builder refuses before any build.
+* **The title had two bounds.** The instruction asked for "at most 80 characters" and the parser refused past 80 bytes; `run.sh` cut at
+  120 and never refused. A model that overshoots by a few bytes (#104: 82, #111: 84) lost a whole paid answer.
+
+**Built** **[m]** (unit tests, `tests/conformance/company_request.sh`: 37 cases, 11 of them new):
+
+1. **The check, in the step.** After a `REQUEST`, the step writes `<ev>/change.txt` exactly as the `repo.change` step that needs it will
+   be given it (the derived frame with the request's title and body, then the operator's test environment), and runs the change worker
+   with kind `select-<kind>` (the needing step's change kind; `repo_task.is_select`): one copy, the build tool with `--select-only yes`,
+   no model, no patch. It succeeds `selected` or `unfit` (`[CHANGE_ERROR] bundle-too-large`); any other refusal is the build's code.
+   Fits: accepted. Refused: the first try is kept (`prompt.1.txt`, `reply.1.txt`, `select.1.log`), `prompt.txt` becomes the first prompt,
+   the first answer, the refusal's `[CHANGE_ERROR]` lines and the operator's sheet `narrower.txt` (R-8's wording), and the writer is
+   asked once more; its spend is recorded on its own and `usage.jsonl` then holds both calls. Refused again: **`request-unfit`**. The
+   check failing: **`request-check-failed`**. A missing `narrower.txt` is `request-sheets-unreadable`, after the first call.
+2. **One title bound, written once.** Forge accepts what intake accepts (`request_reply.max_title` is `company_change.max_title`, 200
+   bytes) and asks for 80 (`request_reply.asked_title`), which `request_build` writes into the instruction sheet in place of
+   `@TITLE_BYTES@`; an instruction sheet without the placeholder is not read (`request-sheets-unreadable`). A unit test holds the asked
+   bound below the accepted one and the accepted one equal to intake's.
+3. **Replay before paying** (`spike/m2/replay.sh`, `replay_writer.sh`, `replies/`): the step as built, the real change worker and the
+   operator's real build tool, on the 19 issues, with M2's replies answered by a stand-in that calls no model. A second call has no
+   recorded reply and is held `request-unavailable`, so the replay names what a paid run would ask again. **A paid run of this step is
+   started only after its replay passes.**
+
+**The replay** (`spike/m2/replay.tsv`, $0) **[m]**: **17 of 19 accepted**, #95 one of them; #109 goes to the narrower try (refused
+`bundle-too-large`, as in M2); #102 is declined `unclear`. Every selection size equals M2's (`sel.tsv`), so the check in the step is the
+check M2 ran. #104 and #111 are now requests (154,985 and 388,982 bytes). This does **not** pass M2: a re-run calls the model again and
+gets new replies, and #109's narrower try is unmeasured. It says the two failures that were the step's are gone.
+
+**Found, not fixed:** #102's decline is right about its prompt: the change belongs in `tools/run/run.cho`, which the issue never names
+(it names the command `run`), so the prompt showed only that tool's generated files. Which files a tool's issue shows is section 5's
+named-file rule; widening it is its own change, measured on its own.
+
+**Next (needs the owner's word):** M2 again, unchanged rule, the narrower try included, cap $2.50, after a pilot of #109, #95 and the three
+largest prompts.

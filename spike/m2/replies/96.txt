@@ -1,0 +1,56 @@
+REQUEST
+title: write: a missing --root with --create --parents is refused, not a fake success
+kind: bug
+---
+write: when --root names a directory that does not exist, `--create --parents` outside a dry run must refuse with io.not-found (exit 3), not answer ok with a plan that writes nothing. Issue 96, the whole issue in one change.
+
+Today: in `tools/write/write.cho`, function `beneath` opens the directory that holds the file. The root is missing, so `place.parent` answers `DirOpened::Failed(2)` (ENOENT). The branch below catches that and treats it as a dry-run plan whenever `--parents` and `--create` are given, even without `--dry-run`:
+
+```
+    match place.parent(fs, root, shown, full) {
+        DirOpened::Failed(reason) => {
+            if reason == 2 && making {
+                // A dry run of --create --parents beneath a directory that is not there yet: nothing is made, and the
+                // plan is the file's creation, with the whole content as what is added.
+                let (lines, truncated) = diff.hunks(heap, "", content, cli.nat(args, parsed, table, "max-diff-lines"));
+                return (e, Outcome { changed: false, created: true, planned: true, bytes: len(content), diff_truncated: truncated }, buffer.empty(heap, 1), lines);
+            }
+```
+
+`parents.make` makes nothing here: the path has no directory above the file, so it returns 0. The result is ok true, exit 0, "would write" in text mode, and no file. The root is not one of the directories `--parents` makes, so the file must be written or the call refused. The plan is correct only under `--dry-run`.
+
+Facts: the existing branch `if reason == 2 && cli.has(parsed, table, "create")` already builds the io.not-found refusal (rule `io.not-found`, exit 3, errno 2 in detail) for a missing directory without `--parents`. Its hint, "add --parents to make it, or write beneath a directory that exists", is wrong when `--parents` is already given.
+
+What to change, all in `tools/write/write.cho`, in function `beneath`:
+
+1. Make the plan branch dry-run only. Before:
+```
+            if reason == 2 && making {
+```
+After:
+```
+            if reason == 2 && making && dry {
+```
+
+2. Give the refusal a hint that fits both cases. Before, the refusal's hint is written inline:
+```
+                var w = fail.open(heap, "io.not-found", "the directory that would hold the file does not exist", "add --parents to make it, or write beneath a directory that exists");
+```
+After: declare the hint before it, and use it:
+```
+                var hint: &static [byte] = "add --parents to make it, or write beneath a directory that exists";
+                if making {
+                    hint = "the --root directory does not exist, and --parents makes only the directories beneath it: create the root, then run again";
+                }
+                var w = fail.open(heap, "io.not-found", "the directory that would hold the file does not exist", hint);
+```
+Keep the rest of that branch (`no_repair`, `detail_open`, `path`, `errno` 2) unchanged.
+
+Change nothing else. `dry` and `making` are already defined in `beneath`. Do not change the `write.v1` schema, the `--dry-run` plan, the `--parents` path that makes missing directories below an existing root, or `flag_table`.
+
+What must not change: the rule names, exit codes and schema; the plan a real `--dry-run` reports under a missing directory; behaviour with `--parents` when the root exists; `tools/write/parents.cho`.
+
+The test to add: `tests/conformance/test_write_missing_root.py`, imitating `tests/conformance/test_write_create.py` (use `harness` the same way). It creates a `harness.Fixture()` and does not create its `drafts` directory. It runs `write --root <fixture>/drafts --create --parents --stdin notes.txt` with stdin `b"draft\n"` and cwd at the fixture directory. The test passes when either the file `drafts/notes.txt` exists and the answer is ok true with changed true, or the status is non-zero, the answer is ok false, and `first_rule()` is `io.not-found`. It fails when the status is 0 and the answer is ok true with no file on disk, which is the current behaviour. A second run with `--format text` asserts that standard output does not contain "would write". Use `fx.cleanup()` in tearDown.
+
+Out of scope: the wording of `docs/reference.md` and the `dry_run` sentence in the skill (the issue asks for the behaviour, and those are later doc changes); any change to `write --parents` for a missing directory below an existing root, which already works.
+DECLINE

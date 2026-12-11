@@ -97,10 +97,27 @@ pub fn patch_file() -> [] &static [byte] {
     return "change.patch";
 }
 
-// Is `kind` one of the four kinds of `cancho-build --kind`, `copy` (no build; docs/request-step.md section 5), or `retry` (docs/review-retry.md section 3: one more build from a review's items, built
+// Is `kind` one of the four kinds of `cancho-build --kind`, `copy` (no build; docs/request-step.md section 5), a selection check
+// (`select-bug`, `select-feature`, `select-refactor`: the build tool's `--select-only`, no model; docs/request-step.md section 8), or `retry` (docs/review-retry.md section 3: one more build from a review's items, built
 // with refactor's rules from the base plus the first patch, `prior.patch` in the execution directory)?
 pub fn kind_ok[&k](kind: &k [byte]) -> [] bool {
-    return bytes.equal(kind, "bug") || bytes.equal(kind, "feature") || bytes.equal(kind, "refactor") || bytes.equal(kind, "rename") || is_retry(kind) || is_copy(kind);
+    return bytes.equal(kind, "bug") || bytes.equal(kind, "feature") || bytes.equal(kind, "refactor") || bytes.equal(kind, "rename") || is_retry(kind) || is_copy(kind) || is_select(kind);
+}
+
+// Is `kind` the request writer's selection check (docs/request-step.md section 8): one copy, `<ev>/base`, and the build tool asked only whether
+// the request's selection fits (`--select-only yes`, which calls no model and writes no patch)?
+pub fn is_select[&k](kind: &k [byte]) -> [] bool {
+    return bytes.equal(kind, "select-bug") || bytes.equal(kind, "select-feature") || bytes.equal(kind, "select-refactor");
+}
+
+// Does the selection check's log say the request fits (`[CHANGE_VERDICT]` `selected` on a line of its own)?
+pub fn selected[&l](log: &l [byte]) -> [] bool {
+    return bytes.starts_with(log, "[CHANGE_VERDICT]\tselected\n") || bytes.find(log, "\n[CHANGE_VERDICT]\tselected\n") >= 0;
+}
+
+// Does the selection check's log say the request is too large to show (`[CHANGE_ERROR]` `bundle-too-large`, the build tool's refusal)?
+pub fn too_large[&l](log: &l [byte]) -> [] bool {
+    return bytes.starts_with(log, "[CHANGE_ERROR]\tbundle-too-large\t") || bytes.find(log, "\n[CHANGE_ERROR]\tbundle-too-large\t") >= 0;
 }
 
 // Is `kind` the request writer's copy (docs/request-step.md section 5): the checkout's state, `<ev>/base` and the pins, and no build?
@@ -118,6 +135,9 @@ pub fn is_retry[&k](kind: &k [byte]) -> [] bool {
 pub fn build_kind[&k](kind: &k [byte]) -> [] &k [byte] {
     if is_retry(kind) {
         return "refactor";
+    }
+    if is_select(kind) {
+        return kind[7..len(kind)];
     }
     return kind;
 }
@@ -329,6 +349,9 @@ pub fn build_script[&h, &t, &e, &k, &a, &c, &p, &m, &y](heap: &!h Heap, tools: &
     }
     if agent_seconds > 0 {
         b = buffer.push_nat(heap, buffer.append(heap, b, " --agent-seconds "), agent_seconds);
+    }
+    if is_select(kind) {
+        b = buffer.append(heap, b, " --select-only yes");
     }
     return b;
 }

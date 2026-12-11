@@ -1,0 +1,41 @@
+REQUEST
+title: list: declare io.read-failed and its exit 1 in introspect and skill
+kind: bug
+---
+Issue 103 (cancho-tools): make the rules that `list` can answer, `io.read-failed` included, show up in `list introspect` and `list skill`, with their exit code. This is the whole of the issue; the change is one tag in one table.
+
+Today: in the function `tool` of tools/list/list.cho, the rules field is:
+
+```
+rules: "args.unknown-flag;args.missing-value;args.bad-value;args.unexpected-value;args.duplicate-flag;path.empty;path.dotdot;path.absolute;path.outside-root;path.too-long;path.symlink;io.not-found;io.not-a-directory;io.permission-denied", extra_rules: ""
+```
+
+It has no `io.read-failed`. `list` still answers that rule, and exits 1, when the operating system refuses a name it was given. A directory name of 300 bytes is refused by the filesystem with errno 22, `fail.io_error` maps that to the default rule `io.read-failed`, and `list` exits 1. The introspection describes the table, not what `list` can do, so an agent reading it never learns this rule or exit 1 exists for `list`.
+
+Facts: the introspection's exit codes are not written separately. The describe code asks, for each code, whether one of the tool's listed rules maps to it (through the shared catalogue, where `io.read-failed` has exit 1, repairable never). Adding the tag to the rules field therefore adds exit code 1 to `introspect` with no other edit. `skill` is built from the same fields, so it shows the rule and the exit code too. No other field of `tool` needs to change.
+
+Change tools/list/list.cho, in the function `tool`. Replace the end of the rules string:
+
+```
+before:
+io.permission-denied", extra_rules: ""
+
+after:
+io.permission-denied;io.read-failed", extra_rules: ""
+```
+
+Nothing else in the file changes. The edition line stays as it is.
+
+What must not change:
+- The shared catalogue in contract/rules.cho, and every other tool's table.
+- The error itself: `list` still answers the same record, with rule `io.read-failed`, exit 1, and the same detail.
+- The flags, operands, limits, guarantees, reversibility and the `Split` handling of `main`.
+- Anything under generated/ or manifests/, which the builder does not regenerate.
+
+The test to add: tests/conformance/test_list_io_read_failed.py, a new file under tests/. It imitates tests/conformance/test_list_pages.py, which runs `list` through the harness. The test starts harness.run with `list` and `introspect`, and separately with `list` and `skill`. It checks that the parsed introspection has a rule entry with rule `io.read-failed` and exit 1, that its exit_codes contain an entry with code 1, and that the skill text contains `io.read-failed` and the line for exit code 1 (GENERAL_ERROR). Before the change the table lacks the tag, so the rules check fails. It needs no fixture and no network.
+
+Out of scope, for later changes:
+- Reproducing the 300-byte name refusal end to end (the issue's own run).
+- Whether a too-long directory component should get its own rule instead of the catch-all `io.read-failed`.
+- Whether the other tools' rule tables are complete (the same check could be run for each).
+- Regenerating anything under generated/.

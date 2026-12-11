@@ -1,0 +1,54 @@
+REQUEST
+title: list: name the entries of / with one leading slash, not two
+kind: bug
+---
+Fix `list /` so its entries are named `/NAME` and deeper ones `/DIR/NAME` (issue 106), in NDJSON and in `--format text`; other operands keep their names.
+
+Today: `joined` in `tools/list/list.cho` appends a `/` after the prefix without checking whether the prefix already ends in one:
+
+```
+fn joined[&h, &p, &n](heap: &!h Heap, prefix: &p [byte], name: &n [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.empty(heap, len(prefix) + len(name) + 2);
+    if !bytes.equal(prefix, ".") {
+        b = buffer.append(heap, b, prefix);
+        b = buffer.push(heap, b, byte_of('/'));
+    }
+    return buffer.append(heap, b, name);
+}
+```
+
+For the operand `/`, `path.operand` returns the normalised `/` (no `--root`), and `walk` uses it as the prefix. So every entry becomes `//NAME`, and deeper entries inherit the doubled prefix. `list t/` is correct only because normalisation has already removed its trailing slash.
+
+Facts: `path.operand` answers the spelling to show; with no `--root` an absolute operand is shown as given after normalisation, so `/` arrives as `/`.
+
+Change, in `tools/list/list.cho`, the body of `joined` only. Before:
+
+```
+    if !bytes.equal(prefix, ".") {
+        b = buffer.append(heap, b, prefix);
+        b = buffer.push(heap, b, byte_of('/'));
+    }
+```
+
+After:
+
+```
+    if !bytes.equal(prefix, ".") {
+        b = buffer.append(heap, b, prefix);
+        if !(len(prefix) > 0 && int_of(prefix[len(prefix) - 1]) == '/') {
+            b = buffer.push(heap, b, byte_of('/'));
+        }
+    }
+```
+
+Leave the `edition` line as it is. Do not change `walk`, `report`, `operand`, `path.operand` or any other function.
+
+What must not change: the names of operands other than a root `/` (`list t/` still gives `t/a`, and a `.` operand still gives bare names); the NDJSON record shape and `list.v1` schema; the sort order; `--skip` and the `next` cursor; `--long`; the exit codes; the text-format trailing `/` on directories.
+
+The test: add `tests/conformance/test_list_root.py`, imitating `tests/conformance/test_list_pages.py`, with these two tests.
+
+1. `test_root_entries_have_one_slash`: run `list --max-entries 3 /` through `harness.run`. Parse each NDJSON entry line of stdout (the `type` is `entry`) and assert every `path` starts with `/` and its second byte is not `/`. Run `list --format text --max-entries 3 /` and assert no line starts with `//`, and each line starts with `/`. This fails before the change, since the paths begin `//`.
+
+2. `test_other_operands_keep_their_names`: make a scratch directory with `harness.Fixture()`, create `t/a` as a file inside it, and run `list t/` with `cwd` set to that directory. Assert the single entry's path is `t/a`. This passes before and after and guards the other spellings.
+
+Out of scope: nothing else in issue 106; this is the whole of it. The issue asks for no change to `list`'s schema, to other tools, or to `contract/path.cho`.

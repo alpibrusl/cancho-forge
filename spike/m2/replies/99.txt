@@ -1,0 +1,58 @@
+REQUEST
+title: move: refuse a lock sidecar as PATH so a held lock keeps holding
+kind: bug
+---
+This fixes issue 99 of alpibrusl/cancho-tools: `move` accepts a lock sidecar (`<name>.cancho-lock`) as PATH and renames it, so a held lock stops holding. Slice: refuse such a PATH in both plain and `--remove` moves; the sidecar stays where it is.
+
+Today: in `tools/move/move.cho`, `beneath` takes the leaf of the source and only refuses a directory name:
+
+```
+fn beneath[&h, &g, &p, &f, &r, &s, &u, &t, &w](heap: &!h Heap, args: &g Args, parsed: &p cli.Parsed, fs: &f Fs(""), root: &r [byte], full: &s [byte], from_shown: &u [byte], newname: &t [byte], to_shown: &w [byte], errs: fail.Errors) -> [heap, args, fs_read(""), dir_read, file_read, dir_write, file_write] (fail.Errors, Outcome, buffer.Buffer) {
+    var e = errs;
+    let name = place.leaf(full);
+    if place.is_directory_name(name) {
+        e = fail.io_error(heap, e, 21, true, from_shown);
+        return (e, no_outcome(), buffer.empty(heap, 1));
+    }
+```
+
+Nothing after that stops a name ending in `.cancho-lock`. So `move PATH NEWNAME` renames the sidecar of a file a writer holds; the next `write` creates a new sidecar, locks it, and two writers are inside the lock at once. `bad_name` already refuses a sidecar as NEWNAME with `path.bad-name`; PATH gets no such check. The rule `path.bad-name` is already in this tool's rule list.
+
+Exactly what to change, all in `tools/move/move.cho` (edition 7 stays; no new source file):
+
+1. Add this function immediately before `fn beneath`:
+
+```
+// A lock sidecar: `<name>.cancho-lock`, the file `write`, `replace` and `move` lock through.
+fn is_sidecar[&n](name: &n [byte]) -> [] bool {
+    return len(name) >= 12 && bytes.equal(name[len(name) - 12..len(name)], ".cancho-lock");
+}
+```
+
+2. In `beneath`, directly after the existing `if place.is_directory_name(name) { ... }` block and before `match place.parent(...)`, insert:
+
+```
+    if is_sidecar(name) {
+        var w = fail.open(heap, "path.bad-name", "PATH is a lock sidecar, and move never renames one: the lock it holds would stop holding", "name the file the sidecar belongs to, not the sidecar");
+        w = fail.no_repair(heap, w);
+        w = fail.detail_open(heap, w);
+        w = fail.detail_text(heap, w, "path", from_shown);
+        e = fail.add(heap, e, w);
+        return (e, no_outcome(), buffer.empty(heap, 1));
+    }
+```
+
+This one check covers the plain move and `--remove` (the tombstone is derived from the same leaf, so refusing the sidecar PATH before it is reached is the whole fix). Nothing is opened, locked or renamed on this path, so the sidecar and the held lock are untouched. Leave `bad_name`, the lock logic and the output format as they are.
+
+What must not change: the `write`, `replace` and `move` lock names and their `conflict.locked` answers; the NEWNAME check; the `--dry-run` behaviour; the tombstone naming; `tools.toml` and `manifests/`, because no new effect is added.
+
+The test: add `test_move_refuses_a_lock_sidecar_as_path` to the class in `tests/conformance/test_move.py`, imitating the existing tests in that file that run `move` through `harness.run` on a `harness.Fixture()` (its `.root` is the directory passed as `--root`). It starts a fixture with `notes.txt` holding `second\n`, creates `notes.txt.cancho-lock` and holds `fcntl.flock(fd, LOCK_EX)` on it for the whole test, as a running `write` would. It checks, in order:
+- `harness.run("move", "--root", root, "notes.txt.cancho-lock", "old-lock")` has a nonzero status and `first_rule()` is `path.bad-name`; `notes.txt.cancho-lock` still exists and `old-lock` does not.
+- The same with `move --remove --if-sha256 <sha256 of notes.txt> --root <root> notes.txt.cancho-lock` is refused with `path.bad-name`, and the sidecar still exists.
+- After both, `harness.run("write", "--root", root, "--if-sha256", <sha256 of notes.txt>, "--stdin", "notes.txt", stdin=b"third\n")` has `first_rule()` `conflict.locked`, and `notes.txt` still reads `second\n`.
+
+Before the change the first `move` exits 0 and renames the sidecar, so the test fails; after it, all three checks pass. Release the lock in a `finally` and close the descriptor.
+
+Out of scope: the rest of the lock-safety story (a process that takes no lock, the advisory nature of `flock`), `replace` and `write` behaviour, and the documentation wording in `docs/reference.md`, which already states the intended guarantee.
+
+DECLINE is not used: the change is one bounded edit in one existing file plus one test in an existing test file.

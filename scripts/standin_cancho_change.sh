@@ -16,6 +16,16 @@ for a in "$@"; do
   prev=$a
 done
 [ -n "$repo" ] && [ -n "$change" ] && [ -n "$work" ] || { echo 'usage: cancho-build --repo DIR --change FILE --work W ...' >&2; exit 2; }
+# `--select-only yes` (the request writer's selection check, docs/request-step.md section 8): no model, no patch. A request holding TOOBIG is
+# refused `bundle-too-large` (exit 2), one holding SELBROKEN another way (exit 2), any other is selected (exit 0).
+case " $* " in
+  *" --select-only yes "*)
+    mkdir -p "$work" || exit 2
+    for a in "$@"; do printf 'A:%s\n' "$a"; done > "$work/args.txt"
+    if grep -q TOOBIG "$change"; then printf '[CHANGE_ERROR]\tbundle-too-large\t-\tthe selection is 500000 bytes; the limit is 400000\n'; exit 2; fi
+    if grep -q SELBROKEN "$change"; then printf '[CHANGE_ERROR]\tcheckout-unusable\t-\tthe copy could not be read\n'; exit 2; fi
+    printf '[CHANGE_SELECTION]\t1\t1000\t1\ttext\n[CHANGE_VERDICT]\tselected\n'; exit 0 ;;
+esac
 read -r mode arg < "$change"
 mkdir -p "$work" || exit 2
 for a in "$@"; do printf 'A:%s\n' "$a"; done > "$work/args.txt"

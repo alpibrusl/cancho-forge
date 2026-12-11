@@ -7,7 +7,9 @@
 # recorded), a reply of neither shape and no reply (`request-unparsed`), the worker failing (`request-cut`, `request-unavailable`), a sheet
 # missing (`request-sheets-unreadable`, the worker never called), no grant (`request-not-granted`, exit 1, nothing admitted), no change
 # step needing it (`request-step-invalid`), a model with no price (`price-table-missing`), a second run (nothing again), and the copy
-# failing (`request-copy-failed`).
+# failing (`request-copy-failed`). Section 8: the instruction's title length filled in (a sheet without the placeholder not read), a title
+# over what was asked and under intake's bound accepted, the selection check (kind `select-bug`, the change step's kind) fitting, refusing once
+# (the narrower try, the first try kept, both calls' spend), refusing twice (`request-unfit`), and failing (`request-check-failed`).
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_request.sh <scratch directory, empty>
 set -u
@@ -40,7 +42,7 @@ mkrepo() {
 }
 mksheets() {
   s="$w/$1"; mkdir -p "$s/std" || exit 1
-  printf 'INSTRUCTION SHEET\n' > "$s/instruction.txt"; printf 'RULES\n  Allowed paths: @ALLOWED_PATHS@\n' > "$s/rules.txt"
+  printf 'INSTRUCTION SHEET\ntitle: at most @TITLE_BYTES@ bytes\n' > "$s/instruction.txt"; printf 'NARROWER SHEET\n' > "$s/narrower.txt"; printf 'RULES\n  Allowed paths: @ALLOWED_PATHS@\n' > "$s/rules.txt"
   printf 'COMPILER SHEET\n' > "$s/compiler.txt"; printf 'BUILTINS SHEET\n' > "$s/builtins.txt"
 }
 # the operator file: <name> <checkout> <sheets> [model] [with request: yes|no]
@@ -88,7 +90,9 @@ check "request: request.txt is the title, the kind and the body after the unquot
 check "request: the change step was built from the writer's request, not from its own input or the issue" sh -c "grep -q 'title: Append a line to a' '$w/co1/steps/chg/ev/change.txt' && grep -q 'edit(a, b)' '$w/co1/steps/chg/ev/change.txt' && ! grep -q 'MODE=' '$w/co1/steps/chg/ev/change.txt' && ! grep -q 'good issue text' '$w/co1/steps/chg/ev/change.txt'"
 check "request: the issue is kept in the writer's step" sh -c "grep -q 'MODE=request' '$q/issue.txt'"
 check "request: the prompt holds the sheets in order, the allowed paths, the issue with its repository line, and the copy's tracked paths (no .git)" sh -c "p='$q/prompt.txt'; [ \"\$(head -1 \"\$p\")\" = 'INSTRUCTION SHEET' ] && grep -qx '  Allowed paths: src/\*\*, tests/\*\* (never generated/\*\*).' \"\$p\" && grep -q 'COMPILER SHEET' \"\$p\" && grep -q 'BUILTINS SHEET' \"\$p\" && grep -qx 'repository: o/diff, issue 7' \"\$p\" && grep -qx 'title: the change title' \"\$p\" && grep -qx 'src/a.cho' \"\$p\" && ! grep -q '^\.git/' \"\$p\" && grep -qx -- '--- src/a.cho ---' \"\$p\""
-check "request: the copy is the tracked files, and the change worker built nothing for it" sh -c "[ -f '$q/base/src/a.cho' ] && [ ! -e '$q/base/.git' ] && [ ! -e '$q/change.patch' ]"
+check "request: the instruction's title length is filled in from Forge's own number" sh -c "grep -qx 'title: at most 80 bytes' '$q/prompt.txt' && ! grep -q '@TITLE_BYTES@' '$q/prompt.txt'"
+check "request: the selection check ran before acceptance, with the change step's kind and the framed request, and called no model" sh -c "a='$q/work/args.txt'; grep -qx 'A:--select-only' \"\$a\" && grep -qx 'A:--kind' \"\$a\" && grep -A1 -x 'A:--kind' \"\$a\" | grep -qx 'A:bug' && grep -q 'title: Append a line to a' '$q/change.txt' && grep -q '^\[CHANGE_VERDICT\].selected' '$q/build.log' && [ ! -e '$q/prompt.1.txt' ]"
+check "request: the copy is the tracked files, and the change worker built nothing for it" sh -c "[ -f '$q/base/src/a.cho' ] && [ ! -e '$q/base/.git' ] && [ ! -e '$q/change.patch' ] && [ ! -e '$q/work/change.patch' ]"
 check "request: the grant reached the worker: the model, the host, max_tokens and the key file's path, and no max_diff_bytes" sh -c "l='$w/co1/steps/q/requests.log'; grep -q '\"type\":\"repo.request\"' \"\$l\" && grep -q '\"request\":{\"key_file\":\"$w/key\",\"host\":\"example.invalid\",\"model\":\"m1\",\"max_tokens\":16000}' \"\$l\""
 check "request: the spend is recorded once, for the writer's step" sh -c "[ \$(grep 'company.spend.recorded' '$w/co1/company.journal' | grep -c '\"task\":\"q\"') = 1 ] && grep 'company.spend.recorded' '$w/co1/company.journal' | grep '\"task\":\"q\"' | grep -q '\"input\":3000,\"output\":400'"
 run "$w/co1" "$w/op1.json"
@@ -109,6 +113,31 @@ for c in "garbage request-unparsed" "silent request-unparsed" "cut request-cut" 
   check "$1: the tokens are recorded" sh -c "grep 'company.spend.recorded' '$w/co-$1/company.journal' | grep -q '\"task\":\"q\"'"
 done
 check "cut: both calls' usage is priced" sh -c "grep 'company.spend.recorded' '$w/co-cut/company.journal' | grep '\"task\":\"q\"' | grep -q '\"input\":6000,\"output\":16400'"
+
+# ---- section 8: the title bound, the selection check and the narrower try
+mkrepo ckl; operator opl "$w/ckl" "$w/sheets"; mkco col longtitle
+run "$w/col" "$w/opl.json"
+check "long title: a title over the 80 bytes asked and under the 200 accepted is a request, accepted" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: q' '$w/out' && [ \$(sed -n '1s/^title: //p' '$w/col/steps/q/ev/request.txt' | tr -d '\n' | wc -c) -gt 80 ]"
+mkrepo ckt; operator opt "$w/ckt" "$w/sheets"; mkco cot toobig
+run "$w/cot" "$w/opt.json"
+t="$w/cot/steps/q/ev"
+check "narrower: refused once, asked again, the second request accepted and built" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'request: the selection does not fit, try 1' '$w/out' && grep -qx 'accepted: q' '$w/out' && grep -qx 'title: Append a line to a, narrower' '$t/request.txt' && grep -q 'narrower' '$w/cot/steps/chg/ev/change.txt'"
+check "narrower: the first try is kept, and the second prompt is the first, the answer, the refusal and the narrower sheet" sh -c "grep -q TOOBIG '$t/reply.1.txt' && grep -q bundle-too-large '$t/select.1.log' && head -c \$(wc -c < '$t/prompt.1.txt' | tr -d ' ') '$t/prompt.txt' | cmp -s - '$t/prompt.1.txt' && grep -qx '=== YOUR FIRST ANSWER ===' '$t/prompt.txt' && grep -q '^\[CHANGE_ERROR\].bundle-too-large' '$t/prompt.txt' && [ \"\$(tail -1 '$t/prompt.txt')\" = 'NARROWER SHEET' ]"
+check "narrower: two calls, two spend records, usage.jsonl holds both" sh -c "[ \$(grep 'company.spend.recorded' '$w/cot/company.journal' | grep -c '\"task\":\"q\"') = 2 ] && [ \$(grep 'company.spend.recorded' '$w/cot/company.journal' | grep '\"task\":\"q\"' | grep -c '\"input\":3000,\"output\":400') = 2 ] && [ \$(wc -l < '$t/usage.jsonl' | tr -d ' ') = 2 ] && [ \$(wc -l < '$w/cot/steps/q/requests.log' | tr -d ' ') = 2 ]"
+mkrepo ck2t; operator op2t "$w/ck2t" "$w/sheets"; mkco co2t toobig2
+run "$w/co2t" "$w/op2t.json"
+check "unfit: refused twice, held request-unfit, exit 14, nothing accepted, two calls recorded" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: request-unfit' '$w/out' && ! grep -q 'company.step.accepted' '$w/co2t/company.journal' && [ \$(grep 'company.spend.recorded' '$w/co2t/company.journal' | grep -c '\"task\":\"q\"') = 2 ]"
+mkrepo cksb; operator opsb "$w/cksb" "$w/sheets"; mkco cosb selbroken
+run "$w/cosb" "$w/opsb.json"
+check "check failed: a refusal that is not bundle-too-large is request-check-failed, exit 14, no second call" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: request-check-failed' '$w/out' && [ \$(wc -l < '$w/cosb/steps/q/requests.log' | tr -d ' ') = 1 ]"
+mksheets nonarrow; rm "$w/nonarrow/narrower.txt"
+mkrepo cknn; operator opnn "$w/cknn" "$w/nonarrow"; mkco conn toobig
+run "$w/conn" "$w/opnn.json"
+check "narrower sheet missing: held request-sheets-unreadable after the refusal, one call" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: request-sheets-unreadable' '$w/out' && [ \$(wc -l < '$w/conn/steps/q/requests.log' | tr -d ' ') = 1 ]"
+mksheets nomark; printf 'INSTRUCTION SHEET\n' > "$w/nomark/instruction.txt"
+mkrepo cknm; operator opnm "$w/cknm" "$w/nomark"; mkco conm request
+run "$w/conm" "$w/opnm.json"
+check "instruction without @TITLE_BYTES@: held request-sheets-unreadable, the worker never called" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: request-sheets-unreadable' '$w/out' && [ ! -e '$w/conm/steps/q/requests.log' ]"
 
 # ---- a sheet missing
 mksheets bad; rm "$w/bad/compiler.txt"

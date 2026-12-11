@@ -6,6 +6,7 @@ import std.bytes;
 import std.dirs;
 import forge.journal_io;
 import forge.request_prompt;
+import forge.request_reply;
 
 // The request writer's prompt (docs/request-step.md section 5), assembled by Forge from the change worker's copy of the repository
 // (`<ev>/base`, `kind` `copy`) and the operator's sheets, in spike/r6/run.sh's order and bounds; the pure parts are `request_prompt`. It
@@ -188,23 +189,72 @@ fn sheet[&h, &f, &s, &n](heap: &!h Heap, fs: &f Fs(""), out: buffer.Buffer, shee
     return (o, ok);
 }
 
-// The rules sheet with its placeholder replaced by `allowed`.
-fn rules[&h, &f, &s, &a](heap: &!h Heap, fs: &f Fs(""), out: buffer.Buffer, sheets: &s [byte], allowed: &a [byte]) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, bool) {
-    let (data, ok) = read_in(heap, fs, sheets, "rules.txt");
+// The placeholder of the instruction sheet that Forge replaces with the title length it asks for (`request_reply.asked_title`), so the number
+// the writer is told and the number Forge holds it to are written once (docs/request-step.md section 8).
+pub fn title_marker() -> [] &static [byte] {
+    return "@TITLE_BYTES@";
+}
+
+// The sheet `name` with its first `marker` replaced by `value`. A sheet without the marker is read as it is when `required` is false, and is
+// not read (false) when it is true.
+fn marked[&h, &f, &s, &n, &v](heap: &!h Heap, fs: &f Fs(""), out: buffer.Buffer, sheets: &s [byte], name: &n [byte], marker: &static [byte], value: &v [byte], required: bool) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, bool) {
+    let (data, ok) = read_in(heap, fs, sheets, name);
     var o = out;
+    var found = true;
     borrow data as &db in {
         let text = buffer.bytes(db);
-        let at = bytes.find(text, allowed_marker());
+        let at = bytes.find(text, marker);
         if at < 0 {
+            found = false;
             o = buffer.append(heap, o, text);
         } else {
             o = buffer.append(heap, o, text[0..at]);
-            o = buffer.append(heap, o, allowed);
-            o = buffer.append(heap, o, text[at + len(allowed_marker())..len(text)]);
+            o = buffer.append(heap, o, value);
+            o = buffer.append(heap, o, text[at + len(marker)..len(text)]);
         }
     }
     buffer.drop(heap, data);
+    return (o, ok && (found || required == false));
+}
+
+// The instruction sheet with the title length in place of its placeholder; one without the placeholder is not read.
+fn instruction[&h, &f, &s](heap: &!h Heap, fs: &f Fs(""), out: buffer.Buffer, sheets: &s [byte]) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, bool) {
+    let n = buffer.push_nat(heap, buffer.empty(heap, 8), request_reply.asked_title());
+    var o = out;
+    var ok = false;
+    borrow n as &nb in {
+        let (oo, k) = marked(heap, fs, o, sheets, "instruction.txt", title_marker(), buffer.bytes(nb), true);
+        o = oo;
+        ok = k;
+    }
+    buffer.drop(heap, n);
     return (o, ok);
+}
+
+// The rules sheet with its placeholder replaced by `allowed`.
+fn rules[&h, &f, &s, &a](heap: &!h Heap, fs: &f Fs(""), out: buffer.Buffer, sheets: &s [byte], allowed: &a [byte]) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, bool) {
+    return marked(heap, fs, out, sheets, "rules.txt", allowed_marker(), allowed, false);
+}
+
+// The narrower try (docs/request-step.md section 8): the first prompt, the writer's first answer, the build tool's refusal of it (its
+// `[CHANGE_ERROR]` lines, at most three) and the sheet `narrower.txt`, which asks for the request again so that the selection fits. False when
+// the sheet cannot be read.
+pub fn narrower[&h, &f, &s, &p, &r, &l](heap: &!h Heap, fs: &f Fs(""), sheets: &s [byte], first: &p [byte], reply: &r [byte], log: &l [byte]) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, bool) {
+    var out = buffer.append(heap, buffer.empty(heap, len(first) + len(reply) + 8192), first);
+    out = buffer.append(heap, buffer.append(heap, out, "\n=== YOUR FIRST ANSWER ===\n"), reply);
+    out = buffer.append(heap, out, "\n=== THE BUILDER'S CHECK OF IT (the builder refused it before any build) ===\n");
+    var at = 0;
+    var shown = 0;
+    while at < len(log) && shown < 3 {
+        let line = log[at..request_prompt.line_end(log, at)];
+        if bytes.starts_with(line, "[CHANGE_ERROR]") {
+            out = buffer.append(heap, buffer.append(heap, out, line), "\n");
+            shown = shown + 1;
+        }
+        at = request_prompt.next_line(log, at);
+    }
+    out = buffer.append(heap, out, "\n");
+    return sheet(heap, fs, out, sheets, "narrower.txt");
 }
 
 // The `std` modules the repository's cancho files import, sorted, one to a line.
@@ -337,7 +387,7 @@ fn last_part[&m](m: &m [byte]) -> [] &m [byte] {
 pub fn prompt[&h, &f, &b, &s, &a, &d, &e, &r, &i](heap: &!h Heap, fs: &f Fs(""), base: &b [byte], sheets: &s [byte], allowed: &a [byte], script_dir: &d [byte], env: &e [byte], repo_line: &r [byte], issue: &i [byte]) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, bool) {
     var all_read = true;
     var out = buffer.empty(heap, 262144);
-    let (o1, k1) = sheet(heap, fs, out, sheets, "instruction.txt");
+    let (o1, k1) = instruction(heap, fs, out, sheets);
     out = buffer.append(heap, o1, "\n=== BUILDER'S RULES ===\n");
     let (o2, k2) = rules(heap, fs, out, sheets, allowed);
     out = buffer.append(heap, o2, "\n=== THE COMPILER'S FACTS ===\n");

@@ -42,6 +42,9 @@ import forge.verbs;
 //      path of its `writes` (`derive-path-written`), runs the operator's command on a copy of `<ev>/fresh` with the patch applied, and appends
 //      what the command changed to the patch, refusing a command that failed (`derive-failed`), a change it made that is not a text diff
 //      (`derive-patch-invalid`) or one outside `writes` (`derive-wrote-outside`);
+//   For the request writer's selection check (`kind` `select-<kind>`, docs/request-step.md section 8): one copy, `base`, step 4 with
+//   `--select-only yes` (the build tool calls no model and writes no patch) and nothing of step 5. It succeeds with the ending `selected` (the
+//   tool selected) or `unfit` (it refused `bundle-too-large`); any other refusal is the build's code. The tool's lines are in `build.log`.
 //   6. writes `report.json` and `build.log` and answers with `change.patch`, `report.json` and `build.log` as evidence.
 //
 // The patch is a CLAIM: Forge reads it again and bounds it (`patch_check`), and its check judges it. This worker never writes the checkout:
@@ -489,7 +492,8 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
         }
         buffer.drop(heap, s1);
         // 2. the two copies; a copy for the request writer (`kind` `copy`, docs/request-step.md section 5) makes `base` alone and builds nothing
-        let building = repo_task.is_copy(kind) == false;
+        let selecting = repo_task.is_select(kind);
+        let building = repo_task.is_copy(kind) == false && selecting == false;
         var wanted = 2;
         if building == false {
             wanted = 1;
@@ -541,7 +545,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, ps);
         }
         // 4. the build
-        if len(code) == 0 && building {
+        if len(code) == 0 && (building || selecting) {
             var remaining = total - (clock_ms(clock) - start);
             if remaining < 1 {
                 remaining = 1;
@@ -596,11 +600,25 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
                     code = "change-failed";
                     message = "the build tool ended with an unexpected status";
                 }
+                if selecting {
+                    borrow log as &lb in {
+                        if status == 0 && repo_task.selected(buffer.bytes(lb)) {
+                            code = "";
+                            ending = "selected";
+                        } else if status == 2 && repo_task.too_large(buffer.bytes(lb)) {
+                            code = "";
+                            ending = "unfit";
+                        } else if status == 0 {
+                            code = "change-failed";
+                            message = "the build tool's selection check ended 0 without saying selected";
+                        }
+                    }
+                }
             }
             buffer.drop(heap, bs);
         }
-        // 4b. what the build spent, whatever its ending (a build that never started spent nothing)
-        if builder_exit != 0 - 1 {
+        // 4b. what the build spent, whatever its ending (a build that never started spent nothing; a selection check calls no model)
+        if builder_exit != 0 - 1 && selecting == false {
             let us = repo_task.usage_script(heap, ev);
             borrow us as &usb in {
                 let (status, out) = sh(heap, exec, clock, buffer.bytes(usb), buffer.bytes(eb), 4096, total);

@@ -1,0 +1,44 @@
+REQUEST
+title: replace: refuse names over 226 bytes as path.too-long, not io.write-failed
+kind: bug
+---
+`replace` refuses a file whose name is 227 to 255 bytes with `io.write-failed`, exit 1, although the file is fine and no retry will succeed. This slice makes `replace` refuse such a name up front, with `path.too-long` and a message that names the 226-byte limit, before anything is read or written. Issue: alpibrusl/cancho-tools#101, the whole of it, since the issue asks for one refusal.
+
+Today: in `tools/replace/replace.cho`, the function `beneath` takes the leaf of the path with `let name = place.leaf(full);` and passes it on to `atomic.replace` through `locked` and `apply`. `contract/atomic.cho` writes the temporary beside the file with `temp_path`, whose comment reads "`<dir>/.<name>.<hash16>.cancho-tmp`". That is the name plus 29 bytes (1 + 1 + 16 + 11). For a name of 227 bytes or more the temporary is over the filesystem's 255-byte limit, so creation fails with errno 22 and `apply` reports it through `fail.io_error` as `io.write-failed`, exit 1. The lock sidecar `<name>.cancho-lock` is 12 bytes longer than the name, so for 244 to 255 bytes `atomic.acquire` fails the same way. The rule `path.too-long` is already in the replace tool's rule list.
+
+Facts: the longest name `replace` can write is 255 - 29 = 226 bytes. The lock needs 238 bytes at that length, which fits. The function `fail.simple(heap, e, rule, message, hint, key, value)` in `contract/fail.cho` writes one error with one detail key, and `tools/replace/replace.cho` already imports `toolbox.fail`.
+
+Exactly what to change:
+
+1. In `tools/replace/replace.cho`, in `beneath`, the start of the function currently reads:
+
+```
+    var e = errs;
+    let name = place.leaf(full);
+    if place.is_directory_name(name) {
+```
+
+Insert the length check between the `let name` line and the directory check, so that it reads:
+
+```
+    var e = errs;
+    let name = place.leaf(full);
+    if len(name) > 226 {
+        e = fail.simple(heap, e, "path.too-long", "the name is too long for replace to write beside it: 226 bytes at most", "rename the file to a shorter name; replace writes a temporary beside it, 29 bytes longer than the name", "path", shown);
+        return (e, Outcome { changed: false, planned: false, replacements: 0, bytes: 0, diff_truncated: false }, no_hashes(heap));
+    }
+    if place.is_directory_name(name) {
+```
+
+No other file changes. `atomic.cho`, `write.cho` and `move.cho` stay as they are.
+
+What must not change: the behaviour for every name of 226 bytes or fewer, including its output, its exit code and its diff; the `io.write-failed` rule for real OS failures; the `--dry-run` path (the check runs before it, so a dry run of a too-long name is refused the same way, which is intended); the file itself, which is never opened or written when the name is refused; every other tool; the rule list and the introspect output, since `path.too-long` is already listed.
+
+The test: add a new file `tests/conformance/test_replace_long_name.py`, under tests/. Imitate `tests/conformance/test_replace_unchanged.py`: a `unittest.TestCase` that uses `harness.Fixture()` (cleanup in tearDown) and `harness.run("replace", ...)`, with `--root` set to the fixture's root directory, `--old red --new blue`, and the file written under that root. Two cases:
+
+- Refused: a file whose name is 230 bytes (a run of `q`), holding the line `colour = red` with a newline. The test checks that the result's `first_rule()` is `path.too-long`, that the status is not 1, that the stdout is an error that names 226 (`harness`'s `errors()` and the stdout text), and that the file's bytes are byte-for-byte what they were before the run.
+- Still replaced: a file whose name is 200 bytes, with the same content. The test checks that the status is 0 and that the file now holds `colour = blue`, so the check did not stop ordinary names.
+
+Before the change the refused case fails, since it reports `io.write-failed` with exit 1; after it the test passes.
+
+Out of scope: `write` gives the same `io.write-failed` answer for a name of 227 to 255 bytes (`tools/write/write.cho`). Its refusal, and the same check in its path, are the next slice. Also out of scope: any change to the 243-byte limit in `move`, and the question of whether the temporary name should itself be shortened so that long names can be replaced, which is a design choice for a later change.

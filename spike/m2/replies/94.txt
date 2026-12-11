@@ -1,0 +1,33 @@
+REQUEST
+title: seek: give precondition.no-match a hint, so the refusal says what to do
+kind: bug
+---
+Give the `precondition.no-match` refusal of seek a non-empty hint (issue 94, the whole of it: one slice, no other refusal changes).
+
+Today: in `body` of `tools/seek/seek.cho`, the refusal for `--require-match` with no match is written with an empty hint:
+
+```
+e = fail.simple(heap, e, "precondition.no-match", "--require-match was given and nothing matched", "", "", "");
+```
+
+`fail.simple` takes the hint as its third string after the message, and `fail.open` writes an empty hint as `null`. So the JSON error record carries `"hint":null`, and in `--format text` the error is one line with no `hint:` line under it, because `put_extra_lines` in the shared error helper prints a hint line only when the hint is present. The tool's own rule (every refusal says what to do) is not met for this one refusal.
+
+Facts: `fail.simple` already accepts a hint argument and writes it as the `hint` field; `put_extra_lines` already prints `  hint: ` in text mode when the hint is non-empty. No helper needs to be added.
+
+Exactly what to change: only the file `tools/seek/seek.cho`, in `body`. Replace the one line with:
+
+```
+e = fail.simple(heap, e, "precondition.no-match", "--require-match was given and nothing matched", "nothing matched: check the pattern and its spelling, the letter case (-i ignores ASCII case), and that the FILE operands are the files you meant to search", "", "");
+```
+
+Nothing else in the file is edited. The edition stays `edition 5;`.
+
+Must not change: the rule name `precondition.no-match`; its message; its exit status (8); the `repair` (null, as now); the `detail` (empty); the order and content of the rest of the stream (the file records, the `end` record with `"errors":1`, `"complete":false`); the output of every other refusal; the text-mode first line `seek: precondition.no-match: ...`; the flag table and the authority row.
+
+The test to add: a new file `tests/conformance/test_no_match_hint.py`, written as a Python unittest module in the style of `tests/conformance/test_dotdot_hint.py`, which it imitates (it uses `harness` the same way). It uses `harness.Fixture()` in `setUp` and `cleanup()` in `tearDown`, writes `menu.txt` containing the two lines `soup` and `bread`, and runs `harness.run("seek", "--root", ".", "--require-match", "cheese", "menu.txt", cwd=...)`. It checks two things:
+1. The JSON run exits 8, and the line whose `type` is `error` has `error.rule` equal to `precondition.no-match` and a non-empty `error.hint`.
+2. The text run (`--format text`, the same arguments with `--format text` added) exits 8 and its output contains a line that begins with two spaces and `hint: `.
+
+Both fail before the change (the hint is null, and there is no hint line), and pass after it.
+
+Out of scope: any hint wording for the other refusals (issue 94 only names this one); the `io.*` hints already pinned by the io-hints test; changing the exit status or the record shape; the `seek` over a directory feature.

@@ -19,6 +19,7 @@ import forge.company_step;
 import forge.journal_io;
 import forge.repo_call;
 import forge.repo_row;
+import forge.repo_task;
 import forge.request_build;
 import forge.request_reply;
 import forge.request_step;
@@ -117,7 +118,7 @@ pub fn request_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &q, &n](heap: &!h He
                         code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.admitted(heap, seq, id, buffer.bytes(rb)), existed == false);
                     }
                     if code == 0 {
-                        code = request_run(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, row, seq + 1, before, before_cost, buffer.bytes(sb), buffer.bytes(eb));
+                        code = request_run(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, row, request_step.check_kind(hm, k), seq + 1, before, before_cost, buffer.bytes(sb), buffer.bytes(eb));
                     }
                 }
             }
@@ -130,7 +131,7 @@ pub fn request_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &q, &n](heap: &!h He
 }
 
 // Admitted: the issue, the copy, the prompt, the call, the spend, the reply.
-fn request_run[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, seq: int, before: company_budget.Usage, before_cost: int, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+fn request_run[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, check: &static [byte], seq: int, before: company_budget.Usage, before_cost: int, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
     let id = company_manifest.step_id(hm, step);
     let repo = company_manifest.step_repo(hm, step);
     let workers = company_step.op_text(op, tp, "workers");
@@ -224,12 +225,14 @@ fn request_run[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &
         }
         return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_unavailable(), next);
     }
-    return settle(heap, fs, io, jpath, id, evdir, next);
+    return settle(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, row, check, stepdir, evdir, next, 1);
 }
 
-// The reply: a `REQUEST` written as `request.txt` and accepted, a `DECLINE` held with its reason and its paragraph printed, anything else
-// held as unparsed.
-fn settle[&h, &f, &i, &j, &n, &e](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpath: &j [byte], id: &n [byte], evdir: &e [byte], seq: int) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+// The reply: a `REQUEST` whose selection the build tool fits, written as `request.txt` and accepted; one it refuses as too large is asked for
+// once more, narrower (`try` 1), and held `request-unfit` the second time; a `DECLINE` held with its reason and its paragraph printed; anything
+// else held as unparsed.
+fn settle[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, check: &static [byte], stepdir: &w [byte], evdir: &e [byte], seq: int, try: int) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, step);
     let (reply, rwhy) = company_files.read_artifact(heap, fs, evdir, "reply.txt");
     var answer = request_reply.unparsed();
     if rwhy == 0 {
@@ -256,6 +259,22 @@ fn settle[&h, &f, &i, &j, &n, &e](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpa
         doc = request_step.request_text(heap, buffer.bytes(yb));
     }
     buffer.drop(heap, reply);
+    // the build tool's selection check of the request, framed as the change step will frame it
+    var fit = 2;
+    borrow doc as &db in {
+        fit = selection(heap, fs, exec, clock, io, op, tp, row, company_manifest.step_repo(hm, step), check, stepdir, evdir, buffer.bytes(db));
+    }
+    if fit != 0 {
+        buffer.drop(heap, doc);
+        if fit == 2 {
+            return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_check_failed(), seq);
+        }
+        company_run_io.say_nat(heap, io, "request: the selection does not fit, try ", try);
+        if try >= 2 {
+            return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_unfit(), seq);
+        }
+        return narrower(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, row, check, stepdir, evdir, seq);
+    }
     let target = company_run_io.glue(heap, evdir, "/request.txt");
     var wrote = 1;
     borrow doc as &db in {
@@ -292,6 +311,162 @@ fn settle[&h, &f, &i, &j, &n, &e](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpa
     buffer.drop(heap, sha);
     buffer.drop(heap, doc);
     return code;
+}
+
+// The selection check (docs/request-step.md section 8): `<ev>/change.txt` is what the change step that needs this one will be given (the
+// derived frame with the request's title and body, then the operator's test environment), and the change worker, kind `select-<kind>`, asks
+// the build tool whether its selection fits; no model is called. 0 it fits, 1 the tool refused it as too large (`bundle-too-large`), 2 the
+// check failed (the input not written, the worker failed, or its log says neither).
+fn selection[&h, &f, &x, &c, &i, &s, &t, &r, &w, &e, &d](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, op: &s [byte], tp: &t [int], row: int, repo: &r [byte], check: &static [byte], stepdir: &w [byte], evdir: &e [byte], doc: &d [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+    let frame = company_derive.framed(heap, request_step.request_title(doc), request_step.request_body(doc));
+    let target = company_run_io.glue(heap, evdir, "/change.txt");
+    var wrote = 1;
+    borrow frame as &fb in {
+        borrow target as &gb in {
+            wrote = company_run_io.write_file(fs, buffer.bytes(gb), buffer.bytes(fb));
+        }
+    }
+    buffer.drop(heap, frame);
+    buffer.drop(heap, target);
+    if wrote != 0 || company_run_io.append_env(heap, fs, repo_row.script_env(op, tp, row), evdir) != 0 {
+        return 2;
+    }
+    let (ran, worker_code) = repo_call.run_step(heap, fs, exec, clock, io, step_run.build_spec().timeout, stepdir, company_step.op_text(op, tp, "workers"), repo, check, "none", "none", repo_row.field_text(op, tp, row, "compiler_rev"), op, tp, json.get(op, tp, row, "pins"), json.get(op, tp, row, "script_tests"), json.get(op, tp, row, "derive"), 1, 0, repo_row.field_text(op, tp, row, "checkout"), company_step.op_text(op, tp, "tools"), company_step.op_text(op, tp, "checker"), company_step.op_text(op, tp, "agent"), evdir, repo_row.vcs_kind(op, tp, row));
+    if ran != 0 {
+        company_run_io.say(io, "check: ", worker_code);
+        return 2;
+    }
+    let (log, why) = company_files.read_artifact(heap, fs, evdir, "build.log");
+    var fit = 2;
+    if why == 0 {
+        borrow log as &lb in {
+            if repo_task.selected(buffer.bytes(lb)) {
+                fit = 0;
+            } else if repo_task.too_large(buffer.bytes(lb)) {
+                fit = 1;
+            }
+        }
+    }
+    buffer.drop(heap, log);
+    return fit;
+}
+
+// The one narrower try: the first prompt, reply and check are kept (`prompt.1.txt`, `reply.1.txt`, `select.1.log`), `prompt.txt` becomes
+// `request_build.narrower`, and the writer is asked again. What the second call spent is recorded on its own: `usage.jsonl` holds both calls'
+// lines afterwards, and the first call's, already recorded, are the `before` of the second record.
+fn narrower[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, row: int, check: &static [byte], stepdir: &w [byte], evdir: &e [byte], seq: int) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, step);
+    let (first, w1) = company_files.read_artifact(heap, fs, evdir, "prompt.txt");
+    let (reply, w2) = company_files.read_artifact(heap, fs, evdir, "reply.txt");
+    let (log, w3) = company_files.read_artifact(heap, fs, evdir, "build.log");
+    let (usage1, w4) = company_files.read_artifact(heap, fs, evdir, "usage.jsonl");
+    var kept = w1 == 0 && w2 == 0 && w3 == 0 && (w4 == 0 || w4 == 1);
+    if kept {
+        borrow first as &fb in {
+            kept = keep(heap, fs, evdir, "/prompt.1.txt", fb) == 0;
+        }
+    }
+    if kept {
+        borrow reply as &rb in {
+            kept = keep(heap, fs, evdir, "/reply.1.txt", rb) == 0;
+        }
+    }
+    if kept {
+        borrow log as &lb in {
+            kept = keep(heap, fs, evdir, "/select.1.log", lb) == 0;
+        }
+    }
+    var prompt = buffer.empty(heap, 1);
+    var sheets_ok = false;
+    if kept {
+        borrow first as &pb in {
+            borrow reply as &rb in {
+                borrow log as &lb in {
+                    let (p, ok) = request_build.narrower(heap, fs, field(op, tp, "sheets"), buffer.bytes(pb), buffer.bytes(rb), buffer.bytes(lb));
+                    buffer.drop(heap, prompt);
+                    prompt = p;
+                    sheets_ok = ok;
+                }
+            }
+        }
+    }
+    buffer.drop(heap, first);
+    buffer.drop(heap, reply);
+    buffer.drop(heap, log);
+    if kept == false {
+        buffer.drop(heap, prompt);
+        buffer.drop(heap, usage1);
+        company_run_io.say(io, "error: cannot keep the first try of step ", id);
+        return company_step.exit_io();
+    }
+    if sheets_ok == false {
+        buffer.drop(heap, prompt);
+        buffer.drop(heap, usage1);
+        return company_run_io.change_refused(heap, fs, io, jpath, id, rule_sheets_unreadable(), seq);
+    }
+    var wrote = 1;
+    borrow prompt as &pb in {
+        wrote = keep(heap, fs, evdir, "/prompt.txt", pb);
+        company_run_io.say_nat(heap, io, "request: narrower prompt bytes ", buffer.size(pb));
+    }
+    buffer.drop(heap, prompt);
+    if wrote != 0 {
+        buffer.drop(heap, usage1);
+        company_run_io.say(io, "error: cannot write the prompt of step ", id);
+        return company_step.exit_io();
+    }
+    var before = company_budget.usage_of(0, 0, 0, 0);
+    var before_cost = 0;
+    borrow usage1 as &ub in {
+        before = company_budget.parse_usage_for(buffer.bytes(ub), prices);
+        before_cost = company_budget.cost_micro(before, prices);
+    }
+    let (ran, worker_code) = review_call.run_step(heap, fs, exec, clock, timeout_ms(), stepdir, company_step.op_text(op, tp, "workers"), field(op, tp, "worker"), evdir, field(op, tp, "key_file"), field(op, tp, "host"), field(op, tp, "model"), number(op, tp, "max_tokens"), 0, true);
+    // both calls' lines in `usage.jsonl`, so the file is what the journal holds for the step
+    let (usage2, w5) = company_files.read_artifact(heap, fs, evdir, "usage.jsonl");
+    var both = buffer.empty(heap, 1);
+    borrow usage1 as &ub in {
+        buffer.drop(heap, both);
+        both = buffer.append(heap, buffer.empty(heap, 256), buffer.bytes(ub));
+    }
+    if w5 == 0 {
+        borrow usage2 as &u2 in {
+            both = buffer.append(heap, both, buffer.bytes(u2));
+        }
+    }
+    buffer.drop(heap, usage1);
+    buffer.drop(heap, usage2);
+    var joined = 1;
+    borrow both as &bb in {
+        joined = keep(heap, fs, evdir, "/usage.jsonl", bb);
+    }
+    buffer.drop(heap, both);
+    if joined != 0 {
+        company_run_io.say(io, "error: cannot write the usage of step ", id);
+        return company_step.exit_io();
+    }
+    let (spent_code, after_seq) = company_run_io.record_spend(heap, fs, io, jpath, id, evdir, prices, before, before_cost, seq);
+    if spent_code != 0 {
+        return spent_code;
+    }
+    if ran != 0 {
+        if ran == 1 && bytes.equal(worker_code, request_step.rule_cut()) {
+            return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_cut(), after_seq);
+        }
+        return company_run_io.change_refused(heap, fs, io, jpath, id, request_step.rule_unavailable(), after_seq);
+    }
+    return settle(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, row, check, stepdir, evdir, after_seq, 2);
+}
+
+// Write `data` to `<evdir><name>`; 0 when written.
+fn keep[&h, &f, &e, &d](heap: &!h Heap, fs: &f Fs(""), evdir: &e [byte], name: &static [byte], data: &d buffer.Buffer) -> [heap, fs_write(""), file_write] int {
+    let path = company_run_io.glue(heap, evdir, name);
+    var rc = 1;
+    borrow path as &pb in {
+        rc = company_run_io.write_file(fs, buffer.bytes(pb), buffer.bytes(data));
+    }
+    buffer.drop(heap, path);
+    return rc;
 }
 
 // The request a `repo.change` step builds when it needs a `repo.request` step (docs/request-step.md section 3, "How `fix` reads it"):

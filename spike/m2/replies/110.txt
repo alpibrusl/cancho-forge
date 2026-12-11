@@ -1,0 +1,55 @@
+REQUEST
+title: archive: a V7 tar's trailing-slash entry is a directory, not a file
+kind: bug
+---
+Make a V7 tar entry of type NUL or `0` whose name ends in `/` read as a directory, in both tar readers, so `archive --op list` reports it as `"kind":"directory"` and `extract` makes it (issue alpibrusl/cancho-tools#110, the whole issue in one slice: the V7 directory case).
+
+**Today.** In `tools/archive/tar.cho`, the kind of an entry comes only from its type flag. `kind_of` answers 1 (file) for `'0'` and for NUL, and nothing looks at the name's trailing `/`:
+
+```cancho
+fn kind_of(flag: int) -> [] int {
+    if flag == '0' || flag == 0 {
+        return 1;
+    }
+    ...
+```
+
+`parse` makes the entry with `add(heap, e, buffer.bytes(c), held, kind_of(flag), size, body_at, mode, flagged)`, inside the `borrow raw as &r` block, where `raw` still holds the name with its trailing `/` (`normalised` strips it only from the copy `c`). `header_step` does the same for the incremental reader used by `list`: it sets `st[c_kind()] = kind_of(flag);` after `c = normalised(heap, buffer.bytes(r));`. So a V7 directory is listed and extracted as an empty regular file, and then `docs/plan.txt` below it fails the plan with `archive.duplicate-entry`. Python's `tarfile` and GNU tar read the same entry as a directory.
+
+**Change, in `tools/archive/tar.cho` only.**
+
+1. Add this function next to `kind_of`:
+
+```cancho
+// A V7 header has no directory type: a regular-type entry whose name ends in `/` is a directory (docs/archive.md section 4.1).
+fn class_of[&n](flag: int, name: &n [byte]) -> [] int {
+    if (flag == '0' || flag == 0) && len(name) > 0 && int_of(name[len(name) - 1]) == '/' {
+        return 2;
+    }
+    return kind_of(flag);
+}
+```
+
+2. In `parse`, change the `add` call inside `borrow raw as &r in { ... }` from `kind_of(flag)` to `class_of(flag, buffer.bytes(r))`:
+
+```cancho
+e = add(heap, e, buffer.bytes(c), held, class_of(flag, buffer.bytes(r)), size, body_at, mode, flagged);
+```
+
+3. In `header_step`, declare `var kind_now = kind_of(flag);` just before `borrow raw as &r in {`, set `kind_now = class_of(flag, buffer.bytes(r));` inside that block (after `buffer.drop(heap, c);` and the `c = normalised(...)` line, which uses the same `r`), and replace `st[c_kind()] = kind_of(flag);` with `st[c_kind()] = kind_now;`.
+
+Nothing else changes: the edition stays as it is, the name normalisation, the `unsafe` flag and the trailing-slash handling of `normalised` stay as they are, and a regular file's name still makes a file. The rest of extraction already handles `kind == directory`: the plan checks its own name, `ensure_directories` makes it, and an entry under it is then written without any mkdir in the file's own path.
+
+**What must not change.** `kind_of` itself (type `'5'` and the other flags keep their kinds), `normalised`, `unsafe_name`, the `archive.duplicate-entry` check (a directory name no longer matches a file name, so no new clash), the output schema, every other rule, every other file.
+
+**The test to add.** Path: `tests/conformance/test_v7_directory.py`. It imitates `tests/conformance/test_archive.py` (a `unittest.TestCase`, `harness.Fixture` for the scratch root, `harness.run("archive", ...)` with `cwd=` the fixture's root, `harness.validate` on the answer).
+
+It builds the archive of the issue in Python, a V7 header writer (512-byte header: name at 0, mode at 100, size at 124 in octal, checksum at 148 computed with the field as spaces, type at 156 as `b"0"` or NUL) and two entries, `docs/` with size 0 and type `0`, then `docs/plan.txt` of 12 bytes, padded to 512, then two zero blocks. It also adds a third entry, `notes`, type `0`, size 0, with no slash, to check that it stays a file.
+
+It starts with:
+- `archive --op list old.tar`: it checks that `docs` lists with `"kind":"directory"`, that `docs/plan.txt` lists with `"kind":"file"`, and that `notes` lists with `"kind":"file"`, and that the `end` record has `"ok":true`.
+- `mkdir out`, then `archive --op extract --into out old.tar`: it checks exit 0, that `out/docs/plan.txt` exists and holds `budget 2024\n`, and that a `dir` record for `docs` and no error record appear.
+
+Before the change the list check fails on `docs` (it is `"file"`), so the test is red.
+
+**Out of scope.** The rest of cancho-tools#110 is not in this change, and the issue's own text covers what is left: the documentation pass on `docs/archive.md` §4.1 (describing the trailing-slash rule in words) and any change to how `create` writes directories (it already writes type `5`). Nothing else from the issue is in this slice.

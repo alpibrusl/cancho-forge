@@ -1641,10 +1641,15 @@ only the `writer` role offers it (`task-type-unsupported`). `run` refuses it bef
 `issue.txt`, runs the change worker with kind `copy` (the repository's tracked files at its checked state into `<ev>/base`; nothing is
 built), assembles `prompt.txt` from the copy and the sheets in `request.sheets` (docs/request-step.md section 5), and runs the worker named
 by `request.worker` once; that worker asks once more at twice `request.max_tokens` when the reply is cut. Whatever the ending, every call's
-tokens are priced and recorded. A `REQUEST` reply is **accepted** (artifact `steps/<id>/ev/request.txt`: `title:`, `kind:`, a blank line,
+tokens are priced and recorded. A `REQUEST` reply is checked first by the build tool's selection check (the change worker, kind
+`select-bug`, `select-feature` or `select-refactor` after the change step's kind, `--select-only`, no model; docs/request-step.md section 8): one it refuses as too large is given back to the writer once
+with the refusal and the sheet `narrower.txt`, and refused again is `request-unfit`; a check that fails is `request-check-failed`. A
+`REQUEST` the check fits is **accepted** (artifact `steps/<id>/ev/request.txt`: `title:`, `kind:`, a blank line,
 the body after the unquote rule) and `run` prints `request: <title>`. Everything else is a **hold**, `check-unavailable`, exit 14:
 `request-declined:<reason>` with the five reasons `needs-new-file`, `outside-paths`, `needs-compiler-change`, `too-large`, `unclear` (the
-paragraph is printed), `request-cut`, `request-unavailable`, `request-unparsed`, `request-copy-failed`, `request-sheets-unreadable`.
+paragraph is printed), `request-cut`, `request-unavailable`, `request-unparsed`, `request-copy-failed`, `request-sheets-unreadable`,
+`request-unfit`, `request-check-failed`. The instruction sheet holds `@TITLE_BYTES@` (the title length asked, 80); a title of up to
+intake's 200 bytes is accepted.
 A `repo.change` step that needs an accepted `repo.request` step is given, as `change.txt`, the frame of a derived step with the writer's
 title and the request's body in place of its own input; a retry of it is given the same.
 
