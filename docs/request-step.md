@@ -212,5 +212,9 @@ gets new replies, and #109's narrower try is unmeasured. It says the two failure
 (it names the command `run`), so the prompt showed only that tool's generated files. Which files a tool's issue shows is section 5's
 named-file rule; widening it is its own change, measured on its own.
 
-**Next (needs the owner's word):** M2 again, unchanged rule, the narrower try included, cap $2.50, after a pilot of #109, #95 and the three
-largest prompts.
+**M2 again** *(approved by the owner 2026-12-11; harness committed before any call)*: `spike/m2/run2.sh`, section 7's rule unchanged, the
+step as built here with the real writer and the operator's real build tool for the check, cap **$2.50 for the whole run, pilot
+included** (before each issue: the spend so far plus two worst-case calls must stay under it). A `REQUEST` the check refuses twice
+(`request-unfit`) counts as a `REQUEST` whose selection does not fit. The pilot runs first: #109, #95 and the three largest prompts
+(#108, #110, #111); the other 14 follow only if the pilot shows no fault of the step (an ending the step should not produce, or a spend
+it did not record).
