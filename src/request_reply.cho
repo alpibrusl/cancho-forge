@@ -1,0 +1,264 @@
+edition 9;
+module forge.request_reply;
+
+import std.buffer;
+import std.bytes;
+
+// The reply of the request writer (docs/request-step.md section 3): what Forge accepts as an answer, and nothing else. The reply is the
+// model's text, so it is data from outside: this module is pure, reads it as bytes and trusts no word of it.
+//
+//   REQUEST                        DECLINE <reason>
+//   title: <1 to 80 bytes>         <a paragraph: at least one byte that is not a space>
+//   kind: bug|feature|refactor
+//   ---
+//   <the request: 1 to 16,384 bytes, at least one that is not a space>
+//
+// The first line is exactly `REQUEST` or `DECLINE <reason>`, the reason one of the five of docs/request-writer.md section 2. A title holds no
+// control byte (below 32, or 127). Anything else is unparsed, and the step is held, not accepted. `unquote` is spike/r6/run.sh's rule (R-10):
+// a span between single backticks that is code, not a name (it holds a space, a parenthesis or a semicolon), outside a fenced block, loses
+// its backticks, so the builder does not read every name in it as a seed.
+
+pub fn request() -> [] int {
+    return 0;
+}
+
+pub fn decline() -> [] int {
+    return 1;
+}
+
+pub fn unparsed() -> [] int {
+    return 2;
+}
+
+pub fn max_title() -> [] int {
+    return 80;
+}
+
+pub fn max_body() -> [] int {
+    return 16384;
+}
+
+// The end of the line that starts at `from`: the index of its newline, or the length of `text` when it has none.
+fn line_end[&t](text: &t [byte], from: int) -> [] int {
+    var i = from;
+    while i < len(text) && int_of(text[i]) != 10 {
+        i = i + 1;
+    }
+    return i;
+}
+
+// Where the line after the one that starts at `from` starts; the length of `text` when there is none.
+fn next_line[&t](text: &t [byte], from: int) -> [] int {
+    let e = line_end(text, from);
+    if e < len(text) {
+        return e + 1;
+    }
+    return e;
+}
+
+// Does `text` hold at least one byte that is not a space, a tab, a carriage return or a newline?
+fn has_ink[&t](text: &t [byte]) -> [] bool {
+    var i = 0;
+    var found = false;
+    while i < len(text) && found == false {
+        let c = int_of(text[i]);
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            found = true;
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+// Is `text` free of control bytes (below 32, or 127)?
+fn plain[&t](text: &t [byte]) -> [] bool {
+    var i = 0;
+    var ok = true;
+    while i < len(text) && ok {
+        let c = int_of(text[i]);
+        if c < 32 || c == 127 {
+            ok = false;
+        }
+        i = i + 1;
+    }
+    return ok;
+}
+
+// Is `word` one of the writer's five reasons to decline?
+pub fn reason_known[&w](word: &w [byte]) -> [] bool {
+    return bytes.equal(word, "needs-new-file") || bytes.equal(word, "outside-paths") || bytes.equal(word, "needs-compiler-change") || bytes.equal(word, "too-large") || bytes.equal(word, "unclear");
+}
+
+// Is `word` a kind of change?
+pub fn kind_known[&w](word: &w [byte]) -> [] bool {
+    return bytes.equal(word, "bug") || bytes.equal(word, "feature") || bytes.equal(word, "refactor");
+}
+
+// The text of the line that starts at `from`.
+fn line_at[&t](text: &t [byte], from: int) -> [] &t [byte] {
+    return text[from..line_end(text, from)];
+}
+
+fn request_ok[&r](reply: &r [byte]) -> [] bool {
+    let l1 = next_line(reply, 0);
+    let l2 = next_line(reply, l1);
+    let l3 = next_line(reply, l2);
+    let b = next_line(reply, l3);
+    if bytes.equal(line_at(reply, 0), "REQUEST") == false || line_end(reply, l3) >= len(reply) {
+        return false;
+    }
+    let t = line_at(reply, l1);
+    let k = line_at(reply, l2);
+    if bytes.starts_with(t, "title: ") == false || bytes.starts_with(k, "kind: ") == false || bytes.equal(line_at(reply, l3), "---") == false {
+        return false;
+    }
+    let title = t[7..len(t)];
+    let body = reply[b..len(reply)];
+    return len(title) >= 1 && len(title) <= max_title() && plain(title) && kind_known(k[6..len(k)]) && len(body) <= max_body() && has_ink(body);
+}
+
+fn decline_ok[&r](reply: &r [byte]) -> [] bool {
+    let first = line_at(reply, 0);
+    if bytes.starts_with(first, "DECLINE ") == false || line_end(reply, 0) >= len(reply) {
+        return false;
+    }
+    return reason_known(first[8..len(first)]) && has_ink(reply[next_line(reply, 0)..len(reply)]);
+}
+
+// The answer of a reply: `request()`, `decline()` or `unparsed()`.
+pub fn answer[&r](reply: &r [byte]) -> [] int {
+    if request_ok(reply) {
+        return request();
+    }
+    if decline_ok(reply) {
+        return decline();
+    }
+    return unparsed();
+}
+
+// The title of a `REQUEST` reply; empty otherwise.
+pub fn title[&r](reply: &r [byte]) -> [] &r [byte] {
+    if request_ok(reply) == false {
+        return reply[0..0];
+    }
+    let t = line_at(reply, next_line(reply, 0));
+    return t[7..len(t)];
+}
+
+// The kind of a `REQUEST` reply (`bug`, `feature` or `refactor`); empty otherwise.
+pub fn kind[&r](reply: &r [byte]) -> [] &r [byte] {
+    if request_ok(reply) == false {
+        return reply[0..0];
+    }
+    let k = line_at(reply, next_line(reply, next_line(reply, 0)));
+    return k[6..len(k)];
+}
+
+// The request of a `REQUEST` reply, everything after the line `---`; empty otherwise.
+pub fn body[&r](reply: &r [byte]) -> [] &r [byte] {
+    if request_ok(reply) == false {
+        return reply[0..0];
+    }
+    return reply[next_line(reply, next_line(reply, next_line(reply, next_line(reply, 0))))..len(reply)];
+}
+
+// The reason of a `DECLINE` reply; empty otherwise.
+pub fn reason[&r](reply: &r [byte]) -> [] &r [byte] {
+    if decline_ok(reply) == false {
+        return reply[0..0];
+    }
+    let first = line_at(reply, 0);
+    return first[8..len(first)];
+}
+
+// The paragraph of a `DECLINE` reply, after its first line; empty otherwise.
+pub fn paragraph[&r](reply: &r [byte]) -> [] &r [byte] {
+    if decline_ok(reply) == false {
+        return reply[0..0];
+    }
+    return reply[next_line(reply, 0)..len(reply)];
+}
+
+// Does the line start with spaces or tabs and then three backticks (a fence)?
+fn is_fence[&l](line: &l [byte]) -> [] bool {
+    var i = 0;
+    while i < len(line) && (int_of(line[i]) == 32 || int_of(line[i]) == 9) {
+        i = i + 1;
+    }
+    return bytes.starts_with(line[i..len(line)], "```");
+}
+
+// Is `span` code rather than a name: does it hold a space, a parenthesis or a semicolon?
+fn is_code[&s](span: &s [byte]) -> [] bool {
+    var i = 0;
+    var found = false;
+    while i < len(span) && found == false {
+        let c = int_of(span[i]);
+        if c == 32 || c == 40 || c == 41 || c == 59 {
+            found = true;
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+// The index of the first backtick of `text` at or after `from`, or -1.
+fn tick_at[&t](text: &t [byte], from: int) -> [] int {
+    var i = from;
+    var found = 0 - 1;
+    while i < len(text) && found < 0 {
+        if int_of(text[i]) == 96 {
+            found = i;
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+// One line outside a fence, its code spans unquoted.
+fn unquote_line[&h, &l](heap: &!h Heap, out: buffer.Buffer, line: &l [byte]) -> [heap] buffer.Buffer {
+    var o = out;
+    var s = 0;
+    var done = false;
+    while done == false {
+        let i = tick_at(line, s);
+        var j = 0 - 1;
+        if i >= 0 {
+            j = tick_at(line, i + 1);
+        }
+        if i < 0 || j < 0 {
+            done = true;
+        } else {
+            o = buffer.append(heap, o, line[s..i]);
+            let span = line[i + 1..j];
+            if is_code(span) {
+                o = buffer.append(heap, o, span);
+            } else {
+                o = buffer.append(heap, buffer.append(heap, buffer.append(heap, o, "`"), span), "`");
+            }
+            s = j + 1;
+        }
+    }
+    return buffer.append(heap, o, line[s..len(line)]);
+}
+
+// `text` with every code span outside a fenced block unquoted (spike/r6/run.sh, `unquote`). Every line ends with a newline, as awk prints it.
+pub fn unquote[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(text) + 16);
+    var fence = false;
+    var at = 0;
+    while at < len(text) {
+        let line = line_at(text, at);
+        if is_fence(line) {
+            fence = fence == false;
+            out = buffer.append(heap, out, line);
+        } else if fence {
+            out = buffer.append(heap, out, line);
+        } else {
+            out = unquote_line(heap, out, line);
+        }
+        out = buffer.append(heap, out, "\n");
+        at = next_line(text, at);
+    }
+    return out;
+}
