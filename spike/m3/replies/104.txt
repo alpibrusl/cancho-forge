@@ -1,0 +1,22 @@
+REQUEST
+title: run: declare io.read-failed (exit 1) in introspect rules and exit codes
+kind: bug
+---
+Make `run` declare the `io.read-failed` rule it already answers, so that `introspect` and `skill` list it and exit 1, for issue 104 (the whole issue; this is its only slice).
+
+Today: `run` answers `io.read-failed` with exit 1 when the operating system refuses the `--root` directory for a reason other than not-found, not-a-directory or permission-denied. The reproduction is `run --root` followed by a 300-byte name of `w` characters, then `-- true`. The rules field of `tool` in `tools/run/run.cho` lists `io.not-found`, `io.not-a-directory` and `io.permission-denied`, but not `io.read-failed`. So `introspect` has no rule for the answer, and its exit codes are 0, 2, 3, 4 and 8. `tests/conformance/test_agent_first.py` requires that a refusal's rule is in the tool's own table and that its status is the one the table promises. `io.read-failed` is in the shared catalogue in `contract/rules.cho` with exit 1, so it needs no new entry anywhere; `run` only has to declare it.
+
+Facts: the shared catalogue in `contract/rules.cho` already has `io.read-failed|1|never|the operating system failed a read`. `emits` in `contract/describe.cho` derives exit codes from the rules list, so declaring the rule also puts exit 1 in `exit_codes`. `skill` is generated from the same `tool` data, so it needs no separate edit.
+
+Change:
+1. In `tools/run/run.cho`, in the `tool` function, add `;io.read-failed` to the end of the rules field, right after `io.permission-denied`. The field is one `;`-separated string; the entry is the bare tag, with no other fields, because the shared catalogue supplies its exit code and summary.
+2. Do not change any other field of `tool`, any flag, or the code that answers the refusal.
+
+Must not change: the exit status of `io.read-failed` (1); the rules and exit codes of every other tool; `contract/rules.cho`; `contract/fail.cho`; the flag table; the text of any refusal.
+
+Test: add a new file `tests/conformance/test_run_root.py`, imitating `tests/conformance/test_agent_first.py` (its `from harness import introspect, run`, and its `unittest.TestCase` classes with `test_` methods). Do not import from `test_agent_first.py`, or its tests would run twice. The test has three checks, and it fails before the change:
+- `introspect("run")` has a rule entry with `rule` equal to `io.read-failed`, `exit` equal to 1 and a non-empty summary, and its `exit_codes` list contains a code 1.
+- `run("skill")` stdout contains the text `io.read-failed`.
+- `run("--root", "w" * 300, "--", "true")` exits 1, and its stdout is one JSON record whose `error.rule` is `io.read-failed`. The test must allow for the run tool's own sandbox and skip nothing: this is a file-name-too-long refusal that the operating system gives on both platforms.
+
+Out of scope: the other half of the issue's "or" (answering this case with a rule `run` already declares) is not chosen here. Also out of scope: any change to how `run` checks `--root` before it opens it, and any change to the rules of tools other than `run`.

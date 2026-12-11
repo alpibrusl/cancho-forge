@@ -1,0 +1,66 @@
+REQUEST
+title: archive: introspect and skill say it is read-only; it writes files
+kind: bug
+---
+Make `archive` describe its concurrency as a writer in `introspect` and `skill`, slice 1 of cancho-tools issue 108 (the test and the wording; the docs are not in this change).
+
+Today: `contract/describe.cho`, in `introspect`, chooses the `concurrency` string only by reversibility and by the `atomic` guarantee:
+
+```
+    w = json.put_key(heap, w, "concurrency");
+    if bytes.equal(tool.reversibility, "irreversible-consequential") {
+        w = json.put_string(heap, w, "none: it takes no lock and cannot see what the program it starts then does");
+    } else if guarantees_has(tool, "atomic") {
+        w = json.put_string(heap, w, "locked: of writers racing with the same precondition, exactly one wins and the others are refused (M7)");
+    } else {
+        w = json.put_string(heap, w, "read-only: it never writes, so any number may run at once");
+    }
+```
+
+`archive` declares reversibility "irreversible-bounded" and guarantees "deterministic;dry_run", so it has no `atomic` guarantee and falls through to the last branch. That branch says it is read-only. `skill` has the same chain, with the same fall-through, as its line `- **concurrency**: read-only; it never writes.` The same chain-and-fall-through is in `skill`. This is wrong for `archive`: it writes files, and two runs that overlap can race on a destination. Each file is placed atomically and never over an existing one, so a race gives `conflict.exists`, and a temporary held by another writer gives `conflict.locked`. The readers (`seek`, `peek`, `hash`, `list`, `jsonq`, `tally`, reversibility "reversible-cheap") and the locked writers (`write`, `replace`, `move`, which have `atomic`) must keep their current text.
+
+Exactly what to change, in `contract/describe.cho` only:
+
+1. In `introspect`, insert a branch between the `atomic` branch and the final `else`. Before:
+
+```
+    } else {
+        w = json.put_string(heap, w, "read-only: it never writes, so any number may run at once");
+    }
+```
+
+After:
+
+```
+    } else if bytes.equal(tool.reversibility, "irreversible-bounded") {
+        w = json.put_string(heap, w, "writer: each file is placed atomically and never over an existing one; a race gives conflict.exists, and a temporary held by another writer gives conflict.locked");
+    } else {
+        w = json.put_string(heap, w, "read-only: it never writes, so any number may run at once");
+    }
+```
+
+2. In `skill`, make the same insertion in the concurrency chain. Before:
+
+```
+    } else {
+        b = md(heap, b, "- **concurrency**: read-only; it never writes.\n");
+    }
+```
+
+After:
+
+```
+    } else if bytes.equal(tool.reversibility, "irreversible-bounded") {
+        b = md(heap, b, "- **concurrency**: writer; each file is placed atomically and never over an existing one, so a race gives `conflict.exists`, and a temporary held by another writer gives `conflict.locked`.\n");
+    } else {
+        b = md(heap, b, "- **concurrency**: read-only; it never writes.\n");
+    }
+```
+
+No other edit. The `guarantees` list, `guarantee_keys`, `tools/archive/archive.cho`, `schemas/` and `generated/` are not changed.
+
+What must not change: the `concurrency` strings of `seek`, `peek`, `hash`, `list`, `jsonq` and `tally` (they still say read-only); those of `write`, `replace` and `move` (they still say locked, through the `atomic` branch, which comes first); the `irreversible-consequential` text; the `guarantees` object and every other field of `introspect` and `skill`.
+
+The test to add: `tests/conformance/test_archive_concurrency.py`, a new file in tests/conformance/. Imitate `tests/conformance/test_archive.py`, which runs the built tools through `harness.run` and reads results with `.doc()` and `.stdout`. It starts `harness.run("archive", "introspect")` and `harness.run("archive", "skill")`, and checks three things. First, that the parsed `guarantees.concurrency` of archive does not contain "read-only" or "never writes" and does mention "writer", and that the skill text has no line containing "read-only; it never writes" and has a line containing "writer;". Second, that `seek` `introspect` still says "read-only" in `guarantees.concurrency`, and that `write` `introspect` still says "locked" in it. Third, that `archive`'s `reversibility` is still "irreversible-bounded". Before the change the first check fails, since the text is "read-only".
+
+Out of scope: the rest of issue 108. That is `docs/archive.md` §6 and `docs/reference.md` (Safety), which are not in the allowed paths and are a later change; and any change to what `archive` does when two runs overlap, which the issue does not ask for.

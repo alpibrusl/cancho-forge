@@ -1,0 +1,69 @@
+REQUEST
+title: move --remove: say the tombstone is too long, not the name (226-243 bytes)
+kind: bug
+---
+Change the refusal that `move --remove` gives a 226 to 243 byte name, from the 243-byte lock message to one that names the tombstone as the cause and the 225-byte longest name `--remove` takes (issue 100, slice 1 of 1: the message only).
+
+Today: in `tools/move/move.cho`, the removal branch of the function `body` checks the derived tombstone, and refuses it with the lock message:
+
+```cancho
+                            if bad_name(buffer.bytes(cb)) {
+                                e = name_too_long(heap, e, path.shown(tp));
+                                fits = false;
+                            }
+```
+
+`name_too_long` answers `path.too-long` with the message "the name is too long to lock: this tool moves names of up to 243 bytes". That is wrong for this name. The name is shorter than 243 bytes, and a plain `move` locks and moves it fine. The tombstone is what is too long: `tombstone` in the same file builds `.` + name + `.removed-` + eight hex digits, which is the name plus 18 bytes. So a name of 226 to 243 bytes gives a tombstone of 244 to 261 bytes, which `bad_name` refuses (over 243). The longest name `--remove` takes is 243 - 18 = 225 bytes.
+
+Facts: the tombstone is built by `tombstone(heap, leaf, hex)` in `tools/move/move.cho`, and its length is len(leaf) + 18 because the hash part is always 8 hex digits. `bad_name` is the one check on the tombstone name; its limit of 243 is correct for the tombstone and stays. `name_too_long` is used by the lock path and by the removal path; only the removal path's call changes.
+
+Exactly what to change, all in `tools/move/move.cho` (edition 7 stays as it is; add no new source file):
+
+1. In `body`, inside the `if removing` branch that checks the tombstone, replace the call to `name_too_long` with a call to a new function `tombstone_too_long`.
+
+Before:
+```cancho
+                            if bad_name(buffer.bytes(cb)) {
+                                e = name_too_long(heap, e, path.shown(tp));
+                                fits = false;
+                            }
+```
+After:
+```cancho
+                            if bad_name(buffer.bytes(cb)) {
+                                e = tombstone_too_long(heap, e, path.shown(tp));
+                                fits = false;
+                            }
+```
+
+2. Directly after the existing function `name_too_long`, add this new function:
+```cancho
+// The tombstone of this name is too long to be made: --remove renames a file to
+// .NAME.removed-HASH8, 18 bytes longer than the name, so the longest name it takes is 225 bytes.
+fn tombstone_too_long[&h, &q](heap: &!h Heap, e: fail.Errors, shown_path: &q [byte]) -> [heap] fail.Errors {
+    return fail.simple(heap, e, "path.too-long", "the tombstone of this name is too long: --remove renames a file to .NAME.removed-HASH8, 18 bytes longer than the name, so it takes names of up to 225 bytes", "give the file a name of at most 225 bytes first, then remove it", "path", shown_path);
+}
+```
+
+Nothing else in the file changes.
+
+What must not change:
+- The `edition 7;` line in `tools/move/move.cho`.
+- The 243-byte limit in `bad_name`, and its use for NEWNAME.
+- `name_too_long` and its message, used by the lock path and the rename path.
+- The rule name `path.too-long` and exit code, and the tombstone's name (`.NAME.removed-HASH8`).
+- The `--if-sha256` requirement, the `conflict.exists` check, and the landed-retry answer.
+- Every other output of `move`, including the plain rename of a 226-to-243-byte name, which already works.
+
+The test to add:
+- Path: `tests/conformance/test_move_tombstone.py`.
+- Imitate: `tests/conformance/test_move.py`, with the helpers `harness.Fixture`, `harness.run(tool, *args, cwd=None)`, `Result.doc()`, `Result.first_rule()`, and `harness.validate(result)`. Read `harness.py` for the rest. The test is a `unittest.TestCase` with `setUp` and `tearDown` (`fx.cleanup()`).
+- Test 1 (fails before the change): it makes the root directory if it is not there, writes a file named "r" repeated 230 times under the root with content b"old draft\n", and computes its SHA-256 with hashlib. It runs `move --root <root> --remove --if-sha256 <digest> <name>`. It asserts the result is refused with rule `path.too-long`, that the message contains "tombstone" and "225", and that the message does not contain "up to 243". Before the change the message names 243, so the test fails.
+- Test 2 (passes before and after): the same, with a name of 225 "r" characters. It asserts status 0, `changed` true in `data`, and that the tombstone `.` + name + `.removed-` + digest[:8] exists under the root.
+- Both tests run in the sandbox with no network, and only inside the copy and the temporary directory.
+
+Out of scope, for later changes:
+- Letting `--remove` take names of 226 to 243 bytes. That would need a different tombstone name and its own length rule.
+- The `path.bad-name` message for NEWNAME ("1 to 243 bytes") and its limit.
+- The text of `docs/next-tools.md` and `schemas/move.v1.json`, and the description of `move` in `tools/move/move.cho`.
+- The rename-race and lock behaviour of `move`.

@@ -1,0 +1,50 @@
+REQUEST
+title: archive: GNU headers' atime (offset 345) is read as a tar prefix; fix list and extract
+kind: bug
+---
+Stop reading bytes 345..369 as a ustar prefix unless the header's magic is `ustar\0` followed by `00`, in both tar readers, so GNU `tar -G` headers list and extract under their `name` field (cancho-tools issue 111, the whole of it: one change).
+
+Today: the tar reader in `tools/archive/tar.cho` decides whether a header has a prefix by checking only the first five bytes of the magic. In the batch reader `parse` it is:
+
+```
+let has_prefix = bytes.equal(data[at + 257..at + 262], "ustar") && int_of(data[at + 345]) != 0;
+```
+
+and the streaming reader `scan_feed` (which `list` uses, through the same `header_step` path) has the same test on its header buffer:
+
+```
+let has_prefix = bytes.equal(hdr[257..262], "ustar") && int_of(hdr[345]) != 0;
+```
+
+A GNU header has magic `ustar  \0` (`ustar`, two spaces, NUL), so both readers take its atime field, an octal time such as `14524770400`, as the prefix and put it in front of every name. `list` then shows `14524770400/stock.txt` and `extract` creates a directory `14524770400` and writes into it. The prefix belongs only to a POSIX ustar header, whose magic is `ustar\0` and whose version is `00`.
+
+Facts the builder cannot find alone:
+* The header writer in the same file (`header`) writes the POSIX form: `ustar`, a NUL, then `00`. So the writer and the corrected reader agree, and nothing here changes what `create` writes.
+* The two readers do not share the prefix test; each has its own line, and both must change.
+* The bytes of a header are read only inside a 512-byte block already checked by `checksum_ok`, so indexes 257 to 264 are always in range when the test runs.
+
+Exactly what to change: `tools/archive/tar.cho`, in the two functions above.
+
+In `parse`, replace the line quoted above with:
+
+```
+let has_prefix = bytes.equal(data[at + 257..at + 262], "ustar") && int_of(data[at + 262]) == 0 && bytes.equal(data[at + 263..at + 265], "00") && int_of(data[at + 345]) != 0;
+```
+
+In `scan_feed`, replace its line with:
+
+```
+let has_prefix = bytes.equal(hdr[257..262], "ustar") && int_of(hdr[262]) == 0 && bytes.equal(hdr[263..265], "00") && int_of(hdr[345]) != 0;
+```
+
+Change nothing else in the file. Do not add a `set edition` line: the file stays at its edition.
+
+What must not change: the name normalisation, the unsafe-name check, the checksum, the GNU `L` and pax `x` handling, the kinds, the writer `header`, the failure numbers, and every other module. A ustar header (`ustar\0` and `00`) with a non-empty prefix must still list and extract as `prefix/name`.
+
+The test to add: `tests/conformance/test_gnu_prefix.py`, a new file under tests/, imitating `tests/conformance/test_archive.py` (same imports of `harness`, the same `Fixture` in setUp and cleanup in tearDown, the same `harness.run` of the `archive` tool with `cwd` set to the fixture directory, and the same reading of its JSON lines from stdout). It has two tests.
+
+1. `test_a_gnu_header_keeps_its_name`. It writes, with Python, a GNU header as the issue shows it: name `stock.txt`, mode `0000644`, size 10, mtime `14531462000`, typeflag `0`, magic `ustar  \0` at 257, and the access and change times `1700000000` in octal at 345 and 357; then the body `inventory\n` padded to 512 bytes; then two zero blocks. The checksum is the sum of all 512 bytes with the checksum field read as eight spaces, written as six octal digits, a NUL and a space. It runs `archive --op list` on the file and checks that the one `entry` record has `path` equal to `stock.txt`, `kind` equal to `file` and `size` 10, and that the `end` record has `ok` true. Then it makes an empty directory `out` in the fixture, runs `archive --op extract --into out` on the same file, and checks that the `file` record's path is `out/stock.txt`, that the file on disk holds the 10 bytes of the body, and that no directory named `14524770400` exists in the fixture. Before the change both checks fail, because the path is `14524770400/stock.txt`.
+
+2. `test_a_posix_prefix_still_applies`. It writes a ustar header with magic `ustar\0` and version `00`, name `f.txt`, prefix `dir`, size 3, body `abc`, then the two zero blocks. It checks that `list` reports the entry with path `dir/f.txt`. This passes before the change and must keep passing.
+
+Out of scope: `docs/archive.md` §4.1 (outside the paths this change may edit, and already correct about the ustar magic); the zip, gzip, bzip2, xz and zstd readers; any change to what `create` writes; restoring owner or mtime; a version bump of the tool.

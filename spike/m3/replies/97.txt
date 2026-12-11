@@ -1,0 +1,39 @@
+REQUEST
+title: replace: a retry is recognised as applied when --new contains --old
+kind: bug
+---
+Fixes cancho-tools issue 97 (replace: a retried replace changes the file again when --new contains --old). This is the whole issue, in one slice.
+
+Today: in tools/replace/replace.cho, function `apply` decides "already applied" with this line:
+
+```
+if found == 0 && expect > 0 && atomic.occurrences(have, new) == expect && !bytes.equal(old, new) {
+```
+
+The check requires --old to be gone. When --new contains --old (v1 to v1.1), the first run leaves "version = v1.1", and a retry still finds --old inside it (found is 1, not 0). So the branch is skipped, the replacement runs again, and each retry adds a copy (v1.1.1). The idempotence the tool promises (header comment, guarantees) is broken for this case.
+
+Exact change, all in tools/replace/replace.cho, function `apply`. Replace the condition line above with:
+
+```
+if expect > 0 && atomic.occurrences(have, new) == expect && !bytes.equal(old, new) && (found == 0 || (found == expect && bytes.find(new, old) >= 0)) {
+```
+
+The branch body stays as it is. The rule: the edit is taken as applied when --new occurs exactly --expect times and either --old no longer occurs, or --old occurs exactly --expect times and --new contains --old (so the remaining --old occurrences can be the ones inside the new text).
+
+In the same file, in the header comment's "Idempotent" paragraph, add after the sentence that ends "nothing written":
+
+```
+A retried replace whose --new contains --old is recognised the same way: the --old it finds is the one inside --new.
+```
+
+Keep unchanged: the found-zero path, the count-mismatch refusal, the --if-sha256 check and its order, the write path, the output shape, and the answer for a first run where --new does not contain --old.
+
+What must not change: no other tool or contract module, no generated/ file, no test already in the repository, and the flag table.
+
+The test to add: tests/conformance/test_replace_retry.py (new file, under tests/). It imitates tests/conformance/test_replace_unchanged.py, for how the tool is run and how its answer is read. It starts a harness fixture holding release.txt with the bytes "version = v1\nname = demo\n", and runs replace with the root set to the fixture's root, --old v1, --new v1.1, --format json, and release.txt as the operand. It checks:
+- the first run exits 0, its data has changed true, and the file is "version = v1.1\nname = demo\n";
+- the second run, the same call, exits 0, its data has changed false, and the file is byte-for-byte what the first run left.
+
+Before the change the second run rewrites the file to "version = v1.1.1", so the test fails there.
+
+Out of scope: the other writers (write, move, and the rest) and their idempotence; the --dry-run answer for a retry, which follows from this change but is not separately tested here; the sidecar lock and the temporary-file naming.

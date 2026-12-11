@@ -1,0 +1,76 @@
+REQUEST
+title: args.*: flag and value bytes that are not UTF-8 come back as {"b64": …}
+kind: bug
+---
+Fix the `args.bad-value`, `args.unknown-flag` and other `args.*` errors' `detail.flag` and `detail.value` so they carry the argument's exact bytes, as a string when UTF-8 and `{"b64": …}` otherwise (issue alpibrusl/cancho-tools 95, slice 1: the detail fields; the repair argv is a later slice).
+
+Today: the flag parser in `contract/cli.cho` writes the argument bytes into error details with `json.put_string`, which replaces each byte that is not UTF-8 with U+FFFD. The shared helper `toolbox.text` already does the right thing: `text.put` writes a UTF-8 string as a JSON string and any other bytes as `{"b64": …}`. So `jsonq --max-bytes $'4\xff' config.json` reports `detail.value` as "4" followed by U+FFFD, and `jsonq $'--siz\xe9' config.json` reports `detail.flag` with U+FFFD in place of `\xe9`. Two different wrong arguments can produce the same error.
+
+Facts the builder cannot find alone:
+- `contract/text.cho` (shown to you as part of the module) defines `pub fn put[&h, &d](heap: &!h Heap, w: json.Writer, data: &d [byte]) -> [heap] json.Writer`, which writes a UTF-8 string or `{"b64": …}`.
+- `contract/fail.cho` already imports `toolbox.text`, so this adds no new cycle.
+- `contract/cli.cho` defines its own function named `text` (the flag reader), so the module import must use an alias. Write `import toolbox.text as tx;` and call `tx.put`, never `text.put`.
+
+Exactly what to change, all in `contract/cli.cho`:
+
+1. Imports. After
+```
+import toolbox.sha;
+```
+add
+```
+import toolbox.text as tx;
+```
+
+2. In `flag_error`, replace
+```
+    w = json.put_string(heap, w, flag);
+```
+with
+```
+    w = tx.put(heap, w, flag);
+```
+
+3. In `unknown_long`, replace
+```
+        w = json.put_string(heap, w, buffer.bytes(s));
+```
+with
+```
+        w = tx.put(heap, w, buffer.bytes(s));
+```
+(this is the `detail.flag` write, inside the `borrow shown as &s` block; leave the `detail.nearest` write, which is a table name, unchanged).
+
+4. In `take`, in the `args.bad-value` branch, replace
+```
+        w = json.put_string(heap, w, shown);
+        w = json.put_key(heap, w, "value");
+        w = json.put_string(heap, w, value);
+```
+with
+```
+        w = tx.put(heap, w, shown);
+        w = json.put_key(heap, w, "value");
+        w = tx.put(heap, w, value);
+```
+
+Nothing else in `contract/cli.cho` changes. A UTF-8 argument gives the same string as before. Every `args.*` error produced by this parser goes through these three writes, so `peek`, `seek`, `jsonq`, `tally` and the others get the fix from the shared contract; their `generated/` and `.cho-vcs/` copies are not edited by this change.
+
+What must not change:
+- The rule tags, exit codes, `hint`, `message` and `repair` values of every `args.*` error.
+- The `position` and `expected` fields, and the shape of `detail` (keys and order).
+- The `flags` table syntax and every tool's flag table.
+- `contract/text.cho` and `contract/fail.cho`: do not edit either.
+- The authority of every tool (no new effect).
+- Output of any valid UTF-8 argument, byte for byte.
+
+The test to add: `tests/conformance/test_bytes_in_flags.py`, a new file under tests/, imitating `tests/conformance/test_path_bytes.py` (it runs built tools against bytes that are not UTF-8, through `harness`). It starts a `harness.Fixture()` with a file `config.json` holding `{"size":3}`, and runs `jsonq` with `--root` set to the fixture directory (`cwd` the fixture directory), through `harness.run_argv('jsonq', [...])` with bytes arguments, not str:
+- Case A: `--max-bytes` and the value `b"4\xff"`, then `config.json`. It checks the result is rule `args.bad-value`, that `detail.value` equals `{"b64": base64.b64encode(b"4\xff").decode()}`, that `detail.flag` is `"--max-bytes"`, and that the stdout bytes contain no U+FFFD encoding (`b"\xef\xbf\xbd"`).
+- Case B: the single argument `b"--siz\xe9"`, then `config.json`. It checks rule `args.unknown-flag` and that `detail.flag` equals `{"b64": base64.b64encode(b"--siz\xe9").decode()}`, with no U+FFFD in stdout.
+- Case C: `--max-bytes` with the UTF-8 value `"4é"`. It checks `detail.value` is the plain string `"4é"`, unchanged.
+Each case also calls `harness.validate(result)` and checks the exit status is the one `args` refusals use in `jsonq`'s table (2). Case A and B fail before the change, because the detail holds U+FFFD. Case C passes before and after and holds the UTF-8 path.
+
+Out of scope, for later changes:
+- The repair argv. `retry_replacing` in `contract/fail.cho` writes the invocation's arguments with `json.put_string`, so an `args.*` repair can still carry U+FFFD. A repair is a command to run as it stands and cannot hold `{"b64": …}`, so the honest answer for a non-UTF-8 argument (`repair: none`, with a reason) is a separate design choice for a later slice.
+- The `detail.nearest` value and any `args.*` error built outside `contract/cli.cho`.
+- The `docs/` and README text quoted in the issue, and the schema descriptions.

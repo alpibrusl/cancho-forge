@@ -1,0 +1,53 @@
+REQUEST
+title: peek: refuse --count-lines with --bytes as args.conflict (exit 2)
+kind: bug
+---
+Fix peek issue 93, slice 1: `peek --bytes A:B --count-lines PATH` is refused with args.conflict and nothing is read; line mode and the introspect help are the rest of the issue.
+
+Today: in `tools/peek/peek.cho`, the flag table gives the flag only this meaning:
+
+```
+count-lines||bool|none||read to the end and report total_lines
+```
+
+In `body`, the only check of the two modes is the one that refuses `--lines` together with `--bytes`. Nothing refuses `--count-lines` in bytes mode:
+
+```
+    if cli.has(parsed, table, "lines") && cli.has(parsed, table, "bytes") {
+        e = flag_problem(heap, e, "args.conflict", "--lines and --bytes exclude each other", "ask for lines or for bytes", "--lines --bytes");
+    }
+```
+
+In bytes mode `read_bytes` never counts lines, so `total_lines` is always null, and the flag is accepted and dropped. `body` already stops before any file is opened when an error is recorded (the `refused` check before the `path.operand` call), so a refusal added here reads nothing.
+
+What to change, all in `tools/peek/peek.cho`:
+
+1. In `body`, directly after the existing `args.conflict` block for `--lines` and `--bytes`, add:
+
+```
+    if cli.has(parsed, table, "bytes") && cli.has(parsed, table, "count-lines") {
+        e = flag_problem(heap, e, "args.conflict", "--count-lines applies to line mode, and --bytes is not line mode", "use --lines with --count-lines, or drop --count-lines", "--bytes --count-lines");
+    }
+```
+
+2. In `flag_table`, replace the count-lines entry with:
+
+```
+count-lines||bool|none||in line mode (--lines) read to the end and report total_lines; refused with --bytes
+```
+
+The text must contain no `;` and no `|` beyond the field separators, since the table is split on them.
+
+Nothing else in the file changes. `introspect` and `skill` read the same table, so both show the new help.
+
+What must not change: the output of every invocation that does not give both `--bytes` and `--count-lines`, including `--lines` with `--count-lines` (still `total_lines` as today), `--lines` alone, and no mode flag; the exit code of every other refusal; `contract/cli.cho`, which `args.conflict` already comes from; every other tool; and the `schemas/peek.v1.json` shape, which is not edited.
+
+The test to add: a new file `tests/conformance/test_peek_bytes_count_lines.py`, imitating `tests/conformance/test_peek_count_lines.py` and using the helpers `harness.run`, `harness.Fixture` (its `.root`, `.path(name)`, `.cleanup()` in tearDown) and `Result.first_rule()` from `tests/conformance/harness.py`. It is a `unittest.TestCase` with three tests:
+
+- `test_bytes_with_count_lines_is_refused`: in a fixture, write `notes.txt` with the content `one\ntwo\nthree\nfour\n`. Run `peek --root <root> --bytes 0:3 --count-lines notes.txt`. Assert the status is 2, `first_rule()` is `args.conflict`, and stdout does not contain `"one"` (nothing was read).
+- `test_lines_with_count_lines_still_counts`: the same file, run `peek --root <root> --lines 1:1 --count-lines notes.txt`. Assert status 0 and `data.total_lines == 4` in the parsed stdout.
+- `test_count_lines_help_says_line_mode`: run `peek introspect`, parse its stdout as JSON, find the flag whose `name` is `--count-lines`, and assert `"line mode"` is in its `help`.
+
+The first test fails before the change (status 0, no refusal); the other two pass before and after and guard against regressions.
+
+Out of scope: `docs/reference.md` (the sentence about `--count-lines` under peek), `schemas/peek.v1.json` (no change is needed to the schema; a fuller statement of when `total_lines` is null is a separate change), the regenerated `generated/peek/built.cho` and `manifests/peek.authority.json` if the build alters them, and the other half of the issue's "What should happen" list, which is the documentation and the toolbox-wide rule that a flag is refused rather than ignored. Those are later changes.

@@ -1,0 +1,37 @@
+REQUEST
+title: write: --parents is role guard, so a mistyped --parent gets no repair
+kind: bug
+---
+Stop `write` from suggesting `--parents` as a repair for a mistyped flag, and make `introspect` report its role as `guard`, the role `--create` has. This is the whole of cancho-tools issue 98: one slice, with nothing left for later.
+
+Today: in tools/write/write.cho, `flag_table` gives `--parents` role `none`:
+
+```
+parents||bool|none||with --create, first make the directories between the root and the file that do not exist yet;
+```
+
+`contract/cli.cho` `nearest` offers only flags whose role is `none` as the one a repair may suggest (D6 rule 1). So `write --root . --create --parent --stdin drafts/2026/notes.txt` (exit 2) answers `args.unknown-flag` with a retry repair whose argv contains `--parents`. Running that argv creates `drafts/` and `drafts/2026/`, which the tool's reach should not widen on a repair. `--parents` changes what the tool may touch, so its role must not be `none`. `--create` is `guard` in the same table and is never suggested; `--parents` should be treated the same way.
+
+Change, in tools/write/write.cho, `flag_table`, only the role field of the `parents` entry:
+
+```
+parents||bool|none||with --create, first make the directories between the root and the file that do not exist yet;
+```
+becomes
+```
+parents||bool|guard||with --create, first make the directories between the root and the file that do not exist yet;
+```
+
+No other edit is needed. `nearest` then skips `--parents`, no other `none` flag lies within distance 2 of `--parent`, so the refusal's `repair` becomes null and `introspect` reports `"role":"guard"` for `--parents`.
+
+What must not change:
+- The roles of every other flag in the table, including `--create` (`guard`) and `--dry-run` (`guard`).
+- `contract/cli.cho`, including `nearest` and its rule that only role `none` may be suggested.
+- The `args.unknown-flag` rule, its message and its hint, and the behaviour of `--parents` itself: with `--create` it still makes the directories above the file, and without `--create` it is still refused.
+- The write.v1 output shape and the exit codes.
+
+The test to add: tests/conformance/test_write_parent_repair.py, imitating `test_write_parents.py`. It uses harness (`harness.run`, `harness.Fixture`, `harness.introspect`) and runs the built `write` tool, with no network and no reliance on Linux.
+- Test 1: in a Fixture whose root has no `drafts/` directory, run `write --root <root> --create --parent --stdin drafts/2026/notes.txt` with stdin `b"note\n"`. It must exit 2 and its document's `error.rule` must be `args.unknown-flag`. Fail if `error.repair` is not null and its `argv` contains `--parents`. Also check that no `drafts` directory was created under the root. This fails before the change, because the repair suggests `--parents`.
+- Test 2: `harness.introspect("write")`, find the flag whose `name` is `--parents`, and assert its `role` is `guard`, not `none`. This fails before the change.
+
+Out of scope: nothing else in issue 98 remains. Other flags' roles, the wording of `docs/reference.md` and the `write skill` text, and any change to how `--parents` creates directories are left as they are.

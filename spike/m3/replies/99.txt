@@ -1,0 +1,70 @@
+REQUEST
+title: move: refuse a lock sidecar as PATH, so a held lock keeps holding
+kind: bug
+---
+Fix issue cancho-tools#99, first slice: `move` refuses a PATH whose name is a lock sidecar (`<name>.cancho-lock`) and leaves the sidecar where it is, for both the rename and `--remove`.
+
+Today: in `tools/move/move.cho`, the function `beneath` opens the directory holding the file and then calls `locked`, which takes the lock on `name` and applies the rename. Nothing checks `name`, so a PATH that is a sidecar is renamed:
+
+```
+    var e = errs;
+    let name = place.leaf(full);
+    if place.is_directory_name(name) {
+```
+
+The sidecar name check exists only for NEWNAME, in `bad_name`, which `body` calls on `newname` only. So `move notes.txt.cancho-lock old-lock` succeeds while a writer holds the lock, and the next `write` locks a new sidecar and replaces the file. Two writers end up inside the lock together. A PATH that is a sidecar must be refused with `path.bad-name`, as NEWNAME already is.
+
+Change only `tools/move/move.cho` (edition 7 stays; add no import, since `toolbox.fail` is already imported).
+
+1. Add this function directly after the existing `bad_name` function and before the comment `// The destination as the caller names paths`:
+
+```
+// A name that is a lock sidecar, `<name>.cancho-lock`: the locks use these, and no operand may move one.
+fn is_sidecar[&n](name: &n [byte]) -> [] bool {
+    return len(name) >= 12 && bytes.equal(name[len(name) - 12..len(name)], ".cancho-lock");
+}
+```
+
+2. In `beneath`, directly after the line `let name = place.leaf(full);`, insert this check, so that it runs before any directory is opened or any lock is taken:
+
+Before:
+```
+    var e = errs;
+    let name = place.leaf(full);
+    if place.is_directory_name(name) {
+```
+
+After:
+```
+    var e = errs;
+    let name = place.leaf(full);
+    if is_sidecar(name) {
+        e = fail.simple(heap, e, "path.bad-name", "PATH is a lock sidecar, which move never renames: the lock it names would stop holding", "name the file the lock belongs to; the sidecar stays where it is", "path", from_shown);
+        return (e, no_outcome(), buffer.empty(heap, 1));
+    }
+    if place.is_directory_name(name) {
+```
+
+Leave `bad_name` and its NEWNAME check unchanged. `--remove` on a sidecar goes through `beneath` as well, so the same check refuses it. The tombstone of a sidecar does not end in `.cancho-lock`, so nothing else needs to change.
+
+What must not change:
+- The edition line, the flag table, the rule list in `describe`, and the `write`, `replace` and `seek` tools.
+- The NEWNAME refusal and its `path.bad-name` message.
+- The output of `move` for every PATH that is not a sidecar.
+- `contract/` and `generated/`. Do not regenerate manifests.
+
+The test to add: `tests/conformance/test_move_sidecar.py`, a new file that imitates `tests/conformance/test_move.py` (same imports from `harness`, a `unittest.TestCase` with `setUp` making a `harness.Fixture()` and `tearDown` calling `cleanup()`). It runs with the same sandbox as the other conformance tests and uses only `harness.run`, `harness.Fixture`, and `harness.sha256`.
+
+It starts a file `notes.txt` with the content `old\n` under the fixture root. It then takes the lock the way a running `write` does: in Python, `fcntl.flock` on an open handle to `notes.txt.cancho-lock` (created in the fixture), held for the whole test.
+
+It checks three things:
+1. `move --root <root> notes.txt.cancho-lock old-lock` exits 2-or-greater (refused, not 0), its first error's rule is `path.bad-name`, and both `notes.txt.cancho-lock` and `old-lock` are in the fixture in the state they were before (the sidecar still exists under its name and `old-lock` does not).
+2. `move --root <root> --remove --if-sha256 <sha of the sidecar> notes.txt.cancho-lock` is refused the same way, and the sidecar still exists.
+3. `write --root <root> --if-sha256 <sha of notes.txt> --stdin notes.txt` with stdin `new\n`, after both moves, exits 5 with rule `conflict.locked`, and `notes.txt` still holds `old\n`.
+
+Before this change, check 1 fails, because `move` exits 0 and renames the sidecar. After it, all three pass.
+
+Out of scope, for later changes:
+- The rest of issue cancho-tools#99: the `docs/reference.md` wording that says a move of a sidecar must be refused, and any change to `write` or `replace`.
+- The other tools' handling of sidecars as PATH.
+- Any change to the lock format or to `contract/atomic.cho`.

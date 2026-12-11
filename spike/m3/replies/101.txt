@@ -1,0 +1,40 @@
+REQUEST
+title: replace: refuse a 227-255 byte file name as path.too-long, not io.write-failed
+kind: bug
+---
+Slice 1 of cancho-tools issue 101: `replace` of a file whose name is 227 to 255 bytes is refused as an I/O failure (`io.write-failed`, exit 1). It should refuse it with `path.too-long`, a message that names the 226-byte limit, and a status other than 1. The file stays unchanged. Other tools and the write path are later slices.
+
+Today: `tools/replace/replace.cho`, in `beneath`, the name is taken from the path and used with no length check:
+
+```
+    var e = errs;
+    let name = place.leaf(full);
+    if place.is_directory_name(name) {
+```
+
+`apply` then writes a sibling temporary named by `atomic.temp_path`, which in `contract/atomic.cho` is `.<name>.<hash16>.cancho-tmp`. That adds 29 bytes to the name: 1 dot, 1 dot, 16 hex digits and 11 bytes of `.cancho-tmp`, which makes 2 + 16 + 11 = 29 bytes. A name of 227 bytes or more therefore gives a temporary of 256 bytes or more, past the filesystem's 255. The temporary cannot be created, so `replace` reports the failure as `io.write-failed` through `fail.io_error` with exit 1, and the message says the operating system failed. The condition is not an operating-system failure. A retry cannot succeed, so the answer misleads the caller.
+
+Facts you cannot see from the files: `path.too-long` is already in this tool's rule list (`flag_table` and `describe.Tool` in `tools/replace/replace.cho`), and `fail.simple` is the helper that writes an error with one detail key (`contract/fail.cho`). The 226-byte limit is 255 minus the 29 added bytes.
+
+Change `tools/replace/replace.cho` only. In `beneath`, directly after `let name = place.leaf(full);`, insert this check so that it runs before `place.is_directory_name` and before any `place` call:
+
+```
+    if len(name) > 226 {
+        e = fail.simple(heap, e, "path.too-long", "the name is too long to replace: this tool replaces names of up to 226 bytes", "rename the file to a shorter name, then replace it; the tool's temporary name adds 29 bytes to the name", "path", shown);
+        return (e, Outcome { changed: false, planned: false, replacements: 0, bytes: 0, diff_truncated: false }, no_hashes(heap));
+    }
+```
+
+Nothing else in that file changes. The check is before `place.parent`, so nothing is opened, locked or written on this path.
+
+What must not change:
+- The `io.write-failed` answer for every other failure, and the `fail.io_error` branch in `apply`.
+- The rule list in `flag_table` and `tool()`, and the temporary's name, which is still made by `atomic.temp_path`.
+- `contract/atomic.cho`, `contract/fail.cho` and every other tool and contract file.
+- The 226 limit stays in this one place. `write` has the same defect and is not touched here.
+
+The test to add: `tests/conformance/test_replace_long_name.py`, imitating `tests/conformance/test_replace_unchanged.py`, which runs the built `replace` binary through `harness.run` in a `harness.Fixture`. It starts with a file named with 230 bytes (a run of `q`) under the fixture's root, with content `colour = red\n`, and runs `replace --root <root> --old red --new blue <name>`. It checks that the exit status is not 1, that `first_rule()` is `path.too-long`, that the error message contains `226`, and that the file's bytes are still `colour = red\n`. On the current code the status is 1 and the rule is `io.write-failed`, so the test fails before the change.
+
+Out of scope, for later changes: the same defect in `write` (its own name limit and a `write.v1` rule); the 227 to 255 byte case for `move`, which already has its own limit of 243; any change to `docs/reference.md`; and a repair for a long name that would rename the file.
+
+DECLINE is not needed: the change is one edit in one file, with one test.

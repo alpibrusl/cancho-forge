@@ -1,0 +1,36 @@
+REQUEST
+title: tally: refuse --delim without --field, as args.required-flag (issue 105, whole)
+kind: bug
+---
+Make `tally --delim D` without `--field` refuse with exit 2 and rule `args.required-flag` naming `--delim`, and list that rule in `tally introspect`. Issue: alpibrusl/cancho-tools#105. This is the whole issue; there is no later slice.
+
+Today: in `tools/tally/tally.cho`, the function `body` checks `--field` and `--delim` values, but nothing checks that `--delim` came with `--field`. The flag is parsed, `cli.text` reads it, and `count_file` and `count_stdin` use it only through `key_of`, which is reached only when `field_of` returns a column. With no `--field`, `field_of` returns 0, so `key_of` returns the whole line and `--delim` is silently ignored. The answer is `ok: true`, exit 0, the same as without the flag. This is the flag-passed-over case the toolbox's flag rule in `contract/cli.cho` refuses. The `tool` function's `rules` string does not include `args.required-flag`, so introspect could not list it.
+
+Edits, all in `tools/tally/tally.cho`:
+
+1. In `body`, directly after the existing `--field counts from 1` check, add this check (the `flag_problem` helper is already in this file and used the same way for the other checks):
+
+```
+    if cli.has(parsed, table, "delim") && !cli.has(parsed, table, "field") {
+        e = flag_problem(heap, e, "args.required-flag", "--delim separates the fields of --field, and --field was not given", "add --field N to count field N, or leave --delim out", "--delim");
+    }
+```
+
+2. In `tool`, in the `rules:` string, insert `args.required-flag;` after `args.duplicate-flag;` and before `path.empty;`. Before: `...args.duplicate-flag;path.empty;...`. After: `...args.duplicate-flag;args.required-flag;path.empty;...`.
+
+Nothing else in the file changes. `args.required-flag` is already in the shared catalogue (`contract/rules.cho`, exit 2), so no catalogue edit is needed.
+
+What must not change:
+- The flag table in `flag_table` (names, kinds, defaults, help text), including `--delim`'s default tab.
+- Output and exit codes of every invocation that has `--field`, with or without `--delim`, and of every invocation with neither.
+- The `--field` and `--delim` value checks already in `body`.
+- The `limits`, `operands`, `output`, `schema` and `guarantees` fields of `tool`.
+- Every other file.
+
+The test to add: a new file `tests/conformance/test_tally_delim.py`, imitating the structure of the existing `tests/conformance/test_write_parents.py` (a `unittest` class over `harness.run` and `harness.Result`, run from a built copy against `build/tally`). It contains three tests:
+
+- `test_delim_without_field_is_refused`: runs `tally --delim ,` with stdin `b"red,1\nred,2\nblue,3\n"`. It checks that the status is 2, that `result.first_rule()` is `args.required-flag`, and that the error's `detail.flags` is `--delim`. It fails before the change, because the status is 0.
+- `test_delim_with_field_still_counts`: runs `tally --field 1 --delim ,` with the same stdin. It checks status 0, `total` 3, and `distinct` 2 (keys `red` and `blue`). It passes before and after, and guards against a regression.
+- `test_introspect_lists_the_rule`: runs `tally introspect`, and checks that the `rules` array of the result contains an entry whose `rule` is `args.required-flag` with `exit` 2.
+
+Out of scope, for later changes: rewording the `--delim` help text and the usage line so that `--delim` is described as part of `--field`; any change to how `--delim` interacts with `--field` values beyond this refusal; the same check for other tools.

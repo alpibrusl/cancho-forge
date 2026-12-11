@@ -1,0 +1,164 @@
+REQUEST
+title: archive: list reads a gzip header longer than 64 KiB as a bad gzip
+kind: bug
+---
+Fix `archive --op list` so that a valid single-member gzip whose FEXTRA, FNAME or FCOMMENT makes the header longer than the 64 KiB input buffer is listed and exits 0, as `extract` and `gzip -t` already accept it (issue 109; this is the whole fix).
+
+Today: `head` in `tools/archive/stream.cho` needs the whole gzip header in the input buffer before it reads any of it. `input_size()` is 65536, and the function refuses a header that does not fit:
+
+```
+    if at > input_size() || end >= input_size() {
+        return failed(11);
+    }
+    return want(st, inb);
+```
+
+Status 11 means "unsupported", and `gzip_error` in `tools/archive/archive.cho` does not list 11, so it falls through to `archive.bad-gzip`. A header that is valid but long is therefore reported as damaged. The rest of the file is read correctly: `archive.flate.gunzip_parts` (used by `extract`) reads the whole file and has no such limit, which is why `extract` works.
+
+Change: make `head` a state machine that consumes the header a piece at a time, so the header never has to fit in the buffer. The per-piece state goes in the existing `state` slice of `stream.cho`.
+
+1. In `open` in `tools/archive/stream.cho`, change the size of `state` from `box_slice(heap, 16, 0)` to `box_slice(heap, 20, 0)`. Add three slot functions beside the existing ones:
+
+```
+fn s_stage() -> [] int {
+    return 14;
+}
+
+fn s_flags() -> [] int {
+    return 15;
+}
+
+fn s_left() -> [] int {
+    return 16;
+}
+```
+
+Stage numbers, stored in `st[s_stage()]`: 0 the fixed 10 bytes; 1 the FEXTRA length; 2 skipping FEXTRA data; 3 FNAME (zero-terminated, the bytes copied into `name` up to its room, counted in `st[s_name_len()]`); 4 FCOMMENT (zero-terminated, not kept); 5 FHCRC (2 bytes); 6 the end of the header. Zero is the initial value, so a new inflater starts at stage 0.
+
+2. Replace the whole of `head` with this (the existing `want`, `failed`, `go_on`, `input` and `p_block` are used unchanged):
+
+```
+fn head[&s, &r, &n](st: &!s [int], inb: &!r [byte], name: &!n [byte]) -> [] int {
+    var going = true;
+    while going {
+        let stage = st[s_stage()];
+        let end = st[s_end()];
+        var at = st[s_at()];
+        let eof = st[s_eof()] == 1;
+        if stage == 0 {
+            if end - at < 10 {
+                if !eof {
+                    return want(st, inb);
+                }
+                if end - at < 2 || int_of(inb[at]) != 0x1f || int_of(inb[at + 1]) != 0x8b {
+                    return failed(10);
+                }
+                return failed(12);
+            }
+            if int_of(inb[at]) != 0x1f || int_of(inb[at + 1]) != 0x8b {
+                return failed(10);
+            }
+            if int_of(inb[at + 2]) != 8 || int_of(inb[at + 3]) & 0xe0 != 0 {
+                return failed(11);
+            }
+            st[s_flags()] = int_of(inb[at + 3]);
+            st[s_at()] = at + 10;
+            st[s_stage()] = 1;
+        } else if stage == 1 {
+            if st[s_flags()] & 4 == 0 {
+                st[s_stage()] = 3;
+            } else if end - at < 2 {
+                if !eof {
+                    return want(st, inb);
+                }
+                return failed(12);
+            } else {
+                st[s_left()] = int_of(inb[at]) | int_of(inb[at + 1]) << 8;
+                st[s_at()] = at + 2;
+                st[s_stage()] = 2;
+            }
+        } else if stage == 2 {
+            var take = st[s_left()];
+            if take > end - at {
+                take = end - at;
+            }
+            st[s_at()] = at + take;
+            st[s_left()] = st[s_left()] - take;
+            if st[s_left()] == 0 {
+                st[s_stage()] = 3;
+            } else {
+                if eof {
+                    return failed(12);
+                }
+                return want(st, inb);
+            }
+        } else if stage == 3 || stage == 4 {
+            var mask = 8;
+            if stage == 4 {
+                mask = 16;
+            }
+            if st[s_flags()] & mask == 0 {
+                st[s_stage()] = stage + 1;
+            } else {
+                var at2 = at;
+                var found = false;
+                while at2 < end && !found {
+                    let c = int_of(inb[at2]);
+                    if c == 0 {
+                        found = true;
+                    } else if stage == 3 && st[s_name_len()] < name_room() {
+                        name[st[s_name_len()]] = byte_of(c);
+                        st[s_name_len()] = st[s_name_len()] + 1;
+                    }
+                    at2 = at2 + 1;
+                }
+                st[s_at()] = at2;
+                if found {
+                    st[s_stage()] = stage + 1;
+                } else {
+                    if eof {
+                        return failed(12);
+                    }
+                    return want(st, inb);
+                }
+            }
+        } else if stage == 5 {
+            if st[s_flags()] & 2 == 0 {
+                st[s_stage()] = 6;
+            } else if end - at < 2 {
+                if !eof {
+                    return want(st, inb);
+                }
+                return failed(12);
+            } else {
+                st[s_at()] = at + 2;
+                st[s_stage()] = 6;
+            }
+        } else {
+            st[s_buf()] = 0;
+            st[s_count()] = 0;
+            st[s_phase()] = p_block();
+            return go_on();
+        }
+    }
+    return go_on();
+}
+```
+
+3. Keep everything else as it is: the trailer, the CRC and length checks, and `header_name`. A header with no terminating NUL before the end of the file still gives status 12 (cut short), which is `archive.bad-gzip`, as it does today. The 18-byte minimum that `head` used to check is no longer needed, since a short member is caught by the trailer.
+
+What must not change:
+- `extract`, `create`, and the `gunzip` path in `tools/archive/flate.cho` (their reading of long headers already works).
+- The rule catalogue in `tools/archive/archive.cho` and the status numbers of `stream.step`.
+- Gzip output of `create` (no name, no time, OS 255).
+- The edition line of every file.
+- The `archive.bad-gzip` rule for a second member, a reserved flag, or bytes after the member.
+
+The test to add: a new function `test_a_gzip_header_longer_than_64_kib_lists` in `tests/conformance/test_archive.py`, imitating that file's existing tests of `archive --op list`. It uses the harness helpers the file already imports (`harness.run`, `harness.Fixture`, `Result.lines()` and `Result.doc()`). It writes `notes.txt.gz` under the fixture's directory with Python's `zlib` and `struct` (the bytes from the issue, with FCOMMENT of 70,000 bytes and the 400-byte text). It then:
+- runs `archive --op list notes.txt.gz` in that directory and checks exit status 0, one `entry` record for `notes.txt` with size 400, and `end` with `ok` true;
+- runs `archive --op extract notes.txt.gz` in the same directory and checks it gives the same entry and file size 400, so `list` and `extract` agree;
+- writes a second file, the same header with no terminating NUL in FCOMMENT and no bytes after it, and checks that `list` exits 8 with rule `archive.bad-gzip`.
+
+The first assertion fails before this change (exit 8, `archive.bad-gzip`), which is what makes it a regression test.
+
+Out of scope: streaming `extract` and `create`, which the design leaves for later (docs/archive.md section 12.5); any change to the writer; any version bump; and the other points raised in section 10 of the design.

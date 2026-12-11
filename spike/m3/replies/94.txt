@@ -1,0 +1,23 @@
+REQUEST
+title: seek: give precondition.no-match a non-empty hint
+kind: bug
+---
+Fix seek's `precondition.no-match` refusal so it carries a hint, closing cancho-tools issue 94; this is the whole issue.
+
+Today: in `tools/seek/seek.cho`, the function `body` ends the run with a `--require-match` check. It calls the shared helper with an empty hint:
+
+```
+e = fail.simple(heap, e, "precondition.no-match", "--require-match was given and nothing matched", "", "", "");
+```
+
+`fail.simple` passes the hint to `fail.open`, which writes an empty hint as `"hint":null`. So the JSON record has no advice, and in `--format text` the error is one line with no `  hint:` line under it. The shared `fail` helper already writes a `  hint: ` line for any error that has a hint, so the text mode needs no change of its own. The only defect is the empty string in that call.
+
+Facts: `fail.simple(heap, e, rule, message, hint, key, value)` takes the hint as its fifth argument. With key and value empty it writes no detail. The refusal has no repair, which stays as it is.
+
+What to change, in `tools/seek/seek.cho`, in function `body`: replace the third argument of that one `fail.simple` call, the empty string, with a non-empty hint. Written as plain text, the hint is: check the pattern (it is matched as literal bytes, so case and spacing count; -i ignores ASCII case), and check the files given. Keep the call otherwise unchanged. Make no other edit to this file.
+
+What must not change: the exit status 8; the rule name precondition.no-match; the message text; the rest of the stream (the file record, the end record with ok false and complete false); every other refusal in seek, and their hints; the flag table; the authority. Do not edit any file under generated/, manifests/, or schemas/.
+
+The test: add a new file `tests/conformance/test_seek_no_match_hint.py`, imitating `tests/conformance/test_dotdot_hint.py`. It uses `harness.Fixture()` (cleaned up with `addCleanup`), writes `menu.txt` containing the two lines `soup` and `bread` into the fixture directory, and runs `seek` from that directory with `--root .`, `--require-match`, the pattern `cheese`, and `menu.txt`. It checks two things. First, in the JSON run the exit status is 8, and the record with type `error` has a rule of `precondition.no-match` and a `hint` that is a non-empty string. Second, in a run with `--format text`, the exit status is 8, and standard error contains a line that starts with two spaces and `hint: ` followed by text. Before the change both checks fail, because the hint is null and the text line is missing.
+
+Out of scope: the rest of the issue is covered by this one change. Other refusals with empty hints, if any exist, are separate changes.

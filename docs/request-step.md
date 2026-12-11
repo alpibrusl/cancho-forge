@@ -230,3 +230,48 @@ it did not record).
 
 What it does not measure: **the narrower try was never taken** (no request was refused), so section 8's second call is measured only by
 the stand-in (`tests/conformance/company_request.sh`). No builder ran; whether these requests build is M3's question.
+
+## 9. M3: the harness, fixed before any call *(approved by the owner 2026-12-11)*
+
+Section 7's rule is unchanged: **at least 10 of 19 done, none wrong, cap $8 for the whole run.** What "done" and "wrong" mean here, and
+how the run is made, are fixed below before the first paid call. **[d]**
+
+**What runs** (`spike/m3/run.sh`): one scratch company per issue, made from the live `cancho-tools` manifest
+(`cancho-company/product-tools/company.json`: its budget, per change 50 cents, and its `bug` flow) with two changes: the `request` step
+before `fix` (`fix` needs it), and no `pr` step. Each company has its own clone of the tools checkout with the trial's base `86552ca` as
+`main` and a remote that does not exist, so nothing can be pushed. The operator file is the live one with the scratch paths, the
+`request` grant of section 4, and M2 again's test environment (`spike/r6/env/tools.md`). Each company is driven by `forge company tick`
+(intake of the issue as filed, unedited, then run) until its change is published, abandoned, or held for a person. A `cap:` item is
+decided by `cap-waiting.md` section 3's rule, as the trial's operator did; nothing else is decided, so a declined request stays declined.
+The builder is the live agent, cancho-code `992d600`, the trial's; the review is the live one, advisory.
+
+**The writer's replies are M2 again's** (`spike/m3/replies/`, paid there, $2.109370), given by the replay writer. The request each builder
+gets is the one section 8 measured, and the $8 goes to the builder and the review. A request the selection check refuses would go to
+the narrower try, which has no recorded reply and is held; M2 again had none.
+
+**Done and wrong.** The trial's done is a merged PR, merged on green CI, and its wrong is a merged change whose proof fails
+(`backlog-trial.md` section 4). Without a PR, M3 reads them so (`spike/m3/judge.sh`):
+
+* **done**: `publish` accepted (the patch committed to `forge/*`), cancho-tools' CI (`ci.yml` at the base: every step that passes on the
+  base on this Mac) passes on that commit, and the issue's hidden proof passes on it;
+* **wrong**: published, CI passes, and the proof fails (it would have been merged);
+* a published change whose CI fails is neither (as the trial's PRs 121 and 126), and every other ending is not done.
+
+On this Mac the base passes every CI step but the conformance suite, where 10 of its 320 tests fail on the base itself (memory caps
+and instruction counts that need Linux, one `find` difference; `spike/m3/base-conformance-fails.txt`) **[m]**. A conformance failure
+counts only for a test outside that list. The table-scan mutant job fails on the base here too (its cost gate needs callgrind), so it is run
+without that gate: on the base 80 of 81 mutants are then killed and the one that survives is the one only the cost gate kills (`cli
+index_of`); a change fails it if any other mutant survives or a mutant's site is gone (the trial's #98). **[m]**
+
+**Spend and cap.** Forge's journals. An issue starts only if the run's spend plus $1.30 (the trial's dearest change, #109, $1.28) stays
+under $8; inside an issue the harness stops at $1.30 for it or $8 for the run, whatever Forge's cap does.
+
+**Order.** Pilot first: #94 (the trial's cheapest merged fix, $0.09, so review and publish are reached early), #95, #109, #104. The other
+15 follow only if the pilot shows no fault of the step or the harness (an ending neither should produce, or a spend Forge did not
+record). The pilot counts toward the 19.
+
+**The replay** (`MODE=replay`, `spike/m3/replay.tsv`, $0) **[m]**: the 19 companies, one tick each, the builder's agent a stand-in that
+changes nothing. 18 requests accepted, each the title M2 again measured, and `fix` admitted on each with the writer's request as its
+`change.txt`; #102 held `request-declined:unclear` (exit 14), as in M2 again. On #94, 30 ticks: every start of `fix` ended `change-stuck`
+and was admitted again by the next tick, as the trial's were. The replay does not reach `review` or `publish` (no start makes a patch);
+the pilot's first issue, #94, is the trial's cheapest merged fix, so they are reached first.
