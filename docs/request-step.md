@@ -285,3 +285,12 @@ manifest) into the scratch company. Forge's hold was right. The replay could not
 was held `check-failed`, 3 of 4: the check runs a script test through `../script-test.sh`, beside the company directory, which the
 scratch layout did not have. Run by hand on the same patch with that file in place, the check gives 4 of 4. Fixed in `run.sh`; #94
 is run a third time, and both earlier tries count toward the $8 ($0.166972).
+
+**Pilot, #94 a third time: accepted, reviewed, then a third fault of the harness** ($0.07971) **[m]**: `fix` accepted, the review
+`concerns` (four points, advisory), and `publish` refused `publish-repo-not-allowed`: the harness had replaced the checkout's origin
+by a dead path, and publish requires the allow-listed GitHub URL. Fixed: origin is the GitHub URL and its *push* URL a path that does
+not exist. For #94 the remote was corrected and only `publish` was retried (`retry:chg-0001.publish`, no model called): published
+`forge/cancho-tools-chg-0001.fix`. Spend so far $0.246682.
+
+**Found, not fixed:** the PR text `publish` writes (`steps/pr.md`) says "The request the builder was given" and shows the issue; with
+a `request` step the builder was given the writer's request. The provenance text is wrong for a flow with the step.

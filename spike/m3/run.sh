@@ -37,9 +37,11 @@ for n in ${ISSUES:-$(seq 93 111)}; do
   # the step directories the operator makes (Forge has no mkdir): the one change's four steps
   for s in request fix review publish; do mkdir -p "$co/steps/chg-0001.$s/ev" || exit 1; done
   : > "$co/company.journal"
-  # the checkout: the trial's base as main, and a remote that does not exist, so no step can push anywhere
+  # the checkout: the trial's base as main; origin is the allow-listed GitHub URL (publish checks it) and its push URL a path that does not
+  # exist, so no step can push anywhere
   git clone -q "$L/checkouts/tools" "$ck" && git -C "$ck" checkout -q -B main 86552ca && git -C "$ck" update-ref refs/remotes/origin/main 86552ca \
-    && git -C "$ck" remote set-url origin "$M/no-such-remote" || exit 1
+    && git -C "$ck" remote set-url origin https://github.com/alpibrusl/cancho-tools \
+    && git -C "$ck" config remote.origin.pushurl "$M/no-such-remote" || exit 1
   jq -s '.' "$here/issues/$n.json" > "$co.issues.json" && printf '[]\n' > "$co.prs.json" || exit 1
   jq --arg w "$M/workers" --arg ck "$ck" --arg sheets "$F/writer" --arg env "$F/spike/r6/env/tools.md" --arg agent "$agent" \
      --arg iss "$co.issues.json" --arg prs "$co.prs.json" '{
