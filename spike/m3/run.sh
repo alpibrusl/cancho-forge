@@ -27,6 +27,8 @@ fi
 # the writer: M2 again's replies, replayed (spike/m2/replay_writer.sh reads replies/ beside itself)
 cp spike/m2/replay_writer.sh "$M/workers/repo_request" && chmod +x "$M/workers/repo_request" && rm -rf "$M/workers/replies" && cp -R "$here/replies" "$M/workers/replies" || exit 1
 agent=""; [ "$MODE" = replay ] && agent="/bin/sh $here/standin_agent.sh"
+# the checks run script tests through ../script-test.sh, beside the company directory: copied here with its sandbox profiles
+cp "$L/script-test.sh" "$L/script-test.sb" "$L/script-test-loopback.sb" "$M/" || exit 1
 total=${SPENT:-0}
 [ -f "$M/results.tsv" ] || printf 'issue\tending\tusd\tticks\tdecisions\tbranch\n' > "$M/results.tsv"
 for n in ${ISSUES:-$(seq 93 111)}; do

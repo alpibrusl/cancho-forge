@@ -280,3 +280,8 @@ the pilot's first issue, #94, is the trial's cheapest merged fix, so they are re
 `check-unavailable` because the harness had not copied the flows' checks (`audit_bug.sh` and its two siblings, beside the live
 manifest) into the scratch company. Forge's hold was right. The replay could not show it: its agent never made a patch. Fixed in
 `run.sh`; #94 is run again from the start, and its first $0.088061 counts toward the $8.
+
+**Pilot, #94 again: a second fault of the harness** ($0.078911) **[m]**: the patch was right (the hint, and a script test), and `fix`
+was held `check-failed`, 3 of 4: the check runs a script test through `../script-test.sh`, beside the company directory, which the
+scratch layout did not have. Run by hand on the same patch with that file in place, the check gives 4 of 4. Fixed in `run.sh`; #94
+is run a third time, and both earlier tries count toward the $8 ($0.166972).
