@@ -1,0 +1,92 @@
+edition 9;
+module forge.request_task;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.gate_task;
+import forge.review_prompt;
+
+// The task of the request writer's worker (`workers/repo_request.cho`, docs/request-step.md section 3): what it checks before anything runs,
+// what it reports, and how a call that was answered but gave no request is named. Pure.
+
+pub fn task_type() -> [] &static [byte] {
+    return "repo.request";
+}
+
+// The largest prompt the worker sends: a megabyte (R-19's were 100 to 600 KB).
+pub fn max_prompt_bytes() -> [] int {
+    return 1048576;
+}
+
+// The largest `max_tokens` the operator may grant; the second call, after a cut, doubles it.
+pub fn max_tokens_bound() -> [] int {
+    return 32000;
+}
+
+// The task checked again by the worker: its type, its two paths, the model and host as plain tokens, the bounds. Empty when it holds.
+pub fn check[&y, &e, &k, &m, &h](kind: &y [byte], exec_dir: &e [byte], key_file: &k [byte], model: &m [byte], host: &h [byte], max_tokens: int, timeout_ms: int) -> [] &static [byte] {
+    if bytes.equal(kind, task_type()) == false {
+        return "task-type-invalid";
+    }
+    if gate_task.path_ok(exec_dir) == false || gate_task.path_ok(key_file) == false {
+        return "path-invalid";
+    }
+    if review_prompt.plain_token(model, 64) == false || review_prompt.plain_token(host, 253) == false {
+        return "scope-invalid";
+    }
+    if max_tokens < 1 || max_tokens > max_tokens_bound() {
+        return "limits-invalid";
+    }
+    if timeout_ms < gate_task.min_timeout_ms() || timeout_ms > gate_task.max_timeout_ms() {
+        return "limits-invalid";
+    }
+    return "";
+}
+
+// Why a call that the provider answered gave no request: `request-cut` when the reply stopped at `max_tokens`, `request-unavailable` for a
+// status other than 200 or a reply with no text; empty when the reply is whole.
+pub fn failure(status: int, cut: bool, text_bytes: int) -> [] &static [byte] {
+    if status != 200 {
+        return "request-unavailable";
+    }
+    if cut {
+        return "request-cut";
+    }
+    if text_bytes < 1 {
+        return "request-unavailable";
+    }
+    return "";
+}
+
+pub fn failure_message(status: int, cut: bool, text_bytes: int) -> [] &static [byte] {
+    if status != 200 {
+        return "the provider answered a status other than 200";
+    }
+    if cut {
+        return "the reply was cut at max_tokens, twice";
+    }
+    return "the reply had no text";
+}
+
+// `report.json`: the model, the prompt's SHA-256 and size, the reply's size, the last status and how many calls were made. Nothing secret.
+pub fn report_json[&h, &m, &s](heap: &!h Heap, model: &m [byte], prompt_sha256: &s [byte], prompt_bytes: int, reply_bytes: int, status: int, calls: int) -> [heap] buffer.Buffer {
+    var w = json.writer(heap, 256);
+    w = json.begin_object(heap, w);
+    w = json.put_key(heap, w, "schema");
+    w = json.put_string(heap, w, "forge-request-report/1");
+    w = json.put_key(heap, w, "model");
+    w = json.put_string(heap, w, model);
+    w = json.put_key(heap, w, "prompt_sha256");
+    w = json.put_string(heap, w, prompt_sha256);
+    w = json.put_key(heap, w, "prompt_bytes");
+    w = json.put_int(heap, w, prompt_bytes);
+    w = json.put_key(heap, w, "reply_bytes");
+    w = json.put_int(heap, w, reply_bytes);
+    w = json.put_key(heap, w, "status");
+    w = json.put_int(heap, w, status);
+    w = json.put_key(heap, w, "calls");
+    w = json.put_int(heap, w, calls);
+    w = json.end_object(heap, w);
+    return json.finish(w);
+}

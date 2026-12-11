@@ -488,9 +488,14 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             }
         }
         buffer.drop(heap, s1);
-        // 2. the two copies
+        // 2. the two copies; a copy for the request writer (`kind` `copy`, docs/request-step.md section 5) makes `base` alone and builds nothing
+        let building = repo_task.is_copy(kind) == false;
+        var wanted = 2;
+        if building == false {
+            wanted = 1;
+        }
         var copies = 0;
-        while len(code) == 0 && copies < 2 {
+        while len(code) == 0 && copies < wanted {
             var sub = "base";
             if copies == 1 {
                 sub = "fresh";
@@ -519,6 +524,9 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             }
             buffer.drop(heap, base_dir);
         }
+        if len(code) == 0 && building == false {
+            ending = "copied";
+        }
         // 3b. a retry starts from the base plus the first patch (docs/review-retry.md section 3)
         if len(code) == 0 && repo_task.is_retry(kind) {
             let ps = repo_task.prior_script(heap, ev);
@@ -533,7 +541,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, ps);
         }
         // 4. the build
-        if len(code) == 0 {
+        if len(code) == 0 && building {
             var remaining = total - (clock_ms(clock) - start);
             if remaining < 1 {
                 remaining = 1;
@@ -616,7 +624,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, bks);
         }
         // 5. the patch, the checkout again, the patch against the fresh copy
-        if len(code) == 0 {
+        if len(code) == 0 && building {
             let cs = repo_task.collect_script(heap, ev);
             borrow cs as &csb in {
                 let (status, out) = sh(heap, exec, clock, buffer.bytes(csb), buffer.bytes(eb), 65536, total);
@@ -647,7 +655,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             }
             buffer.drop(heap, ws);
         }
-        if len(code) == 0 {
+        if len(code) == 0 && building {
             let s2 = repo_task.state_script(heap, vcs, checkout);
             borrow s2 as &s2b in {
                 let (status, out) = sh(heap, exec, clock, buffer.bytes(s2b), buffer.bytes(eb), 4096, total);
@@ -665,7 +673,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             }
             buffer.drop(heap, s2);
         }
-        if len(code) == 0 {
+        if len(code) == 0 && building {
             let aps = repo_task.apply_script(heap, ev);
             borrow aps as &apb in {
                 let (status, out) = sh(heap, exec, clock, buffer.bytes(apb), buffer.bytes(eb), 65536, total);
@@ -678,12 +686,12 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, aps);
         }
         let derive = json.get(src, tp, input, "derive");
-        if len(code) == 0 && derive >= 0 {
+        if len(code) == 0 && building && derive >= 0 {
             let (dc, dm) = derived(heap, fs, clock, exec, ev, src, tp, derive, buffer.bytes(eb), total - (clock_ms(clock) - start));
             code = dc;
             message = dm;
         }
-        if len(code) == 0 {
+        if len(code) == 0 && building {
             with_patch = true;
         }
     }
