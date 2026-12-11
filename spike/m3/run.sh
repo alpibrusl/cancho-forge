@@ -50,7 +50,7 @@ for n in ${ISSUES:-$(seq 93 111)}; do
   jq '.roles += ["writer"] | .flows.bug = ([{id: "request", role: "writer", task_type: "repo.request", needs: [],
         input: "Write the change request for the builder."}] + (.flows.bug | map(select(.id != "pr"))
         | map(if .task_type == "repo.change" then .needs = ["request"] else . end)))' "$L/product-tools/company.json" > "$co/company.json" || exit 2
-  cp "$L/product-tools/prices.json" "$co/prices.json" || exit 2
+  cp "$L/product-tools/prices.json" "$L"/product-tools/audit_*.sh "$co/" || exit 2   # the checks the flows name, beside the manifest
   ticks=0; decisions=""; approved=0; hard=0
   while [ $ticks -lt ${MAX_TICKS:-30} ]; do
     ticks=$((ticks + 1)); before=$(wc -l < "$co/company.journal" 2>/dev/null || echo 0)

@@ -275,3 +275,8 @@ changes nothing. 18 requests accepted, each the title M2 again measured, and `fi
 `change.txt`; #102 held `request-declined:unclear` (exit 14), as in M2 again. On #94, 30 ticks: every start of `fix` ended `change-stuck`
 and was admitted again by the next tick, as the trial's were. The replay does not reach `review` or `publish` (no start makes a patch);
 the pilot's first issue, #94, is the trial's cheapest merged fix, so they are reached first.
+
+**Pilot, first issue (#94): a fault of the harness** (2026-12-11, $0.088061) **[m]**: the builder made a patch, and `fix` was held
+`check-unavailable` because the harness had not copied the flows' checks (`audit_bug.sh` and its two siblings, beside the live
+manifest) into the scratch company. Forge's hold was right. The replay could not show it: its agent never made a patch. Fixed in
+`run.sh`; #94 is run again from the start, and its first $0.088061 counts toward the $8.
