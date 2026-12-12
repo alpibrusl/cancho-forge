@@ -11,6 +11,7 @@
 # `skipped (needs NN)` and nothing is paid. A held-out test may call more than the step does: what it calls is read from the test
 # itself (`module.name(`) and from the requests (the first request with `fn name` under the module of its held-out test), and when a
 # step it calls is not done the row's proof is `unjudged (needs NN)`, not `fail`.
+# KIND=<bug|feature|refactor|rename> (default feature; section 63): the kind the build tool is told the change is. A bug's added test must fail on the code before it.
 # FRESH=<n> (default 1): a step the build tool leaves stuck is put again that many times, each from a fresh start (a new work
 # directory, no refusals carried over). The attempts column then reads `4+2` (four in the first, two in the second).
 set -u
@@ -62,7 +63,7 @@ for issue in "$set_"/issues/*.md; do
   try=0; attempts=""; u=0; code=1
   while :; do
     try=$((try + 1)); w=$d/work; [ $try -gt 1 ] && w=$d/work$try; log=$d/build.log; [ $try -gt 1 ] && log=$d/build$try.log
-    "$build" --repo "$repo" --change "$d/change.txt" --kind feature --checker "$cancho" --work "$w" --agent "$agent" --provider anthropic --model claude-haiku-5-5 > "$log" 2>&1
+    "$build" --repo "$repo" --change "$d/change.txt" --kind "${KIND:-feature}" --checker "$cancho" --work "$w" --agent "$agent" --provider anthropic --model claude-haiku-5-5 > "$log" 2>&1
     code=$?; u=$(awk "BEGIN{printf \"%.6f\", $u + $(spent "$w/usage.jsonl")}")
     a=$(grep -c '^\[CHANGE_ATTEMPT\]' "$log"); attempts="${attempts:+$attempts+}$a"
     # only a build left stuck (every attempt refused) is put again; a provider's failure or a time limit is not
