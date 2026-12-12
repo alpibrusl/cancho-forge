@@ -1653,3 +1653,21 @@ intake's 200 bytes is accepted.
 A `repo.change` step that needs an accepted `repo.request` step is given, as `change.txt`, the frame of a derived step with the writer's
 title and the request's body in place of its own input; a retry of it is given the same.
 
+
+## 41. A step the flow gained after a change started: passed over
+
+A change's steps are derived from the flow as the manifest says it NOW (`company_derive`), so a step added to a flow (the request step of
+section 40, put before `fix`) appears in every change already derived, finished ones included. Without a rule the next `run` would start it
+on each of them. The rule, decided by replay alone (`company_state.pass_over`): a **derived** step that was never admitted while a derived
+step that needs it was admitted is **passed over**. The flow gained it after its change had started, so it was not part of what ran.
+
+* It counts as done for what follows (`accepted_at` is true), so nothing waits on it and it is never admitted.
+* It has no artifact: `needs` leaves it out (`company_step.needs_text`), so its dependents are given nothing of it and nothing is checked.
+* A `repo.change` step that needs a passed-over `repo.request` step builds its own input, as it did before the flow had the step: the
+  request step's execution directory was never made, which is what `write_change_input` reads.
+* `forge company status` names it `passed`, not `accepted`.
+* A step admitted even once is never passed over (a request step that started and was held stays held), and the manifest's own steps never
+  are: only the derived ones change when a flow does. A change derived after the edit has the new step, and it runs.
+
+Nothing is written to the journal for it: the same journal under the same manifest always replays to the same answer, and the old flow
+replays as before.

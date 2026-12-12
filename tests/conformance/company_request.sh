@@ -10,6 +10,7 @@
 # failing (`request-copy-failed`). Section 8: the instruction's title length filled in (a sheet without the placeholder not read), a title
 # over what was asked and under intake's bound accepted, the selection check (kind `select-bug`, the change step's kind) fitting, refusing once
 # (the narrower try, the first try kept, both calls' spend), refusing twice (`request-unfit`), and failing (`request-check-failed`).
+# docs/company.md section 41: a request step the flow gained after a change started is passed over for it, and runs for a later change.
 # Section 9's finding: a change whose flow has the request step, published, has the writer's request in its pull request text, not the issue.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_request.sh <scratch directory, empty>
@@ -162,6 +163,28 @@ mkdir -p "$w/notrepo"; operator op9 "$w/notrepo" "$w/sheets"; mkco co9 request
 run "$w/co9" "$w/op9.json"
 check "copy: held request-copy-failed, exit 14, the worker never called" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: request-copy-failed' '$w/out' && [ ! -e '$w/co9/steps/q/requests.log' ]"
 
+# ---- a step the flow gained after a change started (docs/company.md section 41): passed over for that change, run for a later one
+mkrepo ckpo; operator oppo "$w/ckpo" "$w/sheets"
+copo="$w/copo"; mkco copo request
+mkdir -p "$copo/changes" "$copo/steps" || exit 1
+flow_old='{"bug":[{"id":"fix","role":"builder","task_type":"repo.change","needs":[],"input":"unused","check":"audit_change.sh"}]}'
+flow_new='{"bug":[{"id":"q","role":"writer","task_type":"repo.request","needs":[],"input":"write"},{"id":"fix","role":"builder","task_type":"repo.change","needs":["q"],"input":"unused","check":"audit_change.sh"}]}'
+mkpo() { printf '{"id":"co","mission":"m","model":{"provider":"stand","name":"m1"},"budget":{"input":100000,"output":100000,"cache_write":100000,"cache_read":100000,"max_cost":10,"price_table":"prices.json"},"human_gates":["go"],"roles":["builder","writer","product"],"repos":[{"id":"diff","kind":"library"}],"flows":%s,"steps":[{"id":"ship","role":"product","task_type":"none","needs":[],"input":"x","gate":"go"}]}' "$1" > "$copo/company.json"; }
+mkpo "$flow_old"
+printf 'The file src/a.cho is short.\nMODE=request\n' > "$w/po-issue.txt"
+"$F" company change add "$copo" repo=diff kind=bug justification=defect "title=the first issue" "file=$w/po-issue.txt" "url=https://github.com/o/diff/issues/8" > "$w/out" 2>&1
+run "$copo" "$w/oppo.json"
+check "passed over: before the flow has the request step, the change is built from its own input" sh -c "[ \$(cat '$w/rc') = 10 ] && grep -qx 'accepted: chg-0001.fix' '$w/out'"
+mkpo "$flow_new"
+"$F" company status "$copo" > "$w/st" 2>&1
+check "passed over: once the flow gains the step, the started change's step is passed, not ready" sh -c "grep -qx 'chg-0001.q passed' '$w/st' && ! grep -q 'chg-0001.q ready' '$w/st' && grep -qx 'chg-0001.fix accepted' '$w/st'"
+"$F" company status "$copo" format=json > "$w/stj" 2>&1
+check "passed over: status JSON names it passed, with no artifact" sh -c "grep -q '\"id\":\"chg-0001.q\",\"role\":\"writer\",\"state\":\"passed\",\"held\":null,\"gate\":null,\"artifact\":null' '$w/stj'"
+run "$copo" "$w/oppo.json"
+check "passed over: a run admits nothing and the writer is never called" sh -c "[ \$(cat '$w/rc') = 10 ] && ! grep -q '\"task\":\"chg-0001.q\"' '$copo/company.journal' && [ ! -e '$copo/steps/chg-0001.q' ]"
+"$F" company change add "$copo" repo=diff kind=bug justification=defect "title=the second issue" "file=$w/po-issue.txt" "url=https://github.com/o/diff/issues/9" > "$w/out" 2>&1
+run "$copo" "$w/oppo.json"
+check "passed over: a change added after the edit has the step, and it runs before fix" sh -c "[ \$(cat '$w/rc') = 10 ] && grep -qx 'accepted: chg-0002.q' '$w/out' && grep -qx 'accepted: chg-0002.fix' '$w/out' && grep -q 'edit(a, b)' '$copo/steps/chg-0002.fix/ev/change.txt'"
 # ---- a change whose flow has the request step, published: the pull request text shows the writer's request, not the issue (section 9's
 # finding: it used to show changes/<id>.txt, the issue, as "the request the builder was given")
 mkrepo ckpr
