@@ -8,7 +8,7 @@
 # The good path (patch accepted with its digest, a `company.step.change` record, the checkout untouched), the build tool writing the copy it
 # was given (the checkout and the fresh copy unchanged), one case per refusal tag of the slice (patch-path-denied for a path outside
 # publish_allow and one inside publish_deny, patch-kind-invalid for a rename and a binary hunk, patch-too-large, patch-not-applicable,
-# repo-checkout-dirty, repo-checkout-changed, repo-pin-mismatch, repo-unconfigured, repo-kind-mismatch, operator-invalid), a lying worker (a
+# repo-checkout-dirty, repo-checkout-changed, repo-pin-mismatch, repo-untracked-missing, repo-unconfigured, repo-kind-mismatch, operator-invalid), a lying worker (a
 # patch that applies and breaks the gate: check-failed, held, `retry:` frees it), runs that end without a claim, a build that hangs (its group
 # killed), spend recorded, a patch edited after acceptance, publish refusing a change step, and a Forge killed in the middle of a change.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
@@ -45,7 +45,7 @@ mkrepo() { # name: a library with a gate that a BROKEN word in src/a.cho fails
 }
 # the operator file: <name> <checkout> [rev] [kind] [max lines]
 operator() {
-  rev=${3:-$REV}; kind=${4:-library}; lines=${5:-20}; pins=; [ -z "${PINS:-}" ] || pins=",\"pins\":$PINS"; [ -z "${SCRIPTS:-}" ] || pins="$pins,\"script_tests\":$SCRIPTS"; [ -z "${DERIVE:-}" ] || pins="$pins,\"derive\":$DERIVE"
+  rev=${3:-$REV}; kind=${4:-library}; lines=${5:-20}; pins=; [ -z "${PINS:-}" ] || pins=",\"pins\":$PINS"; [ -z "${SCRIPTS:-}" ] || pins="$pins,\"script_tests\":$SCRIPTS"; [ -z "${DERIVE:-}" ] || pins="$pins,\"derive\":$DERIVE"; [ -z "${UNTRACKED:-}" ] || pins="$pins,\"copy_untracked\":$UNTRACKED"
   cat > "$w/$1.json" <<EOT
 {"workers":"$w/workers","tools":"$w/tools","checker":"/opt/cancho/bin/cancho","agent":"stand-in-agent","check_timeout_ms":30000,"build_timeout_ms":10000,
  "repos":{"diff":{"kind":"$kind","checkout":"$2","compiler_rev":"$rev","publish_allow":["src/**","tests/**"],"publish_deny":["src/secret/**"],"max_patch_files":3,"max_patch_lines":$lines$pins}}}
@@ -528,6 +528,36 @@ check "autopub: publish.txt names the branch and the commit, and Forge hashed it
 check "autopub: the checkout is on its branch, clean, nothing was pushed (no remote refs)" sh -c "[ -z \"\$(git -C '$w/ckap' status --porcelain --untracked-files=all)\" ] && [ -z \"\$(git -C '$w/ckap' for-each-ref refs/remotes)\" ]"
 run "$w/coap" "$w/op-ap.json"
 check "autopub: a second run does nothing: pub admitted once and published once" sh -c "[ \$(grep -c '\"task\":\"pub\"' '$w/coap/company.journal' | tr -d ' ') = 2 ] && [ \$(grep -c 'company.step.published' '$w/coap/company.journal' | tr -d ' ') = 1 ]"
+# ---- paths a build needs that the repository does not track (docs/company.md section 42): copied beside the tracked files
+mkut() { # name, how: fetched | none | link | tracked
+  mkrepo "$1"; d="$w/$1"
+  case $2 in
+    fetched|link) printf 'deps/\n' > "$d/.gitignore"; git_in "$d" add .gitignore && git_in "$d" commit -q -m ignore || exit 1 ;;
+  esac
+  case $2 in
+    fetched) mkdir -p "$d/deps/x/src" && printf 'fetched\n' > "$d/deps/x/src/f.cho" ;;
+    link) mkdir -p "$d/deps" "$w/$1-out" && printf 'outside\n' > "$w/$1-out/f.cho" && ln -s "$w/$1-out" "$d/deps/x" ;;
+    tracked) mkdir -p "$d/deps/x" && printf 'tracked\n' > "$d/deps/x/f.cho" && git_in "$d" add -A && git_in "$d" commit -q -m tracked || exit 1 ;;
+  esac
+}
+mkut ck-ut fetched; UNTRACKED='["deps/x"]' operator op-ut "$w/ck-ut"; mkco co-ut "good"
+run "$w/co-ut" "$w/op-ut.json"
+check "untracked: the change is accepted" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out'"
+check "untracked: the fetched path is in the build's copy and the fresh copy, byte for byte" sh -c "cmp -s '$w/ck-ut/deps/x/src/f.cho' '$w/co-ut/steps/chg/ev/base/deps/x/src/f.cho' && cmp -s '$w/ck-ut/deps/x/src/f.cho' '$w/co-ut/steps/chg/ev/fresh/deps/x/src/f.cho'"
+check "untracked: the checkout is clean and the patch does not carry the path" sh -c "[ -z \"\$(git -C '$w/ck-ut' status --porcelain --untracked-files=all)\" ] && ! grep -q 'deps/' '$w/co-ut/steps/chg/ev/change.patch'"
+mkut ck-utn none; UNTRACKED='["deps/x"]' operator op-utn "$w/ck-utn"
+refused untracked-missing repo-untracked-missing good op-utn "$w/ck-utn"
+check "untracked-missing: nothing was built" sh -c "[ ! -e '$w/co-untracked-missing/steps/chg/ev/work' ]"
+mkut ck-utl link; UNTRACKED='["deps/x"]' operator op-utl "$w/ck-utl"
+refused untracked-link repo-untracked-missing good op-utl "$w/ck-utl"
+check "untracked-link: what the link points at was not copied" sh -c "[ ! -e '$w/co-untracked-link/steps/chg/ev/base/deps/x/f.cho' ]"
+mkut ck-utt tracked; UNTRACKED='["deps/x"]' operator op-utt "$w/ck-utt"
+refused untracked-tracked repo-untracked-missing good op-utt "$w/ck-utt"
+mkrepo ck-uti; UNTRACKED='["../x"]' operator op-uti "$w/ck-uti"
+refused untracked-invalid operator-invalid good op-uti "" 1
+check "untracked-invalid: the reason names copy_untracked" sh -c "grep -q 'repos: copy_untracked is not' '$w/out'"
+UNTRACKED=
+
 # ---- the pull request text of a change (docs/pr-publish.md section 10): the change's title, `Refs <url>` when it has one, its request
 mkrepo ckpt
 git -C "$w/ckpt" remote add origin https://github.com/alpibrusl/cancho-diff.git
