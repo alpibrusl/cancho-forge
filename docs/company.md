@@ -1769,4 +1769,21 @@ start, and the per-change cap (section 23) is read between starts, not inside on
 it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the two suites
 together: a time left too short for the suite is `suite-unavailable`.
 
-**Not measured:** how often a model's second build turns a red suite green.
+### 44.1 The measurement: the trial's five red patches (the rule, fixed 2026-12-12 before any model call)
+
+**The question.** Does the one more build turn a red suite green without spoiling the fix or a test?
+
+**The set.** The five pull requests of the second backlog trial that were red in CI: cancho-tools 156 (chg-0035), 157 (chg-0037), 158 (chg-0038),
+160 (chg-0040) and 162 (chg-0028). The first build is replayed: the patch the live company's builder wrote (before regeneration), at its own base
+commit and with the request that builder was given. Only the second build calls a model, the live company's (`claude-haiku-5-5`, the same
+`cancho-build` and agent). The worker, the runner and the row's `suite` are this section's, in a scratch company; nothing is published.
+
+**The suite.** A Linux container with no network that runs the steps of cancho-tools' CI job `gate`, because cancho-tools' main fails twelve of its
+own tests on the Mac. Before the run it must pass on main and on the base commits, and fail on each of the five. The row's `script_tests` command runs
+in the same container, which the live company's does not: a script test that cannot pass on the Mac would refuse every answer that edits it.
+
+**A change counts** when its step is accepted with `"suite":"mended"`, the finder's held-out proof passes on the result, and no test that was there
+is weakened: each edit to one is read by the session and quoted here.
+
+**The rule.** At least **3 of 5** count, **none** is accepted with a weakened test, and the model spend is at most **2.00 USD** in all. A change
+accepted with a failing proof does not count. One start each, no retry; a start the machinery spoiled before its model call is run again, and said.
