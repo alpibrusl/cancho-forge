@@ -1,6 +1,6 @@
 # The request step: the writer, built into Forge
 
-> **Status: built, M1 passes; M2 failed (2026-12-11), section 8's fixes built, and M2 run again PASSES ($2.11); M3 not run.** Slices
+> **Status: built, M1 passes; M2 failed (2026-12-11), section 8's fixes built, and M2 run again PASSES ($2.11); M3 PASSES (2026-12-12, 15 of 19 done, none wrong, $4.28).** Slices
 > 1 to 4 are built (section 6); M1 passes: the prompt Forge writes equals `run.sh DRY=1`'s on all 19 trial issues (section 7). The design's first draft had one worker copy the repository and call
 > the model; it was split (section 5) so that no worker both starts programs and reaches the network. The writer's prompt and rules are `request-writer.md`'s, measured by R-19 there
 > (section 49: 8 of 12 done, none wrong, no size refusal). This document says how that writer becomes a step of a company, what is
@@ -300,3 +300,27 @@ a `request` step the builder was given the writer's request. The provenance text
 (`test_seek_no_match_hint.py`), and `patch` then half-reversed the proof. Fixed before any result was taken: the judge writes the proof
 under a name of its own (`test_m3_proof_<id>.py`) and refuses if that name exists. Checked on a known answer first: the trial's merged
 #94 fix (PR 124) on the base passes every step and the proof.
+
+**M3: PASSED** (2026-12-12, **$4.277030** by Forge's journals, cap $8, the pilot and the harness's three faulty tries of #94 included)
+**[m]** (`spike/m3/results.tsv`, `judged.tsv`, `judge/`):
+
+* **15 of 19 done** (10 needed; the trial had 9): published, every CI step passes, and the hidden proof passes. Every proof was also run
+  on the base, where all 16 fail.
+* **None wrong**: no published change with passing CI fails its proof.
+* **#93: published, CI fails** (neither): its change alters what `peek` says in `introspect`, and `generated/mcp/tools.cho` is then
+  stale (`mcp --check`, and two conformance tests that check it). `generated/**` is in the repository's `publish_deny`, so the builder
+  could not have regenerated it; the operator's `derive` command regenerates the manifests and the package, not the MCP definitions.
+* **Not published (3):** #102, declined `unclear` (section 8's named-file gap); #98 ($0.80) and #109 ($0.87), each stuck three starts
+  with no patch and abandoned by the cap rule (selections 284,235 and 396,543 bytes).
+* The review raised concerns on 14 of the 16 published patches and approved 2; all 15 done had their review's concerns or approval, so
+  the advisory review told right from wrong here no better than in the trial (`backlog-trial.md` section 8).
+
+Against the trial, on the same 19 issues: 15 done against 9; the builder and review spent $4.28 against the trial's $6.94, and with the
+writer's $2.11 (M2 again), $6.39 for 15, $0.43 per done against $0.77. #95, which never started in the trial, is done; #104 (abandoned
+after 11 starts) and #101 (stuck) are done; #109, merged in the trial, is not.
+
+What it does not measure, said: (1) CI was run on this Mac against the base, so the 10 conformance tests and the mutants' cost gate
+that need Linux were not run on any change. (2) There was no owner: the trial's done was a merge, after a person read the PR; here it
+is the checks and the proof. (3) The requests are M2 again's replies, one draw of the writer. (4) The issues are ones the trial has
+already seen; whether the company is worth running is the next trial's question, on a new set (section 7). (5) The narrower try was
+never taken.
