@@ -292,8 +292,11 @@ by a dead path, and publish requires the allow-listed GitHub URL. Fixed: origin 
 not exist. For #94 the remote was corrected and only `publish` was retried (`retry:chg-0001.publish`, no model called): published
 `forge/cancho-tools-chg-0001.fix`. Spend so far $0.246682.
 
-**Found, not fixed:** the PR text `publish` writes (`steps/pr.md`) says "The request the builder was given" and shows the issue; with
-a `request` step the builder was given the writer's request. The provenance text is wrong for a flow with the step.
+**Found, then fixed (2026-12-12):** the PR text `publish` writes (`steps/pr.md`) said "The request the builder was given" and showed the
+issue; with a `request` step the builder was given the writer's request. Now, when the published change step needs a `repo.request`
+step whose `request.txt` can be read, the PR text shows that request, says the request step wrote it, and names its file if it is cut
+(`company_publish.writer_of`, `publish_plan.pr_parts_of`; `tests/publish_plan_test.cho`, `tests/conformance/company_request.sh`: "pr
+text: ..."). A flow without the step shows `changes/<id>.txt` as before.
 
 **#94 judged: done** **[m]** (`judge.sh`): every CI step passes on `0b349a2` (base-relative, as above), and the hidden proof passes
 (2 of 2; on the base it fails, 2 of 2). The judge was first wrong here: the builder had named its own test file as the proof is named
@@ -325,3 +328,8 @@ that need Linux were not run on any change. (2) There was no owner: the trial's 
 is the checks and the proof. (3) The requests are M2 again's replies, one draw of the writer. (4) The issues are ones the trial has
 already seen; whether the company is worth running is the next trial's question, on a new set (section 7). (5) The narrower try was
 never taken.
+
+**#93's stale MCP definitions, fixed on the operator's side (2026-12-12)** **[m]**: the operator's `derive` command for cancho-tools
+(`cancho-company/derive-tools.sh`, not in this repository) also rewrites `generated/mcp/tools.cho` now, from the tools built in a copy
+outside the work copy. On #93's published commit it rewrites that file and nothing else, after which `mcp --check` and the two
+conformance tests that failed pass; on the base it changes nothing.

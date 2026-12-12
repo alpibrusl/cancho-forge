@@ -1007,6 +1007,38 @@ fn change_of[&m, &s, &p](hm: &m company_manifest.Manifest, st: &s company_state.
     return step[0..k];
 }
 
+// The id of the `repo.request` step whose request the builder of `step` was given, or empty: `step`'s own need when it is one, or the need of a
+// `repo.change` step `step` needs (a publish step needs the change step it publishes).
+fn writer_of[&m, &p](hm: &m company_manifest.Manifest, step: &p [byte]) -> [] &m [byte] {
+    let at = company_graph.index_of(hm, step);
+    if at < 0 {
+        return "";
+    }
+    let s = company_manifest.step_at(hm, at);
+    var n = 0;
+    while n < company_manifest.step_needs_count(hm, s) {
+        let a = company_graph.index_of(hm, company_manifest.step_need(hm, s, n));
+        if a >= 0 {
+            let ns = company_manifest.step_at(hm, a);
+            if company_manifest.is_repo_request(ns) {
+                return company_manifest.step_id(hm, ns);
+            }
+            if company_manifest.is_repo_change(ns) {
+                var m = 0;
+                while m < company_manifest.step_needs_count(hm, ns) {
+                    let b = company_graph.index_of(hm, company_manifest.step_need(hm, ns, m));
+                    if b >= 0 && company_manifest.is_repo_request(company_manifest.step_at(hm, b)) {
+                        return company_manifest.step_id(hm, company_manifest.step_at(hm, b));
+                    }
+                    m = m + 1;
+                }
+            }
+        }
+        n = n + 1;
+    }
+    return "";
+}
+
 // The id of a `repo.review` step that needs `step`, or empty.
 fn review_of[&m, &p](hm: &m company_manifest.Manifest, step: &p [byte]) -> [] &m [byte] {
     var k = 0;
@@ -1040,17 +1072,40 @@ fn change_parts[&h, &f, &m, &s, &j, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &
     if len(change) == 0 && retry == false {
         return buffer.empty(heap, 1);
     }
-    let cdir = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/changes");
-    let cname = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 32), change), ".txt");
+    // the request the builder was given: the one a `repo.request` step wrote, when the change step this step publishes needs one and its
+    // request.txt can be read (docs/request-step.md section 3); otherwise the change's own text
+    let writer = writer_of(hm, step);
+    var written = false;
     var request = buffer.empty(heap, 1);
-    borrow cdir as &cd in {
-        borrow cname as &cn in {
-            let (got, why) = company_files.read_artifact(heap, fs, buffer.bytes(cd), buffer.bytes(cn));
+    var whole = buffer.empty(heap, 1);
+    if len(writer) > 0 {
+        let wdir = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), writer), "/ev");
+        borrow wdir as &wd in {
+            let (got, why) = company_files.read_artifact(heap, fs, buffer.bytes(wd), "request.txt");
             if why == 0 {
                 buffer.drop(heap, request);
                 request = got;
+                written = true;
+                buffer.drop(heap, whole);
+                whole = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "steps/"), writer), "/ev/request.txt");
             } else {
                 buffer.drop(heap, got);
+            }
+        }
+        buffer.drop(heap, wdir);
+    }
+    let cdir = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/changes");
+    let cname = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 32), change), ".txt");
+    borrow cdir as &cd in {
+        borrow cname as &cn in {
+            if written == false {
+                let (got, why) = company_files.read_artifact(heap, fs, buffer.bytes(cd), buffer.bytes(cn));
+                if why == 0 {
+                    buffer.drop(heap, request);
+                    request = got;
+                } else {
+                    buffer.drop(heap, got);
+                }
             }
         }
     }
@@ -1082,7 +1137,11 @@ fn change_parts[&h, &f, &m, &s, &j, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &
     borrow request as &rq in {
         borrow lines as &lb in {
             buffer.drop(heap, out);
-            if len(change) > 0 {
+            if len(change) > 0 && written {
+                borrow whole as &wh in {
+                    out = publish_plan.pr_parts_of(heap, company_state.change_field(st, change, 2), company_state.change_issue(heap, st, change), buffer.bytes(wh), true, buffer.bytes(rq), buffer.bytes(lb));
+                }
+            } else if len(change) > 0 {
                 out = publish_plan.pr_parts(heap, company_state.change_field(st, change, 2), company_state.change_issue(heap, st, change), change, buffer.bytes(rq), buffer.bytes(lb));
             } else {
                 out = publish_plan.pr_parts(heap, "", "", "", "", buffer.bytes(lb));
@@ -1090,6 +1149,7 @@ fn change_parts[&h, &f, &m, &s, &j, &d, &p](heap: &!h Heap, fs: &f Fs(""), hm: &
         }
     }
     buffer.drop(heap, request);
+    buffer.drop(heap, whole);
     buffer.drop(heap, lines);
     if retry {
         let (outcome, why) = retry_step.outcome_in(heap, journal, step);

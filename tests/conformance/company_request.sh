@@ -10,6 +10,7 @@
 # failing (`request-copy-failed`). Section 8: the instruction's title length filled in (a sheet without the placeholder not read), a title
 # over what was asked and under intake's bound accepted, the selection check (kind `select-bug`, the change step's kind) fitting, refusing once
 # (the narrower try, the first try kept, both calls' spend), refusing twice (`request-unfit`), and failing (`request-check-failed`).
+# Section 9's finding: a change whose flow has the request step, published, has the writer's request in its pull request text, not the issue.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_request.sh <scratch directory, empty>
 set -u
@@ -22,7 +23,7 @@ w="$scratch/cq"
 mkdir "$w" "$w/workers" "$w/tools" || exit 1
 cp scripts/standin_cancho_change.sh "$w/tools/cancho-build" && chmod +x "$w/tools/cancho-build" || exit 1
 cp scripts/standin_repo_request.sh "$w/workers/repo_request" && chmod +x "$w/workers/repo_request" || exit 1
-if ! { $C build src/*.cho --std -o "$w/forge" && $C build workers/repo_change.cho $libs --std -o "$w/workers/repo_change" && $C build workers/check_guard.cho $libs --std -o "$w/workers/check_guard"; }; then
+if ! { $C build src/*.cho --std -o "$w/forge" && $C build workers/repo_change.cho $libs --std -o "$w/workers/repo_change" && $C build workers/check_guard.cho $libs --std -o "$w/workers/check_guard" && $C build workers/repo_publish.cho $libs --std -o "$w/workers/repo_publish"; }; then
   echo "FAIL company request: a program did not build"
   exit 1
 fi
@@ -160,6 +161,28 @@ check "no price: price-table-missing, exit 1" sh -c "[ \$(cat '$w/rc') = 1 ] && 
 mkdir -p "$w/notrepo"; operator op9 "$w/notrepo" "$w/sheets"; mkco co9 request
 run "$w/co9" "$w/op9.json"
 check "copy: held request-copy-failed, exit 14, the worker never called" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: request-copy-failed' '$w/out' && [ ! -e '$w/co9/steps/q/requests.log' ]"
+
+# ---- a change whose flow has the request step, published: the pull request text shows the writer's request, not the issue (section 9's
+# finding: it used to show changes/<id>.txt, the issue, as "the request the builder was given")
+mkrepo ckpr
+git -C "$w/ckpr" remote add origin https://github.com/alpibrusl/cancho-diff.git
+git -C "$w/ckpr" config user.email forge@example.invalid; git -C "$w/ckpr" config user.name forge
+cat > "$w/oppr.json" <<EOT
+{"workers":"$w/workers","tools":"$w/tools","checker":"/opt/cancho/bin/cancho","agent":"stand-in-agent","check_timeout_ms":30000,"build_timeout_ms":10000,
+ "repos":{"diff":{"kind":"library","slug":"alpibrusl/cancho-diff","checkout":"$w/ckpr","compiler_rev":"$REV","publish_allow":["src/**","tests/**"],"max_patch_files":3,"max_patch_lines":20}},
+ "auto_publish":{"diff":{"branch_prefix":"forge/"}},
+ "request":{"worker":"repo_request","provider":"stand","model":"m1","key_file":"$w/key","host":"example.invalid","max_tokens":16000,"sheets":"$w/sheets"}}
+EOT
+copr="$w/copr"; mkco copr request
+mkdir -p "$copr/changes" "$copr/steps/chg-0001.q/ev" "$copr/steps/chg-0001.fix/ev" "$copr/steps/chg-0001.pub/ev" || exit 1
+printf '{"id":"co","mission":"m","model":{"provider":"stand","name":"m1"},"budget":{"input":100000,"output":100000,"cache_write":100000,"cache_read":100000,"max_cost":10,"price_table":"prices.json"},"human_gates":["go"],"roles":["builder","writer","product"],"repos":[{"id":"diff","kind":"library"}],"flows":{"bug":[{"id":"q","role":"writer","task_type":"repo.request","needs":[],"input":"write"},{"id":"fix","role":"builder","task_type":"repo.change","needs":["q"],"input":"unused","check":"audit_change.sh"},{"id":"pub","role":"system","task_type":"repo.publish","needs":["fix"],"input":"publish"}]},"steps":[{"id":"ship","role":"product","task_type":"none","needs":[],"input":"x","gate":"go"}]}' > "$copr/company.json"
+printf 'The file src/a.cho is short.\nMODE=request\n' > "$w/pr-issue.txt"
+"$F" company change add "$copr" repo=diff kind=bug justification=defect "title=the issue title" "file=$w/pr-issue.txt" "url=https://github.com/o/diff/issues/7" > "$w/out" 2>&1
+run "$copr" "$w/oppr.json"
+prt="$copr/steps/chg-0001.fix/pr.md"
+check "pr text: with a request step, the change is written, built and published (exit 10: only the charter gate waits)" sh -c "[ \$(cat '$w/rc') = 10 ] && grep -qx 'accepted: chg-0001.q' '$w/out' && grep -qx 'accepted: chg-0001.pub' '$w/out' && [ -s '$prt' ]"
+check "pr text: it shows the writer's request, says the request step wrote it, and does not show the issue's text" sh -c "grep -q '<summary>The request the builder was given (written from the issue by the request step)</summary>' '$prt' && grep -qx 'title: Append a line to a' '$prt' && grep -q 'edit(a, b)' '$prt' && ! grep -q 'MODE=request' '$prt'"
+check "pr text: the title and Refs line are still the change's" sh -c "[ \"\$(head -1 '$prt')\" = 'the issue title' ] && grep -qx 'Refs https://github.com/o/diff/issues/7' '$prt'"
 
 if grep -rq -- "$KEY" "$w"/co*; then bad "the key's contents reached a company directory"; else ok "the key's contents are in no company directory"; fi
 exit "$fail"

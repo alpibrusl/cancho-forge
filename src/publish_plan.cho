@@ -539,8 +539,21 @@ fn cut_at[&t](text: &t [byte], cap: int) -> [] int {
 
 // The parts of a change's pull request text, as one buffer: the change's title (cleaned) on the first line, its issue URL (or nothing) on the second,
 // then the sections that follow the description: the request, and the review when `review_lines` (its verdict line, then one `file:line: claim` per
-// line) is not empty. `change` is the change id, for the note when the request is cut.
+// line) is not empty. `change` is the change id, for the note when the request is cut: the request is the change's own text, `changes/<change>.txt`.
 pub fn pr_parts[&h, &t, &u, &c, &r, &v](heap: &!h Heap, title: &t [byte], url: &u [byte], change: &c [byte], request: &r [byte], review_lines: &v [byte]) -> [heap] buffer.Buffer {
+    let whole = buffer.append(heap, put_clean(heap, buffer.append(heap, buffer.empty(heap, 32), "changes/"), change), ".txt");
+    var o = buffer.empty(heap, 1);
+    borrow whole as &wb in {
+        buffer.drop(heap, o);
+        o = pr_parts_of(heap, title, url, buffer.bytes(wb), false, request, review_lines);
+    }
+    buffer.drop(heap, whole);
+    return o;
+}
+
+// `pr_parts`, with the path the note names when the request is cut (`whole`, a path beneath the company directory), and whether the request is
+// the one a `repo.request` step wrote from the issue (`written`; docs/request-step.md section 3), which the section's summary then says.
+pub fn pr_parts_of[&h, &t, &u, &w, &r, &v](heap: &!h Heap, title: &t [byte], url: &u [byte], whole: &w [byte], written: bool, request: &r [byte], review_lines: &v [byte]) -> [heap] buffer.Buffer {
     var o = put_clean(heap, buffer.empty(heap, 1024 + len(request) + len(review_lines)), title);
     o = buffer.push(heap, o, byte_of(10));
     o = put_clean(heap, o, url);
@@ -551,7 +564,11 @@ pub fn pr_parts[&h, &t, &u, &c, &r, &v](heap: &!h Heap, title: &t [byte], url: &
         if fence < 3 {
             fence = 3;
         }
-        o = buffer.append(heap, o, "\n<details><summary>The request the builder was given</summary>\n\n");
+        if written {
+            o = buffer.append(heap, o, "\n<details><summary>The request the builder was given (written from the issue by the request step)</summary>\n\n");
+        } else {
+            o = buffer.append(heap, o, "\n<details><summary>The request the builder was given</summary>\n\n");
+        }
         o = put_fence(heap, o, fence);
         o = buffer.append(heap, o, "text\n");
         o = buffer.append(heap, o, request[0..e]);
@@ -565,9 +582,9 @@ pub fn pr_parts[&h, &t, &u, &c, &r, &v](heap: &!h Heap, title: &t [byte], url: &
             o = buffer.push_nat(heap, o, e);
             o = buffer.append(heap, o, " of ");
             o = buffer.push_nat(heap, o, len(request));
-            o = buffer.append(heap, o, " bytes; the whole request is `changes/");
-            o = put_clean(heap, o, change);
-            o = buffer.append(heap, o, ".txt` in the company directory.\n");
+            o = buffer.append(heap, o, " bytes; the whole request is `");
+            o = put_clean(heap, o, whole);
+            o = buffer.append(heap, o, "` in the company directory.\n");
         }
         o = buffer.append(heap, o, "\n</details>\n");
     }
