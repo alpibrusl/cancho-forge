@@ -472,7 +472,7 @@ fn keep[&h, &f, &e, &d](heap: &!h Heap, fs: &f Fs(""), evdir: &e [byte], name: &
 // The request a `repo.change` step builds when it needs a `repo.request` step (docs/request-step.md section 3, "How `fix` reads it"):
 // `change.txt` is the frame of a derived step (`company_derive.framed`) with the writer's title and the request's body, read from the
 // need's accepted `request.txt` (`take_needs` has checked its bytes against the journal). 0 when written, 1 when the step needs no
-// `repo.request` step (the caller writes its own input), 2 when the request could not be read or written.
+// `repo.request` step or that step has no execution directory (the caller writes its own input), 2 when the request could not be read or written.
 pub fn write_change_input[&h, &f, &m, &d, &e](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, dir: &d [byte], step: company_manifest.Step, evdir: &e [byte]) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
     var j = 0;
     var need = 0 - 1;
@@ -488,6 +488,16 @@ pub fn write_change_input[&h, &f, &m, &d, &e](heap: &!h Heap, fs: &f Fs(""), hm:
     }
     var needev = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), company_manifest.step_need(hm, step, need));
     needev = buffer.append(heap, needev, "/ev");
+    // a request step passed over (docs/company.md section 41: the flow gained it after this change had started) was never admitted, so
+    // its execution directory was never made: the step builds its own input, as it did before the flow had the request step
+    var present = false;
+    borrow needev as &nb in {
+        present = company_run_io.dir_present(fs, buffer.bytes(nb));
+    }
+    if present == false {
+        buffer.drop(heap, needev);
+        return 1;
+    }
     var code = 2;
     borrow needev as &nb in {
         let (text, why) = company_files.read_artifact(heap, fs, buffer.bytes(nb), "request.txt");
