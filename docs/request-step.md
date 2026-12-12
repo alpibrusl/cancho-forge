@@ -312,8 +312,9 @@ under a name of its own (`test_m3_proof_<id>.py`) and refuses if that name exist
   could not have regenerated it; the operator's `derive` command regenerates the manifests and the package, not the MCP definitions.
 * **Not published (3):** #102, declined `unclear` (section 8's named-file gap); #98 ($0.80) and #109 ($0.87), each stuck three starts
   with no patch and abandoned by the cap rule (selections 284,235 and 396,543 bytes).
-* The review raised concerns on 14 of the 16 published patches and approved 2; all 15 done had their review's concerns or approval, so
-  the advisory review told right from wrong here no better than in the trial (`backlog-trial.md` section 8).
+* The review raised concerns on 14 of the 16 published patches and approved 2: concerns on 13 of the 15 done and on #93. With no wrong
+  change in the set, this run cannot say whether the review tells right from wrong; it raised concerns on nearly every right one, as
+  in the trial (`backlog-trial.md` section 8).
 
 Against the trial, on the same 19 issues: 15 done against 9; the builder and review spent $4.28 against the trial's $6.94, and with the
 writer's $2.11 (M2 again), $6.39 for 15, $0.43 per done against $0.77. #95, which never started in the trial, is done; #104 (abandoned
