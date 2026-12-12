@@ -169,4 +169,8 @@ At 14:11Z's end the company had spent $10.04 in the 7-day window, over its $10.0
 spent before this trial; the trial itself had spent $0.51 of its $10. The lifetime ceilings were close too: $10.04 of $13, and 19,679,534 of
 20,000,000 input tokens, room for about one more writer call.
 
+Raised at 17:50Z on the owner's word, for this trial: 7-day spend $10 to $19, lifetime spend $13 to $19, lifetime input tokens 20M to 40M,
+lifetime output tokens 2M to 3M. The lifetime ceiling leaves the trial at most about $9.47 in all, inside its $10 cap. The 50 cents per
+change is unchanged.
+
 *To be filled in when the trial ends.*
