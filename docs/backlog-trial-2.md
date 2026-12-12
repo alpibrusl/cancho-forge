@@ -149,4 +149,12 @@ Noted before the run, not changed:
 
 ## 8. Results
 
+### Fixes made during the trial (section 3)
+
+* **2026-12-12, forge 59f2544 (PR 200), live at 14:11Z.** The first tick (11:54Z) failed every change at the request writer's selection
+  check as `repo-invalid`: since cancho-tools PR 127 (`ab7621d`, the trial's base), `token` builds from `deps/cancho-token`, which
+  `scripts/deps.sh` fetches and `.gitignore` keeps out of the history, and the change worker copied tracked files only. Fixed by the operator
+  row key `copy_untracked` (docs/company.md section 42) and `tick.sh` running `scripts/deps.sh` after the pull. The tick was paused from
+  about 11:58Z to 14:11Z. Spent before the fix: chg-0026.request, $0.095; its retry was approved after it.
+
 *To be filled in when the trial ends.*
