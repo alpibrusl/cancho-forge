@@ -101,9 +101,51 @@ stopped: the issue, the writer, the builder, the review, CI, or the owner.
 * The request step went live on 2026-12-12. The first tick on the new flow (09:54Z) passed over the request step of all 18 older changes,
   started none, and spent nothing.
 
-## 7. The set
+## 7. The set (filed 2026-12-12T11:27Z)
 
-*To be filled in when the issues are filed: the finders' count, the tests run alone, what the owner approved, and the issue numbers.*
+Four finders returned 21 defects:
+* a (`token`, `hash`): 5.
+* b (`run`, `write`, `move`): 5.
+* c (`jsonq`, `tally`, `replace`, `seek`): 5.
+* d (`list`, `peek`, the archive codecs): 6.
+
+Each test was applied alone to a clean, built copy at `ab7621d` and run with `script-test.sh conformance`. All 21 fail. The owner approved
+19. Two were left out:
+* **d-04** is the same defect as a-02: an absolute path under a relative `--root` is called `path.outside-root`, from one place in
+  `contract/path.cho`. Filing both would count one fix twice.
+* **a-05**, a seed the caller put on the command line printed back in a refusal. Its finder named it its weakest, a hardening request
+  more than a contradiction.
+
+The 19 were filed unedited, label `bug`, by `alpibrupa`. The proofs are kept outside the repository (`cancho-bin/scratch/trial2/found/`,
+not filed).
+
+| id | issue | title |
+|---|---|---|
+| a-01 | #128 | hash: a file name with `..` inside it (`notes..txt`) traps with exit 132 when there is no `--root` |
+| a-02 | #129 | hash: with `--root .`, an absolute path inside the working directory is called `path.outside-root` |
+| a-03 | #130 | token: makes a token longer than 16,384 bytes, then refuses that same token as `--on` |
+| a-04 | #131 | token: `skill` and `introspect` point to `--format text` and `--max-bytes`, which token refuses |
+| b-01 | #132 | write: replaces a lock sidecar another writer holds, so the held lock stops holding |
+| b-02 | #133 | write: `--dry-run` of `--create --parents` under a missing `--root` plans a create the write refuses |
+| b-03 | #134 | run: `--max-stdin` without `--stdin` is accepted and silently ignored |
+| b-04 | #135 | move: `--if-sha256` on a FIFO is reported as an OS read failure (exit 1) and told to try again |
+| b-05 | #136 | run: a PROGRAM name over 255 bytes is `run.spawn-failed`, whose hint says the program exists |
+| c-01 | #137 | jsonq: a valid document nested deeper than 128 levels is refused as invalid JSON (`parse.json`) |
+| c-02 | #138 | seek: a PATTERN that holds a newline silently matches nothing, even when the file holds those bytes |
+| c-03 | #139 | seek: `--max-count 0 --require-match` says "nothing matched" when the file does match |
+| c-04 | #140 | tally: an answer cut short by `--max-keys` says `truncated: false` |
+| c-05 | #141 | replace: an edited file loses its permission bits (scripts stop being executable, 0600 files become 0644) |
+| d-01 | #142 | archive: an entry name over 4,096 bytes is listed as safe and extracted, not refused as unsafe-name |
+| d-02 | #143 | archive: a pax `path=` record with an empty value names the entry "", and extract fails as io.write-failed |
+| d-03 | #144 | archive: a pax record without its newline is read anyway, and the entry gets a name cut short by a byte |
+| d-05 | #145 | archive: `skill` gives advice about `--format text`, a flag archive refuses as unknown |
+| d-06 | #146 | peek: `--bytes` with `--max-bytes 0` answers a `next` cursor that points where it started |
+
+Noted before the run, not changed:
+* a-01 and a-02 need a fix in the shared `contract/`. a-01 also reaches `seek` and `peek`.
+* a-04 and d-05 may share one cause: the skill text in `contract/describe.cho`.
+* Each finder rated one of its defects weakest: b-05 (a contrived 300-byte program name), c-05 (no document says outright that the mode
+  is kept) and d-06 (the edge value `--max-bytes 0`).
 
 ## 8. Results
 
