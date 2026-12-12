@@ -529,6 +529,7 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `repo-checkout-dirty` | the checkout has modified, staged or untracked files when the step begins; nothing is built; holds the step | 14 | `dirty` |
 | `repo-checkout-changed` | the checkout's HEAD, tree or cleanliness differs when the build ends (the tripwire of design 4.2 item 5, made by the worker); holds the step | 14 | `plant` |
 | `repo-pin-mismatch` | a pin file of the checkout at its base commit is not the operator's `compiler_rev`; nothing is built; holds the step | 14 | `pin` |
+| `repo-untracked-missing` | a path of the operator row's `copy_untracked` (section 42) is not a directory of the checkout, is or holds a link, or holds a tracked file; nothing is built; holds the step | 14 | `untracked-missing`, `untracked-link`, `untracked-tracked` |
 | `patch-not-applicable` | the build's patch does not apply to a fresh copy of the base commit (and is otherwise inside the bounds); holds the step | 14 | `stale` |
 | `patch-missing` | the build said done and left no `change.patch` that is a regular file (a link included); holds the step | 14 | `nopatch`, `linkpatch` |
 | `change-refused` | what a later run prints for a step held by a repository or patch refusal (the specific tag was printed when it happened); `retry:<id>` frees it | 14 | later run of `outside` |
@@ -1376,9 +1377,11 @@ run: in the pilot company, `chg-0006` made every run end with exit 15 for good. 
 decisions reuse `company.gate.decided`).
 
 - **What it decides.** A change that is *proposed* or *admitted* becomes **abandoned**, the design's terminal state. Replay derives it, as it
-  derives the others: the decision counts only when it was recorded while the change was in one of those two states. A change abandoned derives
-  no step, so its steps are neither shown nor run; their past records stay in the journal and are kept by replay as any record of a step the
-  manifest does not hold. It no longer counts as open for the intake limit (section 24), and `admit:` on it is `gate-unknown`: it is terminal.
+  derives the others: the decision counts only when it was recorded while the change was in one of those two states. A change abandoned while
+  *proposed* derives no step. **Corrected 2026-12-12 (section 43):** this paragraph said a change abandoned while *admitted* derives no step
+  either and that replay keeps the records of its steps "as any record of a step the manifest does not hold". That was false for a step with a
+  `company.step.reviewed` record, which replay refuses as `event-malformed` for a step it does not hold: abandoning the live company's
+  `chg-0012`, whose review had run, made its whole journal unreadable. A change abandoned while admitted now keeps its steps (section 43). It no longer counts as open for the intake limit (section 24), and `admit:` on it is `gate-unknown`: it is terminal.
 - **Refusals.** `abandon:` on a change the journal does not hold, or one rejected or abandoned already, is `gate-unknown` (exit 1, nothing
   written). `rejected` is recorded and changes nothing (nothing is abandoned).
 - **Status.** `changes` gains `"abandoned": N` when there is one (absent otherwise, so the status of a journal without one is as before).
@@ -1671,3 +1674,48 @@ step that needs it was admitted is **passed over**. The flow gained it after its
 
 Nothing is written to the journal for it: the same journal under the same manifest always replays to the same answer, and the old flow
 replays as before.
+
+## 42. Paths a build needs that the repository does not track: `copy_untracked`
+
+A repository may build from files it fetches rather than tracks: cancho-tools' `token` program is built from
+`deps/cancho-token/src/token.cho`, which `scripts/deps.sh` fetches at a pinned revision and `.gitignore` keeps out of the history
+(cancho-tools docs/token.md section 6). The change worker copies the checkout's tracked files only (section 16), so every copy lacked
+`deps/`, the build tool's source check refused each change as `repo-invalid`, and no change of that repository could run (found on the first
+tick of the second backlog trial, 2026-12-12).
+
+The operator row may name such paths:
+
+    "copy_untracked": ["deps/cancho-token"]
+
+1 to 8 paths, each 1 to 160 bytes of letters, digits and `._/-`, relative, with no empty, hidden or `..` component; anything else is
+`operator-invalid` with the reason `repos: copy_untracked is not ...`. After it copies the tracked files into `<ev>/base` (and `<ev>/fresh`),
+the change worker copies each path from the checkout beside them, at the same place. Each must be, in the checkout:
+
+* a directory, not a link, holding no link (a link could reach outside the checkout);
+* holding no tracked file (the history's files come from the history, never from the working tree).
+
+Anything else is `repo-untracked-missing`, and nothing is built: the step is held, like `repo-pin-mismatch`, and `retry:<id>` frees it once
+the operator has fetched the paths. The worker never fetches: fetching is the operator's, in the tick that runs Forge (cancho-company's
+`tick.sh` runs the repository's `scripts/deps.sh` after `git pull --ff-only`), so the worker's authority is unchanged (no network).
+
+The copied paths are input, never output: the operator keeps them outside the row's `publish_allow` (cancho-tools' allows `contract/**`,
+`tools/**` and `tests/**`), so a patch that touches one is refused as `patch-path-denied`, and a publish, which writes the checkout through
+git, never carries them. Because the copy
+is the checkout's working tree, what the build sees is what the operator fetched: the repository's own pin (cancho-tools' `scripts/deps.sh` checks out
+the `TOKEN_REV` its CI names) is what makes it the right file.
+
+## 43. A change abandoned after it was admitted: its steps stay, the unfinished ones pass
+
+**Status: built and tested with stand-ins** (the `abandoned after:` cases of `tests/conformance/company_review.sh`; the `abandon:` cases of
+`tests/conformance/company_change.sh`). Found live on 2026-12-12: `chg-0012`, whose fix had been merged by hand while its `pr` step was held
+by `pr-base-moved`, was abandoned so that the held step would stop ending every run. Replay then stopped deriving its steps (section 32) and
+refused its old `company.step.reviewed` record as `event-malformed`, so every verb of the company refused. The decision was taken out of the
+journal by hand (a backup kept) and the company ran again.
+
+- **What replay derives.** A change abandoned while *admitted* is still derived, its steps as they were: the records of them read as before.
+  `status` shows it under `abandoned`; `change_state` still answers 4 (an internal 5 marks "abandoned after admission").
+- **Its steps that were not accepted pass.** After replay, each derived step of such a change that is not accepted counts as done and is shown
+  `passed`, as a passed-over step is (section 41): never admitted again, no artifact, and a hold on it lifted. A run neither starts it nor stops
+  at it. Its accepted steps stay accepted; nothing published or opened is taken back.
+- **What does not change.** A change abandoned while *proposed* derives nothing, as before. `abandon:` on an abandoned change is still
+  `gate-unknown`, and `admit:` on it too. The journal gains no kind: the same `company.gate.decided` record.
