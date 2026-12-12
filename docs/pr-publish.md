@@ -175,7 +175,9 @@ it was for. Everything that text lacked, Forge already holds: the change's title
 3. **What this is**: the paragraph of today, without the sentence that goes stale once the pull request is open; instead: the branch
    reaches GitHub only by a person's act (`forge company pr`, a `repo.pr` step the operator granted, or a push). Forge never pushes on its
    own.
-4. **The request**, as the builder was given it (`changes/<id>.txt`, at most 6,000 bytes; longer, it is cut and the cut said), in a
+4. **The request**, as the builder was given it (`changes/<id>.txt`; when the change step needs a `repo.request` step, that step's
+   `request.txt`, and the summary says the request step wrote it: `request-step.md` section 9; at most 6,000 bytes; longer, it is cut and
+   the cut said, naming the file), in a
    collapsed block, inside a fence the text cannot close.
 5. **The review**, when a `repo.review` step of the same change needs this step and its `review.json` exists: the verdict and each item
    as `file:line: claim`, under a sentence that says the review is advisory and can be wrong (R-4, `review-step.md` section 9c: it named
