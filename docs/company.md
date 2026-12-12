@@ -529,6 +529,7 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `repo-checkout-dirty` | the checkout has modified, staged or untracked files when the step begins; nothing is built; holds the step | 14 | `dirty` |
 | `repo-checkout-changed` | the checkout's HEAD, tree or cleanliness differs when the build ends (the tripwire of design 4.2 item 5, made by the worker); holds the step | 14 | `plant` |
 | `repo-pin-mismatch` | a pin file of the checkout at its base commit is not the operator's `compiler_rev`; nothing is built; holds the step | 14 | `pin` |
+| `repo-untracked-missing` | a path of the operator row's `copy_untracked` (section 42) is not a directory of the checkout, is or holds a link, or holds a tracked file; nothing is built; holds the step | 14 | `untracked-missing`, `untracked-link`, `untracked-tracked` |
 | `patch-not-applicable` | the build's patch does not apply to a fresh copy of the base commit (and is otherwise inside the bounds); holds the step | 14 | `stale` |
 | `patch-missing` | the build said done and left no `change.patch` that is a regular file (a link included); holds the step | 14 | `nopatch`, `linkpatch` |
 | `change-refused` | what a later run prints for a step held by a repository or patch refusal (the specific tag was printed when it happened); `retry:<id>` frees it | 14 | later run of `outside` |
@@ -1671,3 +1672,32 @@ step that needs it was admitted is **passed over**. The flow gained it after its
 
 Nothing is written to the journal for it: the same journal under the same manifest always replays to the same answer, and the old flow
 replays as before.
+
+## 42. Paths a build needs that the repository does not track: `copy_untracked`
+
+A repository may build from files it fetches rather than tracks: cancho-tools' `token` program is built from
+`deps/cancho-token/src/token.cho`, which `scripts/deps.sh` fetches at a pinned revision and `.gitignore` keeps out of the history
+(cancho-tools docs/token.md section 6). The change worker copies the checkout's tracked files only (section 16), so every copy lacked
+`deps/`, the build tool's source check refused each change as `repo-invalid`, and no change of that repository could run (found on the first
+tick of the second backlog trial, 2026-12-12).
+
+The operator row may name such paths:
+
+    "copy_untracked": ["deps/cancho-token"]
+
+1 to 8 paths, each 1 to 160 bytes of letters, digits and `._/-`, relative, with no empty, hidden or `..` component; anything else is
+`operator-invalid` with the reason `repos: copy_untracked is not ...`. After it copies the tracked files into `<ev>/base` (and `<ev>/fresh`),
+the change worker copies each path from the checkout beside them, at the same place. Each must be, in the checkout:
+
+* a directory, not a link, holding no link (a link could reach outside the checkout);
+* holding no tracked file (the history's files come from the history, never from the working tree).
+
+Anything else is `repo-untracked-missing`, and nothing is built: the step is held, like `repo-pin-mismatch`, and `retry:<id>` frees it once
+the operator has fetched the paths. The worker never fetches: fetching is the operator's, in the tick that runs Forge (cancho-company's
+`tick.sh` runs the repository's `scripts/deps.sh` after `git pull --ff-only`), so the worker's authority is unchanged (no network).
+
+The copied paths are input, never output: the operator keeps them outside the row's `publish_allow` (cancho-tools' allows `contract/**`,
+`tools/**` and `tests/**`), so a patch that touches one is refused as `patch-path-denied`, and a publish, which writes the checkout through
+git, never carries them. Because the copy
+is the checkout's working tree, what the build sees is what the operator fetched: the repository's own pin (cancho-tools' `scripts/deps.sh` checks out
+the `TOKEN_REV` its CI names) is what makes it the right file.

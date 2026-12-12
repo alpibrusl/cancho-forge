@@ -13,14 +13,14 @@ import forge.repo_vcs;
 // change may touch. This module is pure: it reads a parsed operator file (`src` and its tape `tp`) and opens nothing.
 //
 //   "repos": { "<id>": { "kind", "checkout", "compiler_rev", "publish_allow", "max_patch_files", "max_patch_lines",
-//                        "slug"?, "branch"?, "pins"?, "publish_deny"?, "authority"?, "compiler"?, "vcs"?, "script_tests"?, "derive"? } ... }
+//                        "slug"?, "branch"?, "pins"?, "publish_deny"?, "authority"?, "compiler"?, "vcs"?, "script_tests"?, "derive"?, "copy_untracked"? } ... }
 //
 // The slice reads the rows it needs and rejects every other key of the autonomy registry (`gate`, `policy`: docs/autonomy.md section 3)
 // as `operator-invalid`, with the `reason:` that `rows_reason` gives. The values are checked again where they are used (the patch
 // bounds by `patch_check`, the paths by `repo_task`, the pin by the change worker), so a row grants nothing a user of it does not allow.
 
 fn row_keys() -> [] &static [byte] {
-    return " slug branch checkout kind compiler_rev pins publish_allow publish_deny max_patch_files max_patch_lines authority compiler vcs script_tests derive ";
+    return " slug branch checkout kind compiler_rev pins publish_allow publish_deny max_patch_files max_patch_lines authority compiler vcs script_tests derive copy_untracked ";
 }
 
 // The most rows, patterns in a list, and bytes of a pattern.
@@ -504,6 +504,47 @@ fn script_path_ok[&p](path: &p [byte]) -> [] bool {
     return ok;
 }
 
+// A path of `copy_untracked` (docs/company.md section 42): 1 to 160 bytes of letters, digits and `._/-`, relative, not ending in `/`, with
+// no empty, hidden or `..` component.
+pub fn untracked_path_ok[&p](path: &p [byte]) -> [] bool {
+    let n = len(path);
+    if n < 1 || n > 160 || int_of(path[0]) == 47 || int_of(path[0]) == 46 || int_of(path[n - 1]) == 47 {
+        return false;
+    }
+    var i = 0;
+    var ok = true;
+    while i < n {
+        let c = int_of(path[i]);
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45 || c == 46 || c == 47) {
+            ok = false;
+        }
+        if c == 47 && i + 1 < n && (int_of(path[i + 1]) == 47 || int_of(path[i + 1]) == 46) {
+            ok = false;
+        }
+        i = i + 1;
+    }
+    return ok;
+}
+
+// `copy_untracked`: 1 to 8 paths, each `untracked_path_ok`.
+pub fn untracked_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if node < 0 || !json.is_array(tp, node) || json.count(tp, node) < 1 || json.count(tp, node) > 8 {
+        return false;
+    }
+    let n = json.count(tp, node);
+    var k = node + 1;
+    var j = 0;
+    var ok = true;
+    while j < n {
+        if !plain(tp, k) || !untracked_path_ok(json.string_view(src, tp, k)) {
+            ok = false;
+        }
+        k = json.skip(tp, k);
+        j = j + 1;
+    }
+    return ok;
+}
+
 // The directory of the scripts: a plain relative path under `tests/`.
 pub fn script_dir_ok[&p](dir: &p [byte]) -> [] bool {
     return script_path_ok(dir);
@@ -814,6 +855,10 @@ fn row_reason[&s, &t](src: &s [byte], tp: &t [int], row: int) -> [] &static [byt
     let derive = json.get(src, tp, row, "derive");
     if derive >= 0 && !derive_ok(src, tp, derive) {
         return "repos: derive is not {when: 1 to 16 relative patterns, command: 1 to 512 printable bytes with no quote and no backslash, writes: 1 to 16 relative patterns}";
+    }
+    let untracked = json.get(src, tp, row, "copy_untracked");
+    if untracked >= 0 && !untracked_ok(src, tp, untracked) {
+        return "repos: copy_untracked is not 1 to 8 relative paths of letters, digits and ._/- with no .. and no hidden component";
     }
     let authority = json.get(src, tp, row, "authority");
     let compiler = json.get(src, tp, row, "compiler");
