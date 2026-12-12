@@ -9,6 +9,9 @@ rid=$(printf '%s' "$req" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
 tid=$(printf '%s' "$req" | sed -n 's/.*"task":{"id":"\([^"]*\)".*/\1/p')
 printf '%s\n' "$req" >> "$dir/../requests.log"
 read -r _ mode _ < "$dir/brief.txt"
+# a derived change's brief is the framed request: a line `review-mode: <mode>` in it says the mode instead
+m=$(sed -n 's/^review-mode: //p' "$dir/brief.txt" | head -1)
+[ -z "$m" ] || mode=$m
 fail() { printf '{"contract":"forge-worker/1","request_id":"%s","state":"failed","task_id":"%s","summary":"the review failed","evidence":[],"error":{"code":"%s","message":"the review failed","retryable":false}}\n' "$rid" "$tid" "$1"; exit 0; }
 printf '{"in":1000,"out":200,"cache_write":0,"cache_read":0}\n' > "$dir/usage.jsonl"
 case "$mode" in

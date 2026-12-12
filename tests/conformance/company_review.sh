@@ -157,4 +157,31 @@ run "$w/co9" "$w/op9c.json"
 check "derived: with derive.writes the review runs and is accepted, and says one file was left out" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: rv' '$w/out' && grep -qx 'review: derived files left out: 1' '$w/out'"
 check "derived: the worker was given the src/a.cho section only" cmp -s "$w/src-only.patch" "$w/co9/steps/rv/ev/change.patch"
 
+# ---- a change abandoned after its steps ran (docs/company.md section 43): its steps are still derived, so the records of them read (the live
+# journal of 2026-12-12 became unreadable, event-malformed at a reviewed record, when chg-0012 was abandoned), and a held step of it counts as passed
+mkrepo ck10; operator op10 "$w/ck10"; mkco co10 approve
+co10="$w/co10"; mkdir -p "$co10/changes"
+sed 's/,"steps":\[/,"flows":{"bug":[{"id":"fix","role":"builder","task_type":"repo.change","needs":[],"input":"unused","check":"audit_change.sh"},{"id":"review","role":"reviewer","task_type":"repo.review","needs":["fix"],"input":"reviewer instruction"}]},"steps":[/' "$co10/company.json" > "$co10/company.json.new" && mv "$co10/company.json.new" "$co10/company.json"
+run "$co10" "$w/op10.json"
+printf 'review-mode: concerns\n' > "$w/req10a.txt"; printf 'no mode: the review is held\n' > "$w/req10b.txt"
+"$F" company change add "$co10" repo=diff kind=bug justification=defect "title=reviewed" "file=$w/req10a.txt" > /dev/null 2>&1
+run "$co10" "$w/op10.json"
+check "abandoned after: the first change's fix and review are accepted (a reviewed record)" sh -c "grep -qx 'accepted: chg-0001.review' '$w/out' && grep -q 'company.step.reviewed\",\"task\":\"chg-0001.review' '$co10/company.journal'"
+"$F" company change add "$co10" repo=diff kind=bug justification=defect "title=held" "file=$w/req10b.txt" > /dev/null 2>&1
+run "$co10" "$w/op10.json"
+check "abandoned after: the second change's review is held, exit 14" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'step: chg-0002.review' '$w/out'"
+"$F" company decide "$co10" abandon:chg-0001 approved "done by hand" > /dev/null 2>&1
+"$F" company status "$co10" > "$w/st10" 2>&1; echo $? > "$w/rc"
+check "abandoned after: the journal still reads (status exit 0) and the first change's steps are still accepted" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'chg-0001.review accepted review=concerns:2' '$w/st10'"
+run "$co10" "$w/op10.json"
+check "abandoned after: the run still stops at the held review of the change not abandoned" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'step: chg-0002.review' '$w/out'"
+"$F" company decide "$co10" abandon:chg-0002 approved "not wanted" > /dev/null 2>&1
+"$F" company status "$co10" > "$w/st10" 2>&1
+check "abandoned after: the held review is passed, the accepted fix stays accepted, both changes count abandoned" sh -c "grep -qx 'chg-0002.review passed' '$w/st10' && grep -qx 'chg-0002.fix accepted' '$w/st10' && '$F' company status '$co10' format=json | grep -q '\"abandoned\":2'"
+reviews=$(grep -c 'admitted\",\"task\":\"chg-0002.review' "$co10/company.journal")
+run "$co10" "$w/op10.json"
+check "abandoned after: the next run is done (exit 0) and does not start the held step again" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '^done: steps accepted' '$w/out' && [ \$(grep -c 'admitted\",\"task\":\"chg-0002.review' '$co10/company.journal') = $reviews ]"
+"$F" company decide "$co10" abandon:chg-0002 approved "again" > "$w/out" 2>&1; echo $? > "$w/rc"
+check "abandoned after: a second abandon is gate-unknown" sh -c "[ \$(cat '$w/rc') = 1 ] && grep -qx 'refusal: gate-unknown' '$w/out'"
+
 [ "$fail" = 0 ]
