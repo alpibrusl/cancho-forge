@@ -1,0 +1,133 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.company_derive;
+import forge.operator_request;
+import forge.request_step;
+
+// Unit tests for src/request_step.cho and src/operator_request.cho (docs/request-step.md sections 3 and 4): the issue read back from a
+// derived step's input, the allowed-paths line, the decline tags, `request.txt`, and the form check of the operator's `request`.
+
+fn test_the_issue_is_read_back_from_the_frame_of_a_derived_step[&h](heap: &!h Heap) -> [heap] int {
+    let file = "https://github.com/o/r/issues/104\nthe issue's title\n\n## What happens\n\nIt fails.\n";
+    let framed = company_derive.framed(heap, "the change's title", file);
+    borrow framed as &fb in {
+        let input = buffer.bytes(fb);
+        let i = request_step.issue_of(input);
+        test.assert(bytes.equal(request_step.url(input, i), "https://github.com/o/r/issues/104"));
+        test.assert(bytes.equal(request_step.title(input, i), "the change's title"));
+        test.assert(bytes.equal(request_step.body(input, i), "## What happens\n\nIt fails.\n"));
+    }
+    buffer.drop(heap, framed);
+    return 0;
+}
+
+fn test_a_change_without_an_issue_url_is_all_body[&h](heap: &!h Heap) -> [heap] int {
+    let framed = company_derive.framed(heap, "t", "first line\nsecond\n");
+    borrow framed as &fb in {
+        let input = buffer.bytes(fb);
+        let i = request_step.issue_of(input);
+        test.assert_eq(len(request_step.url(input, i)), 0);
+        test.assert(bytes.equal(request_step.title(input, i), "t"));
+        test.assert(bytes.equal(request_step.body(input, i), "first line\nsecond\n"));
+    }
+    buffer.drop(heap, framed);
+    let bare = "no frame at all";
+    let j = request_step.issue_of(bare);
+    test.assert(bytes.equal(request_step.title(bare, j), "no frame at all"));
+    test.assert_eq(len(request_step.body(bare, j)), 0);
+    return 0;
+}
+
+fn allowed_of[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 1);
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 {
+            buffer.drop(heap, out);
+            out = request_step.allowed_text(heap, text, tp, json.get(text, tp, 0, "publish_allow"), json.get(text, tp, 0, "publish_deny"));
+        }
+    }
+    unbox_slice(heap, tape);
+    return out;
+}
+
+fn test_the_allowed_paths_line_is_run_shs[&h](heap: &!h Heap) -> [heap] int {
+    let a = allowed_of(heap, "{\"publish_allow\":[\"contract/**\",\"tools/**\",\"tests/**\"],\"publish_deny\":[\"generated/**\"]}");
+    borrow a as &ab in {
+        test.assert(bytes.equal(buffer.bytes(ab), "contract/**, tools/**, tests/** (never generated/**)."));
+    }
+    buffer.drop(heap, a);
+    let b = allowed_of(heap, "{\"publish_allow\":[\"src/**\",\"tests/**\"]}");
+    borrow b as &bb in {
+        test.assert(bytes.equal(buffer.bytes(bb), "src/**, tests/**."));
+    }
+    buffer.drop(heap, b);
+    let c = allowed_of(heap, "{\"publish_allow\":[\"src/**\"],\"publish_deny\":[]}");
+    borrow c as &cb in {
+        test.assert(bytes.equal(buffer.bytes(cb), "src/**."));
+    }
+    buffer.drop(heap, c);
+    return 0;
+}
+
+fn test_each_decline_reason_has_its_tag() -> [] int {
+    test.assert(bytes.equal(request_step.declined_tag("needs-new-file"), "request-declined:needs-new-file"));
+    test.assert(bytes.equal(request_step.declined_tag("outside-paths"), "request-declined:outside-paths"));
+    test.assert(bytes.equal(request_step.declined_tag("needs-compiler-change"), "request-declined:needs-compiler-change"));
+    test.assert(bytes.equal(request_step.declined_tag("too-large"), "request-declined:too-large"));
+    test.assert(bytes.equal(request_step.declined_tag("unclear"), "request-declined:unclear"));
+    test.assert(bytes.equal(request_step.declined_tag("bored"), "request-unparsed"));
+    test.assert(bytes.equal(request_step.rule_invalid(), "request-step-invalid"));
+    test.assert(bytes.equal(request_step.rule_not_granted(), "request-not-granted"));
+    test.assert(bytes.equal(request_step.rule_unavailable(), "request-unavailable"));
+    test.assert(bytes.equal(request_step.rule_cut(), "request-cut"));
+    return 0;
+}
+
+fn test_request_txt_carries_title_kind_and_the_unquoted_body[&h](heap: &!h Heap) -> [heap] int {
+    let reply = "REQUEST\ntitle: Make list exit 2\nkind: bug\n---\nCall `run(a, b)` in `x`.\n";
+    let doc = request_step.request_text(heap, reply);
+    borrow doc as &db in {
+        let text = buffer.bytes(db);
+        test.assert(bytes.equal(text, "title: Make list exit 2\nkind: bug\n\nCall run(a, b) in `x`.\n"));
+        test.assert(bytes.equal(request_step.request_title(text), "Make list exit 2"));
+        test.assert(bytes.equal(request_step.request_body(text), "Call run(a, b) in `x`.\n"));
+    }
+    buffer.drop(heap, doc);
+    return 0;
+}
+
+fn request_ok[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] bool {
+    var ok = false;
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 {
+            ok = len(operator_request.reason(text, tp)) == 0;
+        }
+    }
+    unbox_slice(heap, tape);
+    return ok;
+}
+
+fn test_the_request_grant_is_seven_keys_each_in_its_range[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(request_ok(heap, "{\"workers\":\"/w\"}"));
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"/w/writer\"}}"));
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":32000,\"sheets\":\"/w/writer\"}}"));
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":32001,\"sheets\":\"/w/writer\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":0,\"sheets\":\"/w/writer\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"writer\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"/w/../x\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"k\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"/w/writer\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"bad model\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"/w/writer\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"a/b\",\"max_tokens\":16000,\"sheets\":\"/w/writer\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000}}") == false);
+    test.assert(request_ok(heap, "{\"request\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-5-5\",\"key_file\":\"/k/key\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"/w/writer\",\"mode\":\"advisory\"}}") == false);
+    test.assert(request_ok(heap, "{\"request\":[]}") == false);
+    return 0;
+}

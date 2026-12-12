@@ -1,0 +1,57 @@
+REQUEST
+title: peek: refuse --count-lines with --bytes (args.conflict) instead of ignoring it
+kind: bug
+---
+Refuse `--count-lines` beside `--bytes` with `args.conflict` (exit 2), before any file is read, and say in the help that the flag applies to line mode; this is the slice of cancho-tools issue 93 that is in the tool's code (the docs and schema are outside this change).
+
+Today: in the function `body` of tools/peek/peek.cho, the byte branch never looks at the flag. It checks only the range:
+
+```
+    if cli.has(parsed, table, "bytes") {
+        let (a, b) = range(cli.text(args, parsed, table, "bytes"), false);
+        if a < 0 {
+            e = flag_problem(heap, e, "args.bad-value", "--bytes wants A:B or A:, 0-based, with B at least A", "--bytes 0:4096", "--bytes");
+        }
+    } else {
+```
+
+and `read` calls `read_bytes` and then `put_seen(heap, w, seen, false, false)`, so `total_lines` is always null in bytes mode. `--count-lines` is read only in the line branch (`cli.has(parsed, table, "count-lines")`). The result is that `peek --bytes 0:3 --count-lines notes.txt` answers ok true, exit 0, with the flag silently dropped. The tool's own rule list already includes `args.conflict` ("two flags that exclude each other were both given"), and the catalogue in contract/rules.cho gives it exit 2. The flag's help in `flag_table` reads "read to the end and report total_lines", which does not say it applies only to line mode.
+
+Facts the builder cannot find alone:
+* `flag_problem` (in tools/peek/peek.cho) builds a flag-level error with a given rule, message, hint and flags text, and `body` already uses it for `args.conflict` between `--lines` and `--bytes`.
+* `body` refuses before opening anything: it sets `refused` when `fail.count(er) > 0` and skips `path.operand` and `place.open_operand` when it is set. An error added before that point therefore means nothing is read.
+
+Exactly what to change, all in tools/peek/peek.cho:
+
+1. In `body`, directly after the existing block `if cli.has(parsed, table, "lines") && cli.has(parsed, table, "bytes") { ... }`, add:
+
+```
+    if cli.has(parsed, table, "bytes") && !cli.has(parsed, table, "lines") && cli.has(parsed, table, "count-lines") {
+        e = flag_problem(heap, e, "args.conflict", "--count-lines reports total_lines in line mode, and --bytes is not line mode", "drop --count-lines, or ask for lines with --lines", "--count-lines --bytes");
+    }
+```
+
+2. In `flag_table`, in the `count-lines` entry, change the help text:
+
+Before: `count-lines||bool|none||read to the end and report total_lines;`
+After: `count-lines||bool|none||read to the end and report total_lines, in line mode only: refused with --bytes;`
+
+No other entry changes. The new help contains no `|` or `;`, so the table still parses.
+
+What must not change:
+* Line mode: `--lines` with `--count-lines`, and `--count-lines` alone, produce the same answer as today (`total_lines` set, exit 0).
+* The `args.conflict` between `--lines` and `--bytes`, and every other message and rule in `body`.
+* `read`, `read_bytes`, `read_lines`, `put_seen`, the `flag_table` entries other than `count-lines`, and the `tool()` description.
+* contract/ (including contract/rules.cho and contract/cli.cho), tools/ other than peek, generated/, schemas/, manifests/, tools.toml, and any file under docs/.
+* The edition of tools/peek/peek.cho stays 5.
+
+The test to add: a new file tests/conformance/test_peek_bytes_count_lines.py, imitating the existing tests/conformance/test_peek_count_lines.py. Import the helpers the way the existing tests do (`import harness`, using `harness.run`, `harness.Fixture`, `Result.status`, `Result.doc()`, `Result.first_rule()`), and call `fx.cleanup()` in tearDown. Use a Fixture with `notes.txt` holding the four lines `one`, `two`, `three`, `four`, and run the tool with `cwd` set to the fixture directory.
+
+Two test methods:
+* `test_count_lines_with_bytes_is_refused`: run `peek --root . --bytes 0:3 --count-lines notes.txt`. It must fail before the change. Check that the status is 2, that `first_rule()` is `args.conflict`, that `doc()["ok"]` is false, and that the document has no `"text"` key under `data` (nothing was read).
+* `test_count_lines_still_works_in_line_mode`: run `peek --root . --lines 1:1 --count-lines notes.txt` and check that the status is 0 and that `doc()["data"]["total_lines"]` is 4. Also run `peek --root . --count-lines notes.txt` and check the same value, status 0.
+
+Out of scope, for later changes:
+* docs/reference.md (the `peek` section says `--count-lines` fills in `total_lines` without the line-mode limit) and any other docs; these are outside the allowed paths.
+* Any change to schemas/peek.v1.json: it already says `total_lines` is null in bytes mode, so it needs none.
+* A refusal of `--count-lines` in other tools, if the issue's "flag is accepted and does nothing" pattern appears elsewhere; this change covers peek only.

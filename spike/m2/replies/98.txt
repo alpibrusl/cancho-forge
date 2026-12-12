@@ -1,0 +1,69 @@
+REQUEST
+title: write: a mistyped --parent no longer gets a repair that adds --parents
+kind: bug
+---
+Stop `write` from suggesting `--parents` as a repair for a mistyped flag, and make `introspect` report its role as something other than `none`. This is slice 1 of issue 98 (`alpibrusl/cancho-tools`). The rest of the issue is out of scope.
+
+Today: in `tools/write/write.cho`, the `flag_table` function holds this entry:
+
+```
+parents||bool|none||with --create, first make the directories between the root and the file that do not exist yet;
+```
+
+Its role is `none`. In `contract/cli.cho`, `nearest` offers a repair only for table flags whose role is `none`, so a mistyped `--parent` gets a retry argv containing `--parents`. Running that argv creates directories, which widens what the tool may touch. The `repair` rule in the docs says a repair never widens what the tool may touch. `--create` is not suggested because its role is `guard`, and `--parents` is only meaningful with `--create`, so it should be a `guard` too.
+
+Facts: `nearest` in `contract/cli.cho` considers only entries whose fourth field is `none`. Changing that field to `guard` removes `--parents` from the suggestions without touching `nearest`. The `role` value is reported unchanged by `introspect`.
+
+What to change:
+
+1. In `tools/write/write.cho`, in `flag_table`, change the `parents` entry's role field from `none` to `guard`. The entry becomes:
+
+```
+parents||bool|guard||with --create, first make the directories between the root and the file that do not exist yet;
+```
+
+Every other entry stays as it is. The file's `edition 6;` line stays. Do not change `edition` for this file.
+
+What must not change:
+- The `--parents` flag's name, kind, short form, default, and help text.
+- The behaviour of `--parents` when it is given with `--create`.
+- `nearest`, `cli.parse`, and the `fail` module. The change is in the table only.
+- The other entries of the flag table, including `create` (`guard`) and all paths and roles.
+- `tools/write/parents.cho`.
+
+The test to add: `tests/conformance/test_write_parent_repair.py`, imitating `tests/conformance/test_write_parents.py`. It uses `from harness import Fixture, run`, makes a `Fixture()` in `setUp`, and calls `cleanup()` in `tearDown`. It has two tests:
+
+```python
+from harness import Fixture, run
+import unittest
+
+
+class ParentIsNotARepair(unittest.TestCase):
+    def setUp(self):
+        self.fx = Fixture()
+
+    def tearDown(self):
+        self.fx.cleanup()
+
+    def test_a_mistyped_parent_is_refused_without_a_parents_repair(self):
+        r = run("write", "--root", str(self.fx.root), "--create", "--parent",
+                "--stdin", "drafts/2026/notes.txt", stdin=b"note\n")
+        self.assertEqual(r.status, 2)
+        err = r.doc()["error"]
+        self.assertEqual(err["rule"], "args.unknown-flag")
+        repair = err["repair"]
+        if repair is not None:
+            self.assertNotIn("--parents", repair["argv"])
+        self.assertFalse(self.fx.path("drafts").exists())
+
+    def test_introspect_does_not_describe_parents_as_a_flag_that_changes_nothing(self):
+        flags = run("write", "introspect").doc()["flags"]
+        parents = [f for f in flags if f["name"] == "--parents"][0]
+        self.assertNotEqual(parents["role"], "none")
+```
+
+The first test fails before the change, because the current repair's argv contains `--parents`. The second fails before the change because the role is `none`. Both pass after it.
+
+Out of scope: the other half of the issue, which asks whether a repair may suggest any other flag whose role widens reach. Also out of scope: regenerating the embedded manifest (`dev/manifest`) and the `docs/reference.md` text, which later changes can cover.
+
+DECLINE is not used here: this slice needs no new source file, no file outside the allowed paths, and no compiler feature.

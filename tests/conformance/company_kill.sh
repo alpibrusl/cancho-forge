@@ -38,6 +38,7 @@ $C build src/*.cho --std -o "$w/forge" || { echo "FAIL company kill: forge did n
 for p in workers/*.cho; do
   n=$(basename "$p" .cho)
   [ "$n" = repo_review ] && continue   # needs the vendored provider transport; built and measured by scripts/check_repo_review.sh
+  [ "$n" = repo_request ] && continue  # the same; built and measured by scripts/check_repo_request.sh
   $C build "$p" $libs --std -o "$w/workers/$n" || { echo "FAIL company kill: $n did not build"; exit 1; }
 done
 F="$w/forge"

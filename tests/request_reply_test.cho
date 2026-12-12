@@ -1,0 +1,149 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.company_change;
+import forge.request_reply;
+
+// Unit tests for src/request_reply.cho (docs/request-step.md section 3): what Forge accepts as the request writer's reply. Run with `cancho test`.
+
+fn good() -> [] &static [byte] {
+    return "REQUEST\ntitle: jsonq: name the argument bytes as they are\nkind: bug\n---\nChange `refuse_arg` in `tools/jsonq/jsonq.cho`.\n";
+}
+
+fn test_a_request_is_parsed_into_its_parts() -> [] int {
+    test.assert_eq(request_reply.answer(good()), request_reply.request());
+    test.assert(bytes.equal(request_reply.title(good()), "jsonq: name the argument bytes as they are"));
+    test.assert(bytes.equal(request_reply.kind(good()), "bug"));
+    test.assert(bytes.equal(request_reply.body(good()), "Change `refuse_arg` in `tools/jsonq/jsonq.cho`.\n"));
+    test.assert_eq(len(request_reply.reason(good())), 0);
+    return 0;
+}
+
+fn test_each_kind_is_accepted_and_no_other() -> [] int {
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: feature\n---\nx"), request_reply.request());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: refactor\n---\nx"), request_reply.request());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: chore\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: bug | feature\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind:bug\n---\nx"), request_reply.unparsed());
+    return 0;
+}
+
+fn test_a_request_out_of_shape_is_unparsed() -> [] int {
+    test.assert_eq(request_reply.answer(""), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("Here is the request:\nREQUEST\ntitle: t\nkind: bug\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST \ntitle: t\nkind: bug\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\nkind: bug\ntitle: t\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: bug\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: bug\n---"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: bug\n---\n"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: t\nkind: bug\n---\n  \n\t\n"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("```\nREQUEST\ntitle: t\nkind: bug\n---\nx\n```"), request_reply.unparsed());
+    return 0;
+}
+
+// A reply whose title is `n` bytes of `x`.
+fn titled[&h](heap: &!h Heap, n: int) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, n + 64), "REQUEST\ntitle: ");
+    var i = 0;
+    while i < n {
+        b = buffer.append(heap, b, "x");
+        i = i + 1;
+    }
+    return buffer.append(heap, b, "\nkind: bug\n---\nx");
+}
+
+// docs/request-step.md section 8: the writer is asked for 80 bytes and Forge accepts what intake does, 200, so a title a few bytes over what was
+// asked (M2's #104 and #111: 82 and 84 bytes) is a request, not an unparsed reply.
+fn test_a_title_is_1_to_intakes_200_bytes_with_no_control_byte[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(request_reply.max_title(), company_change.max_title());
+    test.assert(request_reply.asked_title() < request_reply.max_title());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: \nkind: bug\n---\nx"), request_reply.unparsed());
+    let at84 = titled(heap, 84);
+    let at200 = titled(heap, 200);
+    let at201 = titled(heap, 201);
+    borrow at84 as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.request());
+    }
+    borrow at200 as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.request());
+    }
+    borrow at201 as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.unparsed());
+    }
+    buffer.drop(heap, at84);
+    buffer.drop(heap, at200);
+    buffer.drop(heap, at201);
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: a\tb\nkind: bug\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: a\rb\nkind: bug\n---\nx"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("REQUEST\ntitle: café\nkind: bug\n---\nx"), request_reply.request());
+    return 0;
+}
+
+fn test_a_body_over_16_kib_is_unparsed[&h](heap: &!h Heap) -> [heap] int {
+    var ok = buffer.append(heap, buffer.empty(heap, 17000), "REQUEST\ntitle: t\nkind: bug\n---\n");
+    var i = 0;
+    while i < request_reply.max_body() {
+        ok = buffer.append(heap, ok, "x");
+        i = i + 1;
+    }
+    borrow ok as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.request());
+    }
+    ok = buffer.append(heap, ok, "x");
+    borrow ok as &b in {
+        test.assert_eq(request_reply.answer(buffer.bytes(b)), request_reply.unparsed());
+    }
+    buffer.drop(heap, ok);
+    return 0;
+}
+
+fn test_a_decline_has_a_known_reason_and_a_paragraph() -> [] int {
+    let d = "DECLINE needs-new-file\nThe fix needs a new source file under tools/.\n";
+    test.assert_eq(request_reply.answer(d), request_reply.decline());
+    test.assert(bytes.equal(request_reply.reason(d), "needs-new-file"));
+    test.assert(bytes.equal(request_reply.paragraph(d), "The fix needs a new source file under tools/.\n"));
+    test.assert_eq(len(request_reply.title(d)), 0);
+    test.assert_eq(request_reply.answer("DECLINE outside-paths\nwhy"), request_reply.decline());
+    test.assert_eq(request_reply.answer("DECLINE needs-compiler-change\nwhy"), request_reply.decline());
+    test.assert_eq(request_reply.answer("DECLINE too-large\nwhy"), request_reply.decline());
+    test.assert_eq(request_reply.answer("DECLINE unclear\nwhy"), request_reply.decline());
+    return 0;
+}
+
+fn test_a_decline_out_of_shape_is_unparsed() -> [] int {
+    test.assert_eq(request_reply.answer("DECLINE boring\nwhy"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("DECLINE unclear"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("DECLINE unclear\n"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("DECLINE unclear\n \n"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("DECLINE  unclear\nwhy"), request_reply.unparsed());
+    test.assert_eq(request_reply.answer("DECLINE\nunclear"), request_reply.unparsed());
+    test.assert_eq(len(request_reply.reason("DECLINE boring\nwhy")), 0);
+    return 0;
+}
+
+fn unquoted_is[&h](heap: &!h Heap, text: &static [byte], want: &static [byte]) -> [heap] bool {
+    let out = request_reply.unquote(heap, text);
+    var ok = false;
+    borrow out as &b in {
+        ok = bytes.equal(buffer.bytes(b), want);
+    }
+    buffer.drop(heap, out);
+    return ok;
+}
+
+fn test_unquote_drops_the_backticks_of_code_and_keeps_those_of_names[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(unquoted_is(heap, "Change `refuse_arg` in `tools/jsonq/jsonq.cho`.", "Change `refuse_arg` in `tools/jsonq/jsonq.cho`.\n"));
+    test.assert(unquoted_is(heap, "Call `refuse_arg(x)` and `let a = 1;` then `b c`.\n", "Call refuse_arg(x) and let a = 1; then b c.\n"));
+    test.assert(unquoted_is(heap, "one `open and none", "one `open and none\n"));
+    test.assert(unquoted_is(heap, "`a b` then `open", "a b then `open\n"));
+    test.assert(unquoted_is(heap, "", ""));
+    return 0;
+}
+
+fn test_unquote_leaves_a_fenced_block_as_it_is[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(unquoted_is(heap, "x `f(a)`\n```\nlet `f(a)` = 1;\n  ```\n`g(b)`\n", "x f(a)\n```\nlet `f(a)` = 1;\n  ```\ng(b)\n"));
+    return 0;
+}

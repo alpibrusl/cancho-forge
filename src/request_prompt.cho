@@ -1,0 +1,439 @@
+edition 9;
+module forge.request_prompt;
+
+import std.buffer;
+import std.bytes;
+
+// The pure parts of the request writer's prompt (docs/request-step.md section 5): which files an issue names, and the lines of a file the
+// prompt shows when it does not show the whole file. Each is spike/r6/run.sh's shell, R-19's prompt, in cancho; the unit tests pin each
+// against what that shell printed, and docs/request-step.md section 7 (M1) checks the whole prompt against it byte for byte.
+//
+// A list of paths or names is text, one to a line, each line ended by a newline. Every order here is the byte order (`sort` in the C
+// locale), which is the order `run.sh` ran in.
+
+// The end of the line that starts at `from`: its newline, or the length of `text`.
+pub fn line_end[&t](text: &t [byte], from: int) -> [] int {
+    var i = from;
+    while i < len(text) && int_of(text[i]) != 10 {
+        i = i + 1;
+    }
+    return i;
+}
+
+// Where the next line starts after the one that starts at `from`.
+pub fn next_line[&t](text: &t [byte], from: int) -> [] int {
+    let e = line_end(text, from);
+    if e < len(text) {
+        return e + 1;
+    }
+    return e;
+}
+
+// Is the exact line `item` in the list `list`?
+pub fn has_line[&l, &i](list: &l [byte], item: &i [byte]) -> [] bool {
+    var at = 0;
+    var found = false;
+    while at < len(list) && found == false {
+        if bytes.equal(list[at..line_end(list, at)], item) {
+            found = true;
+        }
+        at = next_line(list, at);
+    }
+    return found;
+}
+
+fn is_word_byte(c: int) -> [] bool {
+    return c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95;
+}
+
+fn is_lower_word_byte(c: int) -> [] bool {
+    return c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95;
+}
+
+fn is_space(c: int) -> [] bool {
+    return c == 32 || c == 9 || c == 13 || c == 11 || c == 12;
+}
+
+// Does `text` hold `needle` as a whole word (`grep -wF`): neither byte beside it a letter, a digit or `_`?
+pub fn has_word[&t, &n](text: &t [byte], needle: &n [byte]) -> [] bool {
+    if len(needle) == 0 {
+        return false;
+    }
+    var i = 0;
+    var found = false;
+    while i + len(needle) <= len(text) && found == false {
+        if bytes.equal(text[i..i + len(needle)], needle) {
+            let before = i == 0 || is_word_byte(int_of(text[i - 1])) == false;
+            let after = i + len(needle) == len(text) || is_word_byte(int_of(text[i + len(needle)])) == false;
+            if before && after {
+                found = true;
+            }
+        }
+        i = i + 1;
+    }
+    return found;
+}
+
+// The file name of `path`, after its last `/`.
+pub fn base_name[&p](path: &p [byte]) -> [] &p [byte] {
+    var i = len(path);
+    while i > 0 && int_of(path[i - 1]) != 47 {
+        i = i - 1;
+    }
+    return path[i..len(path)];
+}
+
+// The stem of `path`: its file name without the last `.` and what follows it (`${stem%.*}`).
+pub fn stem_of[&p](path: &p [byte]) -> [] &p [byte] {
+    let name = base_name(path);
+    var i = len(name);
+    var dot = 0 - 1;
+    while i > 0 && dot < 0 {
+        i = i - 1;
+        if int_of(name[i]) == 46 {
+            dot = i;
+        }
+    }
+    if dot < 0 {
+        return name;
+    }
+    return name[0..dot];
+}
+
+// Is `path` of a kind the writer may be shown: `.cho`, `.py`, `.md`, `.toml` or `.json`?
+pub fn shown_kind[&p](path: &p [byte]) -> [] bool {
+    return bytes.ends_with(path, ".cho") || bytes.ends_with(path, ".py") || bytes.ends_with(path, ".md") || bytes.ends_with(path, ".toml") || bytes.ends_with(path, ".json");
+}
+
+// Is `path` under a source directory (`src/`, `tools/`, `contract/`)?
+pub fn under_source[&p](path: &p [byte]) -> [] bool {
+    return bytes.starts_with(path, "src/") || bytes.starts_with(path, "tools/") || bytes.starts_with(path, "contract/");
+}
+
+// Is `path` a source file, always shown whole when the issue names it?
+pub fn is_source[&p](path: &p [byte]) -> [] bool {
+    return under_source(path) && bytes.ends_with(path, ".cho");
+}
+
+// Does the issue name `path`: does its text hold the path, or the path's stem as a word when the stem has 4 or more bytes?
+fn literal[&i, &p](issue: &i [byte], path: &p [byte]) -> [] bool {
+    return bytes.find(issue, path) >= 0;
+}
+
+fn by_name[&i, &p](issue: &i [byte], path: &p [byte]) -> [] bool {
+    let stem = stem_of(path);
+    return len(stem) >= 4 && has_word(issue, stem);
+}
+
+fn in_pass[&i, &p](issue: &i [byte], path: &p [byte], pass: int) -> [] bool {
+    if pass == 1 {
+        return literal(issue, path);
+    }
+    if pass == 2 {
+        return under_source(path);
+    }
+    if pass == 3 {
+        return bytes.starts_with(path, "tests/");
+    }
+    return true;
+}
+
+// The files the issue names, in the order they are shown (`named.txt`): first a path the issue writes out, then source, then tests, then
+// the rest, each in the order of `paths`.
+pub fn named[&h, &i, &p](heap: &!h Heap, issue: &i [byte], paths: &p [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    var pass = 1;
+    while pass <= 4 {
+        var at = 0;
+        while at < len(paths) {
+            let p = paths[at..line_end(paths, at)];
+            var seen = false;
+            borrow out as &ob in {
+                seen = has_line(buffer.bytes(ob), p);
+            }
+            if len(p) > 0 && shown_kind(p) && seen == false && (literal(issue, p) || by_name(issue, p)) && in_pass(issue, p, pass) {
+                out = buffer.append(heap, buffer.append(heap, out, p), "\n");
+            }
+            at = next_line(paths, at);
+        }
+        pass = pass + 1;
+    }
+    return out;
+}
+
+// After optional blanks, does `line` start with one of the words, each followed by a space?
+fn skip_blank[&l](line: &l [byte]) -> [] int {
+    var i = 0;
+    while i < len(line) && is_space(int_of(line[i])) {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn starts_decl[&l](line: &l [byte]) -> [] bool {
+    var rest = line[skip_blank(line)..len(line)];
+    if bytes.starts_with(rest, "pub ") {
+        rest = rest[4..len(rest)];
+    }
+    return bytes.starts_with(rest, "fn ") || bytes.starts_with(rest, "type ") || bytes.starts_with(rest, "enum ") || bytes.starts_with(rest, "struct ") || bytes.starts_with(rest, "const ") || bytes.starts_with(rest, "module ") || bytes.starts_with(rest, "import ");
+}
+
+// `line` without a final `{` and the blanks around it (`sed 's/[[:space:]]*{[[:space:]]*$//'`).
+fn without_brace[&l](line: &l [byte]) -> [] &l [byte] {
+    var e = len(line);
+    while e > 0 && is_space(int_of(line[e - 1])) {
+        e = e - 1;
+    }
+    if e == 0 || int_of(line[e - 1]) != 123 {
+        return line;
+    }
+    e = e - 1;
+    while e > 0 && is_space(int_of(line[e - 1])) {
+        e = e - 1;
+    }
+    return line[0..e];
+}
+
+fn numbered[&h, &l](heap: &!h Heap, out: buffer.Buffer, n: int, line: &l [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.push_nat(heap, out, n), ":"), line), "\n");
+}
+
+// The declarations of a file, as `grep -nE '^[[:space:]]*(pub )?(fn|type|enum|struct|const|module|import) '` with the final brace cut.
+pub fn declarations[&h, &f](heap: &!h Heap, file: &f [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 1024);
+    var at = 0;
+    var n = 1;
+    while at < len(file) {
+        let line = file[at..line_end(file, at)];
+        if starts_decl(line) {
+            out = numbered(heap, out, n, without_brace(line));
+        }
+        at = next_line(file, at);
+        n = n + 1;
+    }
+    return out;
+}
+
+// Is `line` an outline line of a test helper: `def `, `class ` or `self.<name> = ` after blanks?
+fn outline_line[&l](line: &l [byte]) -> [] bool {
+    let rest = line[skip_blank(line)..len(line)];
+    if bytes.starts_with(rest, "def ") || bytes.starts_with(rest, "class ") {
+        return true;
+    }
+    if bytes.starts_with(rest, "self.") == false {
+        return false;
+    }
+    var i = 5;
+    while i < len(rest) && (int_of(rest[i]) >= 97 && int_of(rest[i]) <= 122 || int_of(rest[i]) == 95) {
+        i = i + 1;
+    }
+    return i > 5 && bytes.starts_with(rest[i..len(rest)], " = ");
+}
+
+// The outline of a test helper, as `grep -nE '^[[:space:]]*(def |class )|^[[:space:]]*self\.[a-z_]+ = '`.
+pub fn outline[&h, &f](heap: &!h Heap, file: &f [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 1024);
+    var at = 0;
+    var n = 1;
+    while at < len(file) {
+        let line = file[at..line_end(file, at)];
+        if outline_line(line) {
+            out = numbered(heap, out, n, line);
+        }
+        at = next_line(file, at);
+        n = n + 1;
+    }
+    return out;
+}
+
+// The length of the run of bytes of `[a-z_0-9]` (and `.` when `dots`) at the start of `text`.
+fn word_run[&t](text: &t [byte], dots: bool) -> [] int {
+    var i = 0;
+    while i < len(text) && (is_lower_word_byte(int_of(text[i])) || dots && int_of(text[i]) == 46) {
+        i = i + 1;
+    }
+    return i;
+}
+
+// The module a Python line imports (`^(import|from) [a-z_0-9]+`), or empty.
+pub fn py_module[&l](line: &l [byte]) -> [] &l [byte] {
+    var at = 0 - 1;
+    if bytes.starts_with(line, "import ") {
+        at = 7;
+    } else if bytes.starts_with(line, "from ") {
+        at = 5;
+    }
+    if at < 0 {
+        return line[0..0];
+    }
+    return line[at..at + word_run(line[at..len(line)], false)];
+}
+
+// The module a cancho line imports when it is not of `std` (`^import ([a-z_0-9.]*)( as [a-z_0-9]*)?;`), or empty.
+pub fn cho_module[&l](line: &l [byte]) -> [] &l [byte] {
+    if bytes.starts_with(line, "import ") == false {
+        return line[0..0];
+    }
+    let m = word_run(line[7..len(line)], true);
+    var e = 7 + m;
+    if bytes.starts_with(line[e..len(line)], " as ") {
+        e = e + 4 + word_run(line[e + 4..len(line)], false);
+    }
+    if e >= len(line) || int_of(line[e]) != 59 {
+        return line[0..0];
+    }
+    let name = line[7..7 + m];
+    if bytes.starts_with(name, "std.") {
+        return line[0..0];
+    }
+    return name;
+}
+
+// The `std` module a cancho line imports (`^import std\.[a-z_0-9]+`, the name after `std.`), or empty.
+pub fn std_module[&l](line: &l [byte]) -> [] &l [byte] {
+    if bytes.starts_with(line, "import std.") == false {
+        return line[0..0];
+    }
+    return line[11..11 + word_run(line[11..len(line)], false)];
+}
+
+// How often `file` writes `<stem>.` and a letter or `_` with no `[a-z_0-9]` before it (`grep -oE "(^|[^a-z_0-9])stem\.[a-z_]" | wc -l`).
+pub fn uses[&f, &s](file: &f [byte], stem: &s [byte]) -> [] int {
+    var n = 0;
+    var at = 0;
+    while at < len(file) {
+        let line = file[at..line_end(file, at)];
+        var i = 0;
+        while i + len(stem) + 2 <= len(line) {
+            var hit = false;
+            if i == 0 || is_lower_word_byte(int_of(line[i - 1])) == false {
+                if bytes.equal(line[i..i + len(stem)], stem) && int_of(line[i + len(stem)]) == 46 {
+                    let c = int_of(line[i + len(stem) + 1]);
+                    hit = c >= 97 && c <= 122 || c == 95;
+                }
+            }
+            if hit {
+                n = n + 1;
+                i = i + len(stem) + 2;
+            } else {
+                i = i + 1;
+            }
+        }
+        at = next_line(file, at);
+    }
+    return n;
+}
+
+// The lines of `list` sorted in byte order with no line twice (`sort -u`), each ended by a newline.
+pub fn sorted_unique[&h, &l](heap: &!h Heap, list: &l [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(list) + 1);
+    var last = list[0..0];
+    var have_last = false;
+    var more = true;
+    while more {
+        var best = 0 - 1;
+        var best_end = 0;
+        var at = 0;
+        while at < len(list) {
+            let e = line_end(list, at);
+            let item = list[at..e];
+            let after = have_last == false || bytes.compare(item, last) > 0;
+            if (at < e || e < len(list)) && after && (best < 0 || bytes.compare(item, list[best..best_end]) < 0) {
+                best = at;
+                best_end = e;
+            }
+            at = next_line(list, at);
+        }
+        if best < 0 {
+            more = false;
+        } else {
+            out = buffer.append(heap, buffer.append(heap, out, list[best..best_end]), "\n");
+            last = list[best..best_end];
+            have_last = true;
+        }
+    }
+    return out;
+}
+
+// Is the entry (`u`, `p`) before (`bu`, `bp`) in the order `sort -k1,1nr -k2,2`: more uses first, then the path in byte order?
+fn ranks_before[&p, &q](u: int, p: &p [byte], bu: int, bq: &q [byte]) -> [] bool {
+    return u > bu || u == bu && bytes.compare(p, bq) < 0;
+}
+
+// The entries `<uses>\t<path>` of `list` in the order of `sort -t TAB -k1,1nr -k2,2 | cut -f2 | awk '!seen[$0]++'`: each path once, at its
+// first place, most uses first.
+pub fn ranked_paths[&h, &l](heap: &!h Heap, list: &l [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(list) + 1);
+    var last_u = 0;
+    var last_p = list[0..0];
+    var have_last = false;
+    var more = true;
+    while more {
+        var best = 0 - 1;
+        var best_u = 0;
+        var best_p = list[0..0];
+        var at = 0;
+        while at < len(list) {
+            let line = list[at..line_end(list, at)];
+            let tab = bytes.find(line, "\t");
+            if tab > 0 {
+                let u = number(line[0..tab]);
+                let p = line[tab + 1..len(line)];
+                let after = have_last == false || ranks_before(last_u, last_p, u, p);
+                if after && (best < 0 || ranks_before(u, p, best_u, best_p)) {
+                    best = at;
+                    best_u = u;
+                    best_p = p;
+                }
+            }
+            at = next_line(list, at);
+        }
+        if best < 0 {
+            more = false;
+        } else {
+            var seen = false;
+            borrow out as &ob in {
+                seen = has_line(buffer.bytes(ob), best_p);
+            }
+            if seen == false {
+                out = buffer.append(heap, buffer.append(heap, out, best_p), "\n");
+            }
+            last_u = best_u;
+            last_p = best_p;
+            have_last = true;
+        }
+    }
+    return out;
+}
+
+// The decimal number `text` (digits only; at most 9 of them are read).
+fn number[&t](text: &t [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    while i < len(text) && i < 9 && int_of(text[i]) >= 48 && int_of(text[i]) <= 57 {
+        n = n * 10 + int_of(text[i]) - 48;
+        i = i + 1;
+    }
+    return n;
+}
+
+// Is `path` under `dir` and does it end in `.py` (`grep -E "^$st/.*\.py$"`)?
+pub fn script_of[&p, &d](path: &p [byte], dir: &d [byte]) -> [] bool {
+    return len(path) > len(dir) + 1 && bytes.starts_with(path, dir) && int_of(path[len(dir)]) == 47 && bytes.ends_with(path, ".py");
+}
+
+// Is the file name of `path` exactly `<name><suffix>`?
+fn named_as[&p, &n](path: &p [byte], name: &n [byte], suffix: &static [byte]) -> [] bool {
+    let b = base_name(path);
+    return len(name) > 0 && len(b) == len(name) + len(suffix) && bytes.starts_with(b, name) && bytes.ends_with(b, suffix);
+}
+
+// Is `path` the test helper `<name>.py` under `tests/` (`grep -E "^tests/(.*/)?$h\.py$"`)?
+pub fn helper_of[&p, &n](path: &p [byte], name: &n [byte]) -> [] bool {
+    return bytes.starts_with(path, "tests/") && named_as(path, name, ".py");
+}
+
+// Is `path` a cancho source file of the stem `stem` (`grep -E "^(src|tools|contract)/(.*/)?$stem\.cho$"`)?
+pub fn source_of[&p, &s](path: &p [byte], stem: &s [byte]) -> [] bool {
+    return under_source(path) && named_as(path, stem, ".cho");
+}

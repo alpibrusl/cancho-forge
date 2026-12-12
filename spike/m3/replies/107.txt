@@ -1,0 +1,55 @@
+REQUEST
+title: archive: create writes a 256-byte name that splits 155 + 100 at a /
+kind: bug
+---
+This changes `archive --op create` so that it writes a name of 256 bytes that splits at a `/` into a 155-byte prefix and a 100-byte name, as issue 107 asks (slice 1 of 1: the whole issue).
+
+Today: `archive --op create --as tar` refuses such a name with `archive.name-too-long`. The refusal comes from the length check at the top of `header` in tools/archive/tar.cho:
+
+```
+    if cut == 0 - 2 || len(name) > 255 {
+        return (out, 1);
+    }
+```
+
+The `len(name) > 255` test is what rejects a 256-byte name. The split is already done correctly by `split_point` in the same file, which returns the slash at offset 155 for a 256-byte name whose byte 155 is `/` (prefix 155 bytes, name 100 bytes) and returns -2 when no slash fits both limits. So a 256-byte name that splits cleanly is refused before `split_point` can accept it, and a 257-byte name is refused by `split_point` alone. Names of up to 255 bytes that split the same way already work. The reader `parse` in the same file already reads a prefix plus name of up to 256 bytes, so only the writer is wrong.
+
+Facts: `split_point` returns -1 when the name fits in 100 bytes, the offset of the `/` between prefix and name when a split fits both limits, and -2 otherwise. The check `len(name) > 255` is redundant with it, since a name longer than 256 bytes has no split that fits 155 and 100.
+
+Exactly what to change:
+
+1. File tools/archive/tar.cho, function `header`. Replace
+
+```
+    if cut == 0 - 2 || len(name) > 255 {
+```
+
+with
+
+```
+    if cut == 0 - 2 {
+```
+
+Change nothing else in that file. Keep the `return (out, 1);` that follows it.
+
+2. Add a new file tests/conformance/test_long_name.py, written as tests/conformance/test_archive.py is written: `import harness`, a `unittest.TestCase` subclass, `setUp` making a `harness.Fixture()` and `tearDown` calling its `cleanup()`. Use harness.run("archive", ...) with `cwd` set to the fixture's root, and read the entries with harness.Result's lines() and doc(). The test does the following.
+
+   a. Makes the directories `p` x50 / `q` x50 / `r` x53 (155 bytes) beneath the root, and writes a file named `f` x100 in the last one. The name is 256 bytes. Call the file's path `name256`.
+
+   b. Runs `archive --op create --as tar out.tar name256`. It asserts exit status 0 and that the `end` record has `ok` true and `entries` 1.
+
+   c. Runs `archive --op list out.tar`. It asserts that one `entry` record has `path` equal to `name256` and `size` equal to the file's size.
+
+   d. Opens out.tar with Python's `tarfile` and asserts that `getnames()` contains `name256`.
+
+   e. In a second test, makes a 257-byte name the same way (the `r` directory is x54) and asserts that `archive --op create --as tar out2.tar` exits 8 and that its first error's `rule` is `archive.name-too-long`.
+
+   Before the change, test (b) fails, because create exits 8. Test (e) passes before and after.
+
+3. Nothing else changes. The rule catalogue, `archive.name-too-long`, the edition, the schema and the authority row do not change. The version string need not change.
+
+What must not change: the output bytes of every archive that is written today (the header of a name that fits in 100 bytes is unchanged, and so is the padding of a name that splits); the reader; the rule name and exit code of a name that cannot be split; the 4096-byte path limit in tools/archive/archive.cho; every existing test.
+
+The test to add: tests/conformance/test_long_name.py, imitating tests/conformance/test_archive.py, with the two cases in steps 2a to 2e.
+
+Out of scope: a 256-byte name in the `tgz`, `gz` and `zip` formats (the tar header is shared, so they follow, but this change does not add tests for them); any change to the reader; the GNU long-name (`L`) path, which already works; names longer than 256 bytes, which remain `archive.name-too-long`.

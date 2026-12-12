@@ -1,0 +1,103 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.request_prompt;
+
+// Unit tests for src/request_prompt.cho (docs/request-step.md section 5). Each expected text is what spike/r6/run.sh's command printed for
+// the same input, in the C locale (`grep -nE`, `sed`, `grep -oE | wc -l`, `sort`). Run with `cancho test`.
+
+fn same[&h](heap: &!h Heap, got: buffer.Buffer, want: &static [byte]) -> [heap] bool {
+    var ok = false;
+    borrow got as &b in {
+        ok = bytes.equal(buffer.bytes(b), want);
+    }
+    buffer.drop(heap, got);
+    return ok;
+}
+
+fn test_declarations_are_numbered_and_lose_their_brace[&h](heap: &!h Heap) -> [heap] int {
+    let file = "import std.buffer;\n  pub fn a(x: int) -> [] int {\npub  fn no()\n\tstruct S {  \n// fn comment\nconst K = 1;\nfn b() {} {\ntype T = int;";
+    test.assert(same(heap, request_prompt.declarations(heap, file), "1:import std.buffer;\n2:  pub fn a(x: int) -> [] int\n4:\tstruct S\n6:const K = 1;\n7:fn b() {}\n8:type T = int;\n"));
+    return 0;
+}
+
+fn test_an_outline_keeps_def_class_and_self_assignments[&h](heap: &!h Heap) -> [heap] int {
+    let file = "class A:\n    def f(self):\n        self.x_y = 1\n        self.Z = 2\n  self.a=1\ndef g(): pass\n";
+    test.assert(same(heap, request_prompt.outline(heap, file), "1:class A:\n2:    def f(self):\n3:        self.x_y = 1\n6:def g(): pass\n"));
+    return 0;
+}
+
+fn test_uses_counts_a_module_written_before_a_dot() -> [] int {
+    test.assert_eq(request_prompt.uses("x = io.read(a) + io.Write() + bio.x\nio.a io.b\n(io._z)\n", "io"), 4);
+    test.assert_eq(request_prompt.uses("", "io"), 0);
+    test.assert_eq(request_prompt.uses("io.", "io"), 0);
+    return 0;
+}
+
+fn test_the_stem_is_the_file_name_without_its_last_extension() -> [] int {
+    test.assert(bytes.equal(request_prompt.stem_of("tools/jsonq/jsonq.cho"), "jsonq"));
+    test.assert(bytes.equal(request_prompt.stem_of("a/b.tar.gz"), "b.tar"));
+    test.assert(bytes.equal(request_prompt.stem_of("Makefile"), "Makefile"));
+    test.assert(bytes.equal(request_prompt.base_name("tests/conformance/harness.py"), "harness.py"));
+    return 0;
+}
+
+fn test_a_whole_word_has_no_word_byte_beside_it() -> [] int {
+    test.assert(request_prompt.has_word("the jsonq tool", "jsonq"));
+    test.assert(request_prompt.has_word("jsonq: x", "jsonq"));
+    test.assert(request_prompt.has_word("`jsonq`", "jsonq"));
+    test.assert(request_prompt.has_word("jsonqx jsonq", "jsonq"));
+    test.assert(request_prompt.has_word("jsonq_x", "jsonq") == false);
+    test.assert(request_prompt.has_word("Xjsonq", "jsonq") == false);
+    test.assert(request_prompt.has_word("", "jsonq") == false);
+    return 0;
+}
+
+fn test_named_files_come_literal_then_source_then_tests_then_the_rest[&h](heap: &!h Heap) -> [heap] int {
+    let paths = "README.md\ndocs/peek.md\nschemas/peek.v1.json\ntests/conformance/test_peek.py\ntools/peek/peek.cho\ntools/seek/seek.cho\ntools/peek/notes.txt\n";
+    let issue = "title: peek: the count\n\nSee docs/peek.md and `seek`; peek is wrong.\n";
+    test.assert(same(heap, request_prompt.named(heap, issue, paths), "docs/peek.md\ntools/peek/peek.cho\ntools/seek/seek.cho\n"));
+    return 0;
+}
+
+fn test_imports_are_read_as_run_sh_reads_them() -> [] int {
+    test.assert(bytes.equal(request_prompt.cho_module("import forge.journal_io;"), "forge.journal_io"));
+    test.assert(bytes.equal(request_prompt.cho_module("import contract.output as out; // x"), "contract.output"));
+    test.assert(bytes.equal(request_prompt.cho_module("import std.buffer;"), ""));
+    test.assert(bytes.equal(request_prompt.cho_module("import a.b"), ""));
+    test.assert(bytes.equal(request_prompt.cho_module("  import a.b;"), ""));
+    test.assert(bytes.equal(request_prompt.std_module("import std.json;"), "json"));
+    test.assert(bytes.equal(request_prompt.py_module("from harness import run"), "harness"));
+    test.assert(bytes.equal(request_prompt.py_module("import os.path"), "os"));
+    test.assert(bytes.equal(request_prompt.py_module("from . import x"), ""));
+    return 0;
+}
+
+fn test_sorted_unique_is_byte_order_with_no_repeat[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(same(heap, request_prompt.sorted_unique(heap, "json\nbuffer\nio\njson\nbytes\n_x\nZ\n"), "Z\n_x\nbuffer\nbytes\nio\njson\n"));
+    test.assert(same(heap, request_prompt.sorted_unique(heap, ""), ""));
+    return 0;
+}
+
+fn test_ranked_paths_put_the_most_used_first_and_each_once[&h](heap: &!h Heap) -> [heap] int {
+    let entries = "3\tcontract/b.cho\n12\tcontract/output.cho\n3\tcontract/a.cho\n1\tcontract/output.cho\n0\ttools/z.cho\n";
+    test.assert(same(heap, request_prompt.ranked_paths(heap, entries), "contract/output.cho\ncontract/a.cho\ncontract/b.cho\ntools/z.cho\n"));
+    return 0;
+}
+
+fn test_a_helper_and_a_source_file_are_matched_by_their_whole_name() -> [] int {
+    test.assert(request_prompt.helper_of("tests/conformance/harness.py", "harness"));
+    test.assert(request_prompt.helper_of("tests/harness.py", "harness"));
+    test.assert(request_prompt.helper_of("tests/conformance/xharness.py", "harness") == false);
+    test.assert(request_prompt.helper_of("tools/harness.py", "harness") == false);
+    test.assert(request_prompt.source_of("contract/output.cho", "output"));
+    test.assert(request_prompt.source_of("tools/archive/output.cho", "output"));
+    test.assert(request_prompt.source_of("tests/output.cho", "output") == false);
+    test.assert(request_prompt.source_of("contract/myoutput.cho", "output") == false);
+    test.assert(request_prompt.script_of("tests/conformance/test_a.py", "tests/conformance"));
+    test.assert(request_prompt.script_of("tests/conformance/sub/test_a.py", "tests/conformance"));
+    test.assert(request_prompt.script_of("tests/conformancex/test_a.py", "tests/conformance") == false);
+    return 0;
+}

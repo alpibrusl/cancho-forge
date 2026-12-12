@@ -1,0 +1,44 @@
+REQUEST
+title: write: --parents under a missing --root answers ok and writes nothing
+kind: bug
+---
+Make `write --create --parents` refuse, with io.not-found, when the --root directory is missing and the file is directly inside it, instead of answering ok: true with nothing written. Slice 1 of 1 for cancho-tools issue 96: the one bug named in that issue.
+
+**Today.** In `beneath` in tools/write/write.cho, the failure branch of the directory open has this, which treats the missing root as a dry-run plan even when the run is not a dry run:
+
+```
+            if reason == 2 && making {
+                // A dry run of --create --parents beneath a directory that is not there yet: nothing is made, and the
+                // plan is the file's creation, with the whole content as what is added.
+                let (lines, truncated) = diff.hunks(heap, "", content, cli.nat(args, parsed, table, "max-diff-lines"));
+                return (e, Outcome { changed: false, created: true, planned: true, bytes: len(content), diff_truncated: truncated }, buffer.empty(heap, 1), lines);
+            }
+```
+
+For `write --root drafts --create --parents --stdin notes.txt`, the name has no `/`, so the parents step makes nothing; the open of `drafts` fails with ENOENT (2); this branch returns planned: true and no error, so the answer is ok: true, changed: false, created: true, and the text mode prints "would write". The same command without --parents is refused correctly by the next branch (io.not-found). The directory is not created, so nothing is written. Writing `drafts/notes.txt` does not work either: nothing creates the root, and the root is not one of the directories --parents makes.
+
+**Facts.** The variable `dry` is already declared earlier in `beneath` as `let dry = cli.has(parsed, table, "dry-run");`. The next branch, `if reason == 2 && cli.has(parsed, table, "create")`, already builds the io.not-found error with the hint that names --parents, and needs no change.
+
+**Change.** In tools/write/write.cho, in `beneath`, change only the condition of that first branch so that the plan is returned only for a dry run:
+
+Before:
+```
+            if reason == 2 && making {
+```
+After:
+```
+            if reason == 2 && making && dry {
+```
+
+Nothing else in the file changes. A real (non-dry) run then falls through to the existing io.not-found branch, which refuses with ok: false, exit 3.
+
+**Must not change.**
+- The dry-run plan: with --dry-run, a missing root still answers the planned create (exit 9, "would write" in text mode), as before.
+- The refusal without --parents (io.not-found, exit 3, the hint that names the flag).
+- The meaning of the `write.v1` answer fields and the exit codes.
+- Every other branch of `beneath`, of `body`, and tools/write/parents.cho.
+- No new source file and no edition change.
+
+**Test to add.** A new file tests/conformance/test_write_missing_root.py, imitating the unittest style of tests/conformance/test_write_parents.py (the harness import, a harness.Fixture() whose directory is the working directory, and a tearDown that cleans it up). It starts a fixture with no `drafts` directory, runs the built write tool with `--root drafts --create --parents --stdin notes.txt` and standard input `draft\n`, and checks three things: the status is non-zero; the answer's first error rule is io.not-found and ok is false; and `drafts` does not exist afterwards. A second test runs the same arguments with `--dry-run --format text` and checks that the status is 9 and the output is the plan, with `drafts` still absent. Before the change the first test fails, because the status is 0 and the answer is ok: true.
+
+**Out of scope.** The rest of issue 96 is for later changes: making --parents create the root itself, and changing the io.not-found hint so it does not suggest --parents when --parents was already given.

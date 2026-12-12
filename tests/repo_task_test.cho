@@ -145,6 +145,11 @@ fn test_the_shell_texts_hold_only_paths_and_closed_words[&h](heap: &!h Heap) -> 
         test.assert(bytes.equal(t2[len(t2) - 32..len(t2)], " --attempts 3 --agent-seconds 90"));
     }
     buffer.drop(heap, b2);
+    let b4 = repo_task.build_script(heap, "/t", "/ev", "/c/cancho", "a", "select-bug", "none", "none", 1, 0);
+    borrow b4 as &bb4 in {
+        test.assert(bytes.equal(buffer.bytes(bb4), "exec 2>&1; rm -rf /ev/work; cd /ev || exit 2; exec /t/cancho-build --repo /ev/base --change /ev/change.txt --kind bug --checker /c/cancho --work /ev/work --agent 'a' --provider none --model none --attempts 1 --select-only yes"));
+    }
+    buffer.drop(heap, b4);
     let a = repo_task.apply_script(heap, "/ev");
     borrow a as &ab in {
         test.assert(bytes.equal(buffer.bytes(ab), "exec 2>&1; patch -p1 --dry-run -s -d /ev/fresh -i /ev/change.patch"));
@@ -223,6 +228,22 @@ fn test_a_retry_is_built_as_a_refactor_from_the_first_patch_and_its_patch_is_the
     test.assert(repo_task.is_retry("retry") && !repo_task.is_retry("refactor"));
     test.assert(bytes.equal(repo_task.build_kind("retry"), "refactor"));
     test.assert(bytes.equal(repo_task.build_kind("bug"), "bug"));
+    // the request writer's selection check (docs/request-step.md section 8): `select-<kind>`, built with the kind after the prefix
+    test.assert_eq(flag(repo_task.kind_ok("select-bug")), 1);
+    test.assert_eq(flag(repo_task.kind_ok("select-feature")), 1);
+    test.assert_eq(flag(repo_task.kind_ok("select-refactor")), 1);
+    test.assert_eq(flag(repo_task.kind_ok("select-rename")), 0);
+    test.assert_eq(flag(repo_task.kind_ok("select-")), 0);
+    test.assert(bytes.equal(repo_task.build_kind("select-bug"), "bug"));
+    test.assert(bytes.equal(repo_task.build_kind("select-refactor"), "refactor"));
+    test.assert_eq(flag(repo_task.is_copy("select-bug")), 0);
+    test.assert_eq(flag(repo_task.selected("[CHANGE_SELECTION]\t21\t1\t1\ttext\n[CHANGE_VERDICT]\tselected\n")), 1);
+    test.assert_eq(flag(repo_task.selected("[CHANGE_VERDICT]\tselected\n")), 1);
+    test.assert_eq(flag(repo_task.selected("x [CHANGE_VERDICT]\tselected\n")), 0);
+    test.assert_eq(flag(repo_task.selected("[CHANGE_VERDICT]\tselected-not\n")), 0);
+    test.assert_eq(flag(repo_task.too_large("[CHANGE_ERROR]\tbundle-too-large\t-\tsrc/ and tests/ are too big\n")), 1);
+    test.assert_eq(flag(repo_task.too_large("run\n[CHANGE_ERROR]\tbundle-too-large\t-\tx\n")), 1);
+    test.assert_eq(flag(repo_task.too_large("[CHANGE_ERROR]\tcheckout-unusable\t-\tx\n")), 0);
     test.assert(bytes.equal(repo_task.prior_file(), "prior.patch"));
     let b = repo_task.build_script(heap, "/t", "/ev", "/c/cancho", "a", "retry", "p", "m", 0, 0);
     borrow b as &bb in {

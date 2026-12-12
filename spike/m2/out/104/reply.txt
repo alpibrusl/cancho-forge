@@ -1,0 +1,20 @@
+REQUEST
+title: run: declare io.read-failed (exit 1) in its rules, so introspect and skill list it
+kind: bug
+---
+Make `run` declare the `io.read-failed` rule, with exit 1, in its own rules table, so that `run introspect` and `run skill` list every rule and exit code `run` can answer for `--root`. This is the first slice of cancho-tools issue 104. The other part of the issue, a full audit of every rule `run` can answer, is left for later.
+
+Today: the `rules:` string of the `tool()` literal in `tools/run/run.cho` lists `io.not-found`, `io.not-a-directory` and `io.permission-denied` and no `io.read-failed`. `introspect` builds its `rules` and `exit_codes` from that string (`contract/describe.cho`, `emits`). So when `--root` names a directory the operating system refuses for another reason (a 300-byte name, errno 63 on macOS), `run` answers `io.read-failed` and exits 1, and the table that agents read omits both the rule and exit code 1. `io.read-failed` is already in the shared catalogue (`contract/rules.cho`, exit 1), so the fix is only the declaration. `skill` is generated from the same table and needs no separate edit.
+
+Edit `tools/run/run.cho` only. In the `tool()` literal, append `;io.read-failed` to the end of the `rules:` string. Before, that string ends with `io.permission-denied`. After, it ends with `io.permission-denied;io.read-failed`. Change nothing else in the file. This adds exit code 1 to `exit_codes` automatically, because `emits` finds it from the rule.
+
+Add a new file `tests/conformance/test_run_rules.py`, modelled on the existing `tests/conformance/test_run.py`, using `harness.introspect` and `harness.run` as `tests/conformance/test_agent_first.py` does. Its tests:
+
+1. `introspect` for `run` lists a rule with `rule` "io.read-failed", `exit` 1, and a non-empty `summary`. This test fails before the change.
+2. The `exit_codes` of `run` include code 1. This fails before the change.
+3. The `run skill` output contains the text `io.read-failed`. This fails before the change.
+4. Run `run --root` with a name of 300 "w" bytes, then `--`, then `true`, with `--format` left as the default. Parse the one JSON line on standard output. Its `error.rule`, if it is an `io.` rule, must appear in `introspect`'s rules, and its exit status must equal that rule's `exit`. The test passes on any system that refuses the name, and checks the declaration on any system that does.
+
+Nothing else changes: not the exit codes of other rules, not `contract/rules.cho`, not `schemas/run.v1.json`, not any other tool's table, and the existing tests in `test_agent_first.py` keep passing.
+
+Out of scope: the rest of issue 104. Auditing every other operating-system error that `run` can answer about `--root`, and any change to how `run` opens the root, are later changes.

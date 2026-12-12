@@ -1,0 +1,45 @@
+REQUEST
+title: list: name the root's entries /NAME, not //NAME
+kind: bug
+---
+1. This fixes issue 106 (`list /` names every entry with two leading slashes) in one slice: the join in `joined` in `tools/list/list.cho`.
+
+2. Today: in `tools/list/list.cho`, `joined` builds an entry's shown path. For the operand `/`, `path.operand` answers the normalised `/` with shown offset 0, so the prefix is `/`. `joined` then appends the separator unconditionally:
+
+```
+    var b = buffer.empty(heap, len(prefix) + len(name) + 2);
+    if !bytes.equal(prefix, ".") {
+        b = buffer.append(heap, b, prefix);
+        b = buffer.push(heap, b, byte_of('/'));
+    }
+    return buffer.append(heap, b, name);
+```
+
+With prefix `/` this gives `//NAME` at every depth, in NDJSON and in `--format text`. Normalised operands never end in `/` except the root, so the bug is only in the root case.
+
+3. Facts: `path.operand` in `contract/path.cho` already returns `/` for the root operand (`normalise` keeps a lone leading slash). `report` uses the same `shown` for both formats, so one fix covers both.
+
+4. Change `joined` in `tools/list/list.cho` so the separator is written only when the prefix does not already end in `/`:
+
+```
+    var b = buffer.empty(heap, len(prefix) + len(name) + 2);
+    if !bytes.equal(prefix, ".") {
+        b = buffer.append(heap, b, prefix);
+        if !(len(prefix) > 0 && int_of(prefix[len(prefix) - 1]) == '/') {
+            b = buffer.push(heap, b, byte_of('/'));
+        }
+    }
+    return buffer.append(heap, b, name);
+```
+
+No other file changes. Do not add a source file.
+
+5. Must not change: the output for every other operand (`list t/` still gives `t/a`, `play/t/` still gives `play/t/a`); the `.` case; the NDJSON record shape; the `--format text` directory slash; sorting, `--depth`, `--max-entries`, `--skip` and `next`; `contract/path.cho`; the flag table; the exit codes.
+
+6. Test: `tests/conformance/test_list_root.py`, imitating the existing `tests/conformance/test_operands.py` (it runs `build/list` through `harness.run`, which needs no new helper). It has two tests:
+- `test_root_entries_have_one_leading_slash`: runs `harness.run("list", "--format", "text", "--max-entries", "3", "/")`; asserts it exits 0 and at least one line is printed; asserts no stdout line starts with `//`, and every line starts with `/`.
+- `test_root_entries_have_one_leading_slash_ndjson`: runs `harness.run("list", "--max-entries", "3", "/")`; parses each `"type":"entry"` record and asserts its `path` starts with `/` and not `//`.
+
+Both fail on the current build (they see `//NAME`) and pass after the change.
+
+7. Out of scope: nothing else in the issue. The `--root /` spelling and the `.localized` checks beyond the root's own entries are not changed here.

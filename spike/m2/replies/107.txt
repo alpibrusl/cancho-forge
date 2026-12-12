@@ -1,0 +1,40 @@
+REQUEST
+title: archive: create refuses a 256-byte name that fits a ustar header
+kind: bug
+---
+Make `archive --op create` accept a 256-byte name that splits at a `/` into a 155-byte prefix and a 100-byte name (issue 107, the whole of it; one slice, the create-side length check).
+
+Today: in `tools/archive/tar.cho`, the function `header` refuses any name longer than 255 bytes before it even looks at where the name splits:
+
+```
+    let cut = split_point(name);
+    if cut == 0 - 2 || len(name) > 255 {
+        return (out, 1);
+    }
+```
+
+A 256-byte name that splits cleanly has `cut` 155 (the `/` at index 155; the name part is 100 bytes), so `split_point` already returns a valid split. The `len(name) > 255` test is the only thing that refuses it. `header` answers 1, and `archive.cho` reports that as `archive.name-too-long`. The refusal is wrong: a ustar header holds a 155-byte prefix and a 100-byte name, which is 256 bytes with the separating `/`. `split_point` alone already refuses anything that does not fit (it returns -2 when no split leaves at most 155 bytes of prefix and at most 100 of name), so the length test is redundant for correct names and wrong at 256.
+
+1. Edit `tools/archive/tar.cho`, function `header`. Change the one line:
+
+```
+    if cut == 0 - 2 || len(name) > 255 {
+```
+to
+```
+    if cut == 0 - 2 || len(name) > 256 {
+```
+
+Nothing else in the file changes. The 257-byte case stays refused: `split_point` returns -2 for it, since no `/` leaves a name part of at most 100 bytes with a prefix of at most 155.
+
+2. Add a new file `tests/conformance/test_archive_long_name.py`, imitating `tests/conformance/test_archive.py` (same imports, the `harness` helpers, a `Fixture` in setUp and cleanup in tearDown). It is a Python unittest module, so it is a script test. It starts from an empty fixture root and builds the name as three directories and a file: `"p"*50`, `"q"*50`, `"r"*53` joined by `/`, then a 100-byte file name `"f"*100`. The whole relative path is 256 bytes, with the `/` at index 155. It makes the directories under the fixture root, writes a small file at that path, and then checks:
+   - `archive --op create --as tar --root <root> out.tar <path>` exits 0, with `ok` true and no error record.
+   - `archive --op list out.tar` lists one entry whose path is the full 256-byte name, with kind `file`.
+   - Python's `tarfile` opens `out.tar` and its `getnames()` contains the full name.
+   - A second case: the same construction with a 101-byte file name (257 bytes in all) is refused with `archive.name-too-long` and exit 8, and nothing is written at `out.tar`.
+
+The first case fails before the change (exit 8 with `archive.name-too-long`) and passes after it. The second passes both before and after, and holds the limit in place.
+
+What must not change: the 155-byte prefix limit and the 100-byte name limit in `split_point`; the refusal of 257 bytes and of any name that cannot be split; the `archive.name-too-long` rule and its exit code; the bytes written for every name of 255 bytes or less; the `--op list` and `--op extract` output; the version of the tool.
+
+Out of scope: nothing else in the issue. Extract and list already read these entries, and no other change is needed for the issue's done conditions beyond this length check and the test that holds it.

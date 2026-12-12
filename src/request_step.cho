@@ -1,0 +1,234 @@
+edition 9;
+module forge.request_step;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.company_derive;
+import forge.company_manifest;
+import forge.operator_request;
+import forge.request_reply;
+
+// A `repo.request` step (docs/request-step.md section 3): the writer's step that turns a change's issue into the request its `repo.change`
+// step builds. This module is pure: what is decided before the step runs, how its input is read, how its endings are named. The runner is
+// `company_request_step`.
+
+pub fn rule_invalid() -> [] &static [byte] {
+    return "request-step-invalid";
+}
+
+pub fn rule_not_granted() -> [] &static [byte] {
+    return "request-not-granted";
+}
+
+pub fn rule_unavailable() -> [] &static [byte] {
+    return "request-unavailable";
+}
+
+pub fn rule_cut() -> [] &static [byte] {
+    return "request-cut";
+}
+
+pub fn rule_unparsed() -> [] &static [byte] {
+    return "request-unparsed";
+}
+
+// A request the build tool's selection check refused as too large to show, after the one narrower try (docs/request-step.md section 8).
+pub fn rule_unfit() -> [] &static [byte] {
+    return "request-unfit";
+}
+
+// The selection check itself failed: the change worker could not copy the checkout or the build tool refused for another reason.
+pub fn rule_check_failed() -> [] &static [byte] {
+    return "request-check-failed";
+}
+
+// The kind of the selection check of step `k`'s request (docs/request-step.md section 8): the `--kind` the `repo.change` step that needs it
+// will be built with (`company_runner.change_run`: the step's change kind, `feature` when it has none), as the change worker's
+// `select-<kind>`. The first such step decides; `preflight` has found one.
+pub fn check_kind[&m](hm: &m company_manifest.Manifest, k: int) -> [] &static [byte] {
+    let id = company_manifest.step_id(hm, company_manifest.step_at(hm, k));
+    var i = 0;
+    while i < company_manifest.step_count(hm) {
+        let s = company_manifest.step_at(hm, i);
+        if company_manifest.is_repo_change(s) {
+            var j = 0;
+            while j < company_manifest.step_needs_count(hm, s) {
+                if bytes.equal(company_manifest.step_need(hm, s, j), id) {
+                    let kind = company_manifest.step_change_kind(hm, s);
+                    if bytes.equal(kind, "bug") {
+                        return "select-bug";
+                    }
+                    if bytes.equal(kind, "refactor") {
+                        return "select-refactor";
+                    }
+                    return "select-feature";
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return "select-feature";
+}
+
+// The hold of a `DECLINE <reason>` reply: `request-declined:<reason>`, one of the five reasons of the writer's instruction; `request-unparsed`
+// for any other word (the parser accepts only the five, so this is not reached by a reply it accepted).
+pub fn declined_tag[&r](reason: &r [byte]) -> [] &static [byte] {
+    if bytes.equal(reason, "needs-new-file") {
+        return "request-declined:needs-new-file";
+    }
+    if bytes.equal(reason, "outside-paths") {
+        return "request-declined:outside-paths";
+    }
+    if bytes.equal(reason, "needs-compiler-change") {
+        return "request-declined:needs-compiler-change";
+    }
+    if bytes.equal(reason, "too-large") {
+        return "request-declined:too-large";
+    }
+    if bytes.equal(reason, "unclear") {
+        return "request-declined:unclear";
+    }
+    return rule_unparsed();
+}
+
+// Can step `k` run? 0 when it can; 1 when no `repo.change` step needs it (`request-step-invalid`); 2 when the operator file (`op`, its tape
+// `tp`) has no `request` of the shape (`request-not-granted`).
+pub fn preflight[&m, &s, &t](hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], k: int) -> [] int {
+    let id = company_manifest.step_id(hm, company_manifest.step_at(hm, k));
+    var needed = false;
+    var i = 0;
+    while i < company_manifest.step_count(hm) {
+        let s = company_manifest.step_at(hm, i);
+        if company_manifest.is_repo_change(s) {
+            var j = 0;
+            while j < company_manifest.step_needs_count(hm, s) {
+                if bytes.equal(company_manifest.step_need(hm, s, j), id) {
+                    needed = true;
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if needed == false {
+        return 1;
+    }
+    if operator_request.granted(op, tp) == false {
+        return 2;
+    }
+    return 0;
+}
+
+// The issue in a derived step's input (`company_derive.framed`: the preamble, the change's title, a blank line, the change's text). The
+// change's text is what intake wrote: the issue's URL, its title, a blank line, its body. Answers the URL ("" when the first line is not
+// one), the title (the change's), and the body (all of the change's text when it has no URL line).
+pub struct Issue {
+    url_at: int,
+    url_end: int,
+    title_at: int,
+    title_end: int,
+    body_at: int,
+}
+
+fn line_end[&t](text: &t [byte], from: int) -> [] int {
+    var i = from;
+    while i < len(text) && int_of(text[i]) != 10 {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn after_line[&t](text: &t [byte], from: int) -> [] int {
+    let e = line_end(text, from);
+    if e < len(text) {
+        return e + 1;
+    }
+    return e;
+}
+
+pub fn issue_of[&t](input: &t [byte]) -> [] Issue {
+    var at = 0;
+    if bytes.starts_with(input, company_derive.preamble_text()) {
+        at = len(company_derive.preamble_text());
+    }
+    let title_at = at;
+    let title_end = line_end(input, at);
+    // the title, then a blank line
+    at = after_line(input, after_line(input, title_at));
+    let first = input[at..line_end(input, at)];
+    if bytes.starts_with(first, "https://") && bytes.find(first, " ") < 0 {
+        let url_at = at;
+        let url_end = line_end(input, at);
+        // the URL line, the issue's title, a blank line
+        let body_at = after_line(input, after_line(input, after_line(input, at)));
+        return Issue { url_at: url_at, url_end: url_end, title_at: title_at, title_end: title_end, body_at: body_at };
+    }
+    return Issue { url_at: at, url_end: at, title_at: title_at, title_end: title_end, body_at: at };
+}
+
+pub fn url[&t](input: &t [byte], i: Issue) -> [] &t [byte] {
+    return input[i.url_at..i.url_end];
+}
+
+pub fn title[&t](input: &t [byte], i: Issue) -> [] &t [byte] {
+    return input[i.title_at..i.title_end];
+}
+
+pub fn body[&t](input: &t [byte], i: Issue) -> [] &t [byte] {
+    return input[i.body_at..len(input)];
+}
+
+// The allowed-paths line of the rules sheet, from the row's `publish_allow` and `publish_deny`: `a/**, b/** (never c/**).`
+pub fn allowed_text[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], allow: int, deny: int) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 128);
+    var k = 0;
+    while allow >= 0 && json.is_array(tp, allow) && k < json.count(tp, allow) {
+        if k > 0 {
+            out = buffer.append(heap, out, ", ");
+        }
+        out = buffer.append(heap, out, json.string_view(src, tp, json.at(tp, allow, k)));
+        k = k + 1;
+    }
+    if deny >= 0 && json.is_array(tp, deny) && json.count(tp, deny) > 0 {
+        out = buffer.append(heap, out, " (never ");
+        var d = 0;
+        while d < json.count(tp, deny) {
+            if d > 0 {
+                out = buffer.append(heap, out, ", ");
+            }
+            out = buffer.append(heap, out, json.string_view(src, tp, json.at(tp, deny, d)));
+            d = d + 1;
+        }
+        out = buffer.append(heap, out, ")");
+    }
+    return buffer.append(heap, out, ".");
+}
+
+// `request.txt`, the artifact the `repo.change` step reads: `title: <title>`, `kind: <kind>`, a blank line, the body after the unquote rule
+// (docs/request-step.md section 3). `reply` is a reply `request_reply.answer` read as a `REQUEST`.
+pub fn request_text[&h, &r](heap: &!h Heap, reply: &r [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(reply) + 64), "title: "), request_reply.title(reply));
+    out = buffer.append(heap, buffer.append(heap, buffer.append(heap, out, "\nkind: "), request_reply.kind(reply)), "\n\n");
+    let shown = request_reply.unquote(heap, request_reply.body(reply));
+    borrow shown as &sb in {
+        out = buffer.append(heap, out, buffer.bytes(sb));
+    }
+    buffer.drop(heap, shown);
+    return out;
+}
+
+// The parts of `request.txt` the `repo.change` step frames: its title and its body (after the blank line).
+pub fn request_title[&t](text: &t [byte]) -> [] &t [byte] {
+    let e = line_end(text, 0);
+    if bytes.starts_with(text, "title: ") {
+        return text[7..e];
+    }
+    return text[0..0];
+}
+
+pub fn request_body[&t](text: &t [byte]) -> [] &t [byte] {
+    let at = after_line(text, after_line(text, after_line(text, 0)));
+    return text[at..len(text)];
+}

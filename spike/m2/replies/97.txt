@@ -1,0 +1,50 @@
+REQUEST
+title: replace: a retry whose --new contains --old is recognised as applied
+kind: bug
+---
+Fixes cancho-tools issue 97 (the first and only slice): when `--new` contains `--old`, a second run of the same `replace` call finds `--old` inside the text already written and replaces it again. This change makes that retry answer `changed: false`, exit 0, and leave the file alone. Nothing else in the issue is in this change.
+
+Today: in the function `apply` of tools/replace/replace.cho, the already-applied test is
+
+```
+if found == 0 && expect > 0 && atomic.occurrences(have, new) == expect && !bytes.equal(old, new) {
+```
+
+It requires `found == 0`, that is, no `--old` left in the file. When `--new` extends `--old` (`v1` to `v1.1`), the applied text still holds `--old` inside `--new`, so `found` is 1 and the test fails. The run falls through to the replacement, and each retry adds one more copy: `version = v1` becomes `v1.1`, then `v1.1.1`. The tool reports `replaced 1` and exit 0.
+
+Facts the builder cannot find alone: `atomic.replaced(heap, text, old, new)` replaces every non-overlapping occurrence of `old` in `text` with `new`. With an empty `old` it copies `text` unchanged. `atomic.occurrences(text, needle)` answers 0 for an empty needle. Both are in contract/atomic.cho, which this change does not edit.
+
+Change only tools/replace/replace.cho, in `apply`.
+
+1. Directly after the line `let found = atomic.occurrences(have, old);`, add the count of `--old` that stays once every `--new` occurrence is removed. Insert:
+
+```
+let stripped = atomic.replaced(heap, have, new, "");
+var old_left = 0;
+borrow stripped as &s in {
+    old_left = atomic.occurrences(buffer.bytes(s), old);
+}
+buffer.drop(heap, stripped);
+```
+
+2. Replace the already-applied condition. Before:
+
+```
+if found == 0 && expect > 0 && atomic.occurrences(have, new) == expect && !bytes.equal(old, new) {
+```
+
+After:
+
+```
+if expect > 0 && atomic.occurrences(have, new) == expect && !bytes.equal(old, new) && (found == 0 || old_left == 0) {
+```
+
+The reasoning: the file counts as already applied when `--new` occurs exactly `--expect` times and no `--old` remains outside those occurrences. With `found == 0` the old behaviour is kept exactly. With `found > 0`, a file whose only `--old` text sits inside `--new` is applied, and a file with a free-standing `--old` is still replaced or refused as before.
+
+The rest of `apply` is unchanged, including the hash check after this branch, the count-mismatch branch, the replacement, the diff, and the dry-run branch. Do not change the flag table, the `tool()` description, or any file under contract/ or tools/ other than tools/replace/replace.cho.
+
+What must not change: the flag table and its help text; the `precondition.count-mismatch` and `precondition.hash-mismatch` rules and their details; the answer's fields (path, changed, replacements, bytes, before_sha256, after_sha256, diff, diff_truncated); the exit codes; the text-mode lines; the lock and the atomic write; every existing file under tests/.
+
+The test: a new file tests/conformance/test_replace_extends.py. It imitates tests/conformance/test_replace_unchanged.py (use its imports, its harness.Fixture setup and tearDown, and its way of calling the built tool through harness.run with cwd set to the fixture's directory). It starts from a fixture file release.txt holding `version = v1` on its first line and `name = demo` on its second. It runs `replace --root . --old v1 --new v1.1 --format json release.txt` twice and checks three things: the first answer has `changed` true and exit 0; the second answer has `changed` false, exit 0, and `replacements` 0 in its data; and the file's bytes after the second run equal `version = v1.1` followed by the same second line. Before this change the second run rewrites the file to `v1.1.1`, so the test fails on the file check and the `changed` check.
+
+Out of scope, for later changes: the `--if-sha256` ordering noted in the header; any change to the replacement itself when `--new` contains `--old` (it still replaces every occurrence of `--old`, once, on the first run); the README and docs/ wording of "idempotent"; the other tools.

@@ -1,0 +1,55 @@
+REQUEST
+title: archive: describe its concurrency as a writer, not read-only
+kind: bug
+---
+Make `introspect` and `skill` describe `archive`'s concurrency as a writer's, and keep the readers' and the locked writers' wording, from issue 108 (first slice: the concurrency line in both outputs).
+
+Today: in `introspect` and `skill` in contract/describe.cho, the concurrency line is chosen by two tests, and anything that is neither "irreversible-consequential" nor has the "atomic" guarantee falls to the read-only text. `archive` declares reversibility "irreversible-bounded" and guarantees "deterministic;dry_run", so it gets "read-only: it never writes, so any number may run at once". That is false: `archive` writes files, and a race between two runs gives `conflict.exists` or `conflict.locked`. `archive` does not claim "atomic" (docs/archive.md §6), so it must not take the locked branch; the fix is a third branch keyed on reversibility, which only writers of this class have.
+
+Edits, all in contract/describe.cho.
+
+In `introspect`, replace the final else of the concurrency choice:
+
+```
+    } else {
+        w = json.put_string(heap, w, "read-only: it never writes, so any number may run at once");
+    }
+```
+
+with:
+
+```
+    } else if bytes.equal(tool.reversibility, "irreversible-bounded") {
+        w = json.put_string(heap, w, "writer: each file is placed atomically and never over an existing one; of writers racing for one name, one wins and the others are refused with conflict.exists or conflict.locked");
+    } else {
+        w = json.put_string(heap, w, "read-only: it never writes, so any number may run at once");
+    }
+```
+
+In `skill`, replace the final else of the concurrency choice:
+
+```
+    } else {
+        b = md(heap, b, "- **concurrency**: read-only; it never writes.\n");
+    }
+```
+
+with:
+
+```
+    } else if bytes.equal(tool.reversibility, "irreversible-bounded") {
+        b = md(heap, b, "- **concurrency**: writer; each file is placed atomically and never over an existing one, so a race gives conflict.exists or conflict.locked.\n");
+    } else {
+        b = md(heap, b, "- **concurrency**: read-only; it never writes.\n");
+    }
+```
+
+Nothing else in contract/describe.cho changes. The branch order stays: "irreversible-consequential" first, then "atomic" (so `write`, `replace` and `move`, which are locked, keep their text), then the new writer branch, then read-only.
+
+What must not change: the guarantee keys and their values; the reversibility strings in every tool; the "irreversible-consequential" and "atomic" branches and their wording; the read-only text for seek, peek, hash, list, jsonq and tally (all reversibility "reversible-cheap", so they never reach the new branch); the locked text for write, replace and move; tools.toml; every manifest and schema; the `archive` guarantees list (it still does not claim "atomic").
+
+The test to add: tests/conformance/test_archive_concurrency.py, imitating tests/conformance/test_archive.py. It imports harness and runs the built tools through harness.run. It starts `archive introspect` and reads `doc()`, and checks that `guarantees.concurrency` for archive does not contain "read-only" or "never writes" and does start with "writer". It starts `archive skill` and checks that its output has no line containing "read-only; it never writes" and does have a concurrency line starting "- **concurrency**: writer". It also checks, as a control, that `seek introspect` still says "read-only" and that `write introspect` still says "locked". The control assertions pass before the change; the archive assertions fail before it.
+
+Out of scope: the documentation in docs/reference.md and docs/archive.md (outside the allowed paths, and the issue's wording for them); whether archive should claim the "atomic" guarantee (a design question in docs/archive.md §6, left unchanged here); any other item of issue 108.
+
+DECLINE is not used; the change is one edit in one file plus one test.

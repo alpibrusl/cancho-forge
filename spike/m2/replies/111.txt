@@ -1,0 +1,63 @@
+REQUEST
+title: archive: a GNU header (magic `ustar  \0`) is read with a prefix from its atime field
+kind: bug
+---
+Fix the tar reader so a header is read as a ustar header, with a prefix at offset 345, only when its magic is `ustar\0` and its version is `00`, so that GNU `-G` archives list and extract under their `name` field (issue 111, the whole of it).
+
+Today: in `tools/archive/tar.cho`, `parse` decides whether a header has a ustar prefix by checking only the first five bytes of the magic:
+
+```
+let has_prefix = bytes.equal(data[at + 257..at + 262], "ustar") && int_of(data[at + 345]) != 0;
+```
+
+and `scan_feed` makes the same decision on the header buffer:
+
+```
+let has_prefix = bytes.equal(hdr[257..262], "ustar") && int_of(hdr[345]) != 0;
+```
+
+A GNU header has the magic `ustar  \0` (bytes 262 and 263 are two spaces and a NUL), so the first five bytes match. GNU then puts its access and change times at 345..369, and the reader joins the octal atime in front of the name. That is why `archive --op list` shows `14524770400/stock.txt` and `extract` makes a directory called `14524770400`. The bug is in both readers, so `list` (which uses `scan_feed`) and `extract` (which uses `parse`) must change together or they will disagree.
+
+Facts: the header is 512 bytes. Bytes 257..262 hold `ustar`. Byte 262 is the magic's terminator: NUL for POSIX ustar, a space for GNU's old form. Bytes 263..264 are the version, `00` for POSIX ustar. Bytes 345..500 are the prefix for POSIX ustar. Nothing else in `tools/archive/tar.cho` reads the magic.
+
+Change `tools/archive/tar.cho` only.
+
+1. Add this helper beside `octal` (before `is_zero`):
+
+```
+fn posix_ustar[&d](data: &d [byte], at: int) -> [] bool {
+    return bytes.equal(data[at + 257..at + 262], "ustar") && int_of(data[at + 262]) == 0 && int_of(data[at + 263]) == '0' && int_of(data[at + 264]) == '0';
+}
+```
+
+2. In `parse`, replace the `has_prefix` line with:
+
+```
+let has_prefix = posix_ustar(data, at) && int_of(data[at + 345]) != 0;
+```
+
+3. In `scan_feed`'s header step (the function that uses `hdr`), replace its `has_prefix` line with:
+
+```
+let has_prefix = posix_ustar(hdr, 0) && int_of(hdr[345]) != 0;
+```
+
+Nothing else in the file changes. The edition lines stay as they are.
+
+What must not change:
+- The name, size, mode, kind and checksum rules of every header, including the pax and GNU `L` handling.
+- The writer (`header`, `split_point`, `body_of`, `finish`): it still writes `ustar\0` and `00` with a prefix when a name needs one.
+- How `parse` and `scan_feed` agree with each other on every archive they both read.
+- The rule catalogue (`extra` in `tools/archive/archive.cho`), the exit codes, and the output schema.
+- `tools/archive/archive.cho` and every other file.
+
+The test to add is a new file, `tests/conformance/test_archive_gnu_header.py`, a script test in the style of `tests/conformance/test_archive.py` (which it imitates: it uses `harness.Fixture()` for a scratch directory, `harness.run("archive", ...)` with `cwd` set to that directory, `harness.validate` on the records, and `Fixture.cleanup()` in `tearDown`). It contains two tests.
+
+- `test_gnu_header_lists_under_its_name`: write, by hand, one GNU header for `stock.txt` (size 10, the 10-byte body `inventory\n`, then 502 zero bytes, then two zero blocks). The header has mode `0000644`, uid and gid `0000000`, mtime `14531462000`, typeflag `0`, magic `ustar  \0` at 257, atime `1700000000` in 11 octal digits at 345 and ctime at 357, and a checksum computed over the whole header with the checksum field as eight spaces. Run `archive --op list` on it. Its one `entry` record must have `path` equal to `stock.txt`, and the run must exit 0.
+- `test_gnu_header_extracts_under_its_name`: the same archive, with `out` made first in the fixture. Run `archive --op extract --into out`. It must write `out/stock.txt` with the 10 bytes of the body, and no directory named for the atime may appear under `out`.
+
+It also holds the ustar case, so the prefix is not lost. The second test writes a POSIX header with magic `ustar\0` and version `00`, name `a.txt`, prefix `dir` at 345, and the same body. Listing it must give `dir/a.txt`.
+
+Both tests fail before the change, because the listed path is the atime followed by `/stock.txt`. They must pass after it.
+
+Out of scope, for later changes: the GNU sparse and multi-volume formats; the atime and ctime fields themselves (they are still not restored, as `docs/archive.md` §4.3 says); the wording of `docs/archive.md` §4.1, which is not a file this change may edit; and any version bump of the archive tool.

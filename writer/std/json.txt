@@ -1,0 +1,146 @@
+pub fn kind_null() -> [] int {
+pub fn kind_false() -> [] int {
+pub fn kind_true() -> [] int {
+pub fn kind_int() -> [] int {
+pub fn kind_float() -> [] int {
+pub fn kind_string() -> [] int {
+pub fn kind_array() -> [] int {
+pub fn kind_object() -> [] int {
+// How many ints the tape needs for `src`, always enough: a node is at least
+// one byte of the source, so there are never more nodes than bytes.
+pub fn tape_len[&s](src: &s [byte]) -> [] int {
+pub fn error_code(result: int) -> [] int {
+pub fn error_position(result: int) -> [] int {
+// The one-line reason for an error code, for a `400` body or a log.
+pub fn error_message(code: int) -> [] &static [byte] {
+// Parse the document in `src` into `tape`. Answers the number of nodes
+// (node 0 is the root), or a negative error (`error_code`,
+// `error_position`).
+//
+// Strict: RFC 8259 and nothing else -- no comments, no trailing commas, no
+// leading zeros, no `NaN`, no single quotes -- and every string must be
+// valid UTF-8 with no unescaped control character and no lone surrogate. A
+// parser that accepts what it should refuse is the one two services
+// disagree about, and disagreement about what a body *says* is where
+// request-smuggling bugs live.
+pub fn parse[&s, &t](src: &s [byte], tape: &!t [int]) -> [] int {
+// `parse` with the scratch state in the caller's hands, so that parsing costs
+// no `region` (`docs/json.md` §3.1).
+//
+// `parse` makes its two ints of state in a region of its own on every call.
+// Measured on macOS that region is almost all of what a small document costs:
+// about 650 ns a call against 63 to 106 ns with the state passed in, and it
+// is a call into the allocator that gets *slower* with threads (1.7x to 2.6x
+// at 16), where this one scales like the work does. On Linux the region is
+// cheap (283 ns against 255). A caller that parses many small documents --
+// JSON lines, one request body after another -- allocates `st` and `tape`
+// once and calls this per document.
+//
+// `st` is at least two ints: `st[0]` the position and `st[1]` the node
+// count while parsing. Their contents on entry do not matter (they are set
+// first), so one `st` is reused for any number of documents, and nothing of
+// one document is visible to the next. A shorter `st` is a bug in the
+// caller and traps at the first store, as an out-of-range index always does.
+//
+// The answer is exactly `parse`'s, for every `src`: the same node count, or
+// the same negative error, and the same `tape` written. `parse` is left as
+// it was, byte for byte, so that no identity that mentions it moves
+// (`docs/hash-stability.md`); `tests/programs/json_with_diff.cho` runs both
+// on one corpus and compares the answers and the tapes.
+pub fn parse_with[&s, &t, &q](src: &s [byte], tape: &!t [int], st: &!q [int]) -> [] int {
+// The kind of node `i`, or -1 if `i` is not a node.
+pub fn kind[&t](tape: &t [int], i: int) -> [] int {
+pub fn is_null[&t](tape: &t [int], i: int) -> [] bool {
+pub fn is_bool[&t](tape: &t [int], i: int) -> [] bool {
+pub fn is_int[&t](tape: &t [int], i: int) -> [] bool {
+pub fn is_number[&t](tape: &t [int], i: int) -> [] bool {
+pub fn is_string[&t](tape: &t [int], i: int) -> [] bool {
+pub fn is_array[&t](tape: &t [int], i: int) -> [] bool {
+pub fn is_object[&t](tape: &t [int], i: int) -> [] bool {
+// The name of the kind, for an error message.
+pub fn kind_name[&t](tape: &t [int], i: int) -> [] &static [byte] {
+// How many elements an array has, or pairs an object has; 0 for anything else.
+pub fn count[&t](tape: &t [int], i: int) -> [] int {
+// The index of the node after node `i` and everything inside it: the
+// node's own successor for a scalar, past the whole subtree for a
+// container. Walking the children of a container is `j = i + 1`, then
+// `j = skip(tape, j)` once per child.
+pub fn skip[&t](tape: &t [int], i: int) -> [] int {
+// The `n`th element of the array at node `arr`, or -1. Linear in `n`: the
+// tape is a flat list, and reaching element `n` means stepping over the
+// `n` subtrees before it.
+pub fn at[&t](tape: &t [int], arr: int, n: int) -> [] int {
+// Does the string at node `i` hold exactly `text`? Compared as decoded
+// text, so `"café"` equals `"café"`.
+pub fn string_equals[&s, &t, &k](src: &s [byte], tape: &t [int], i: int, text: &k [byte]) -> [] bool {
+// The value for `key` in the object at node `obj`, or -1. The first of any
+// duplicate keys wins -- the document's order, not an arbitrary one.
+pub fn get[&s, &t, &k](src: &s [byte], tape: &t [int], obj: int, key: &k [byte]) -> [] int {
+// `true` for a `true` node; `false` for anything else, including no node.
+pub fn to_bool[&t](tape: &t [int], i: int) -> [] bool {
+// The value of an integer node, saturating at the ends of `int`; for a
+// `float` node, truncated toward zero and saturated the same way; 0 for
+// anything else (including no node). `fits_int` says whether it was exact.
+pub fn to_int[&s, &t](src: &s [byte], tape: &t [int], i: int) -> [] int {
+// Is the node an integer that `to_int` returns exactly: a `3`, not a
+// `3.0`, not `1e3`, and not wider than 64 bits?
+pub fn fits_int[&s, &t](src: &s [byte], tape: &t [int], i: int) -> [] bool {
+// The value of a number node as a `float`, correctly rounded: the nearest
+// float to the decimal text, a tie going to the even one, exactly as
+// `strtod` and every conforming parser answers. 0.0 for anything but a
+// number. A number past the float range is +-infinity, and one below it is
+// +-0.0 -- JSON has no such values, but the number it spells does.
+pub fn to_float[&s, &t](src: &s [byte], tape: &t [int], i: int) -> [] float {
+// Does the string at node `i` have no escapes, so that its bytes in the
+// source *are* its value?
+pub fn string_plain[&t](tape: &t [int], i: int) -> [] bool {
+// The bytes of the string at node `i`, as they are written between the
+// quotes. For a string with no escapes (`string_plain`) that is the value,
+// borrowed from the source with no copy; for one with escapes it is the
+// undecoded text, and `string_into` is the way to the value. An empty slice
+// for a node that is not a string.
+pub fn string_view[&s, &t](src: &s [byte], tape: &t [int], i: int) -> [] &s [byte] {
+// How many bytes the string at node `i` is once decoded, or -1 if it is
+// not a string.
+pub fn string_length[&s, &t](src: &s [byte], tape: &t [int], i: int) -> [] int {
+// Decode the string at node `i` into `out`, as UTF-8: the number of bytes
+// written, or -1 if it is not a string or `out` is too short (and then what
+// was written is not meaningful).
+pub fn string_into[&s, &t, &o](src: &s [byte], tape: &t [int], i: int, out: &!o [byte]) -> [] int {
+pub fn writer[&h](heap: &!h Heap, capacity: int) -> [heap] Writer {
+// End the writer and free its buffer; answers how many bytes it held.
+pub fn drop[&h](heap: &!h Heap, w: Writer) -> [heap] int {
+// The document so far, borrowed from the writer.
+pub fn bytes[&w](w: &w Writer) -> [] &w [byte] {
+// Give up the writer and keep its buffer. A document that is not finished --
+// an open container, a key with no value -- is a trap.
+pub fn finish(w: Writer) -> [] buffer.Buffer {
+pub fn begin_object[&h](heap: &!h Heap, w: Writer) -> [heap] Writer {
+pub fn end_object[&h](heap: &!h Heap, w: Writer) -> [heap] Writer {
+pub fn begin_array[&h](heap: &!h Heap, w: Writer) -> [heap] Writer {
+pub fn end_array[&h](heap: &!h Heap, w: Writer) -> [heap] Writer {
+// Splice a document already written elsewhere into this one, as the next value:
+// a schema generated by another library, a cached answer, a stored row.
+//
+//     w = json.put_key(heap, w, "user");
+//     w = json.put_fragment(heap, w, stored);  // {"id":1,"name":"Ada"}
+//
+// Commas and colons are the writer's, as for any value. The fragment itself is
+// **checked**: it is parsed with the strict parser (this module's own) and must
+// be exactly one JSON value -- surrounding whitespace is allowed, a second
+// value, a trailing comma, or nothing is not -- or it traps, for the reason
+// `finish` traps on an open container: a fragment that is not a value is a
+// program writing a bug into its own output, and splicing it would make the
+// whole document invalid from a distance. The check costs one pass over the
+// fragment and a tape the size `tape_len` says, freed before this returns.
+pub fn put_fragment[&h, &f](heap: &!h Heap, w: Writer, fragment: &f [byte]) -> [heap] Writer {
+// An object key. Only inside an object, and only where a key is due.
+pub fn put_key[&h, &k](heap: &!h Heap, w: Writer, name: &k [byte]) -> [heap] Writer {
+pub fn put_null[&h](heap: &!h Heap, w: Writer) -> [heap] Writer {
+pub fn put_bool[&h](heap: &!h Heap, w: Writer, value: bool) -> [heap] Writer {
+pub fn put_int[&h](heap: &!h Heap, w: Writer, n: int) -> [heap] Writer {
+pub fn put_string[&h, &r](heap: &!h Heap, w: Writer, text: &r [byte]) -> [heap] Writer {
+// A number. JSON has no `NaN` or infinity, so a float that is neither
+// finite is written as `null` -- the choice most encoders make, and the one
+// that keeps the document valid; a caller that wants an error checks first.
+pub fn put_float[&h](heap: &!h Heap, w: Writer, x: float) -> [heap] Writer {

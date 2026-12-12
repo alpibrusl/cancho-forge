@@ -1,0 +1,41 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.test;
+import forge.request_task;
+
+// Unit tests for src/request_task.cho (docs/request-step.md section 6, slice 3): what the request worker refuses before it reads anything,
+// how a provider's answer is named when it gave no request, and the report it writes.
+
+fn test_the_task_is_checked_before_anything_is_read() -> [] int {
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 16000, 60000), ""));
+    test.assert(bytes.equal(request_task.check("repo.review", "/ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 16000, 60000), "task-type-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 16000, 60000), "path-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "k", "claude-haiku-5-5", "api.anthropic.com", 16000, 60000), "path-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "bad model", "api.anthropic.com", 16000, 60000), "scope-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "claude-haiku-5-5", "a/b", 16000, 60000), "scope-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 0, 60000), "limits-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 32000, 60000), ""));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 32001, 60000), "limits-invalid"));
+    test.assert(bytes.equal(request_task.check("repo.request", "/ev", "/k", "claude-haiku-5-5", "api.anthropic.com", 16000, 0), "limits-invalid"));
+    return 0;
+}
+
+fn test_an_answer_without_a_request_is_named() -> [] int {
+    test.assert(bytes.equal(request_task.failure(200, false, 10), ""));
+    test.assert(bytes.equal(request_task.failure(200, true, 10), "request-cut"));
+    test.assert(bytes.equal(request_task.failure(200, false, 0), "request-unavailable"));
+    test.assert(bytes.equal(request_task.failure(529, false, 10), "request-unavailable"));
+    test.assert(bytes.equal(request_task.failure(529, true, 10), "request-unavailable"));
+    return 0;
+}
+
+fn test_the_report_names_nothing_secret[&h](heap: &!h Heap) -> [heap] int {
+    let r = request_task.report_json(heap, "claude-haiku-5-5", "ab", 10, 20, 200, 2);
+    borrow r as &rb in {
+        test.assert(bytes.equal(buffer.bytes(rb), "{\"schema\":\"forge-request-report/1\",\"model\":\"claude-haiku-5-5\",\"prompt_sha256\":\"ab\",\"prompt_bytes\":10,\"reply_bytes\":20,\"status\":200,\"calls\":2}"));
+    }
+    buffer.drop(heap, r);
+    return 0;
+}

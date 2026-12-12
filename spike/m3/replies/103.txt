@@ -1,0 +1,37 @@
+REQUEST
+title: list: declare io.read-failed in its rules, so introspect and skill list it
+kind: bug
+---
+This fixes issue 103 of alpibrusl/cancho-tools, in one slice: `list` can answer `io.read-failed` with exit status 1, but its own `introspect` and `skill` do not declare that rule or that exit code. The change adds the rule to the tool's rules declaration. It does not change how `list` answers.
+
+Today: in `tools/list/list.cho`, the `tool` function declares the rules as
+
+```
+rules: "args.unknown-flag;args.missing-value;args.bad-value;args.unexpected-value;args.duplicate-flag;path.empty;path.dotdot;path.absolute;path.outside-root;path.too-long;path.symlink;io.not-found;io.not-a-directory;io.permission-denied", extra_rules: ""
+```
+
+`io.read-failed` is absent from that list. `list` still reaches it: when the operating system refuses a directory name (a single component longer than the file system allows, for example 300 bytes), `list` answers `io.read-failed` through the shared `fail.io_error`, and exits 1. Because `introspect` builds its `rules` and `exit_codes` from this same declaration, neither lists the rule or exit 1. That breaks the contract in `docs/agent-first.md`: a refusal names a rule in the tool's own table, and its exit status is the one the table promises.
+
+Facts from the shown sources:
+- In `contract/describe.cho`, `emits(tool, code)` lists exit code 1 only if one of `tool.rules` maps to it, via `rules.exit_of_in`. Its `introspect` builds the `rules` array from `tool.rules` in the same way.
+- In `contract/rules.cho`, `io.read-failed` is a shared catalogue entry with exit code 1 and repairable `never`. So no `extra_rules` entry is needed.
+- `skill` reads the same `tool.rules` through `emits` and the rules loop, so it changes with the declaration.
+
+Exactly what to change: in `tools/list/list.cho`, in the `tool` function, append `;io.read-failed` to the end of the `rules` string, after `io.permission-denied`. The result is:
+
+```
+rules: "args.unknown-flag;args.missing-value;args.bad-value;args.unexpected-value;args.duplicate-flag;path.empty;path.dotdot;path.absolute;path.outside-root;path.too-long;path.symlink;io.not-found;io.not-a-directory;io.permission-denied;io.read-failed", extra_rules: ""
+```
+
+No other line in `tools/list/list.cho` changes. Its `edition 6;` line stays as it is. Add no source file.
+
+What must not change: the `flags`, `operands`, `limits`, `summary`, `usage`, `reversibility` and `guarantees` fields of `tool`; the `body`, `walk` and `report` functions and the error paths in them; `contract/fail.cho` and `contract/rules.cho`; every other tool; and the `schemas/list.v1.json` file.
+
+The test to add: a new file `tests/conformance/test_list_rules.py`, imitating `tests/conformance/test_schema.py` (a `unittest.TestCase` class, the same `harness` import, and `harness.run` for each call). It has two tests.
+
+1. `test_list_declares_the_rule_it_can_answer`: run `list introspect` with `harness.run("list", "introspect")`, decode its stdout with `json.loads` (decode first if it is bytes). Check that `io.read-failed` is among the `rule` values of `rules`, with `exit` 1, and that exit code 1 is among the `code` values of `exit_codes`. Before the change, the rule is missing and the test fails.
+2. `test_skill_lists_the_rule`: run `harness.run("list", "skill")` and check that its stdout contains the text `io.read-failed`. This also fails before the change.
+
+Also, in the first test, run the case from the issue: make a temporary directory, then run `list --root <that directory>` with one operand of 300 `d` characters. Check that `first_rule()` is `io.read-failed`, that the status is 1, and that the rule is one the introspect output declares. A 300-byte name is refused by the operating system on both Linux and macOS, so this runs in the sandbox.
+
+Out of scope: `list` is not changed to answer this case with a different rule, and nothing is done about the other operating-system failures (such as a read failure that `list` does not name separately). Also out of scope: the same gap in other tools' tables, and whether `io.read-failed` should have a better hint or a repair for this case.

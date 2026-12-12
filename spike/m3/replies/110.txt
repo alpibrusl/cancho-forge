@@ -1,0 +1,76 @@
+REQUEST
+title: archive: a V7 tar's NUL-typed entry named with a trailing / is a directory
+kind: bug
+---
+Issue 110 in alpibrusl/cancho-tools, whole issue as one slice: in the tar reader, an entry of type NUL or `0` whose name ends in `/` is a directory, so `archive --op list` reports it as `"kind":"directory"` and `archive --op extract` writes the directory and its files, exiting 0.
+
+Today: the reader in tools/archive/tar.cho maps the type flag alone to a kind, in `kind_of`:
+
+```
+fn kind_of(flag: int) -> [] int {
+    if flag == '0' || flag == 0 {
+        return 1;
+    }
+    if flag == '5' {
+        return 2;
+    }
+```
+
+So a V7 directory (type NUL, name `docs/`) is a file of size 0. `parse` passes it on as a file:
+
+```
+e = add(heap, e, buffer.bytes(c), held, kind_of(flag), size, body_at, mode, flagged);
+```
+
+and `header_step`, which the streaming `list` path uses, does the same:
+
+```
+st[c_kind()] = kind_of(flag);
+```
+
+The next entry `docs/plan.txt` is then refused by extract as `archive.duplicate-entry`, because `docs` is a file in one entry and a directory in the next. The V7 format has no directory type; the trailing `/` of the name is the only mark (docs/archive.md section 4.1; GNU tar and Python tarfile read it the same way). Extract already makes the directories an entry needs (docs/archive.md section 13), so only the kind needs changing.
+
+Facts: at both call sites the raw name is in scope as a byte buffer before the kind is set. In `parse` it is the `r` of the `borrow raw as &r in` block. In `header_step` it is the `r` of the `borrow raw as &r in` block that already contains the `unsafe_name` call. The kind decision needs only the flag and the raw name, both available there.
+
+Exactly what to change, all in one file, tools/archive/tar.cho (edition 7 stays; do not change the edition line):
+
+1. Add a function directly after `kind_of`:
+
+```
+fn kind_named[&r](flag: int, name: &r [byte]) -> [] int {
+    if (flag == '0' || flag == 0) && len(name) > 0 && int_of(name[len(name) - 1]) == '/' {
+        return 2;
+    }
+    return kind_of(flag);
+}
+```
+
+2. In `parse`, inside the `borrow raw as &r in {` block, after the line `flagged = unsafe_name(buffer.bytes(r));`, add:
+
+```
+var class = kind_named(flag, buffer.bytes(r));
+```
+
+Then, in the `add(...)` call in the same block, replace `kind_of(flag)` with `class`:
+
+```
+e = add(heap, e, buffer.bytes(c), held, class, size, body_at, mode, flagged);
+```
+
+3. In `header_step`, delete the line `st[c_kind()] = kind_of(flag);` from the else branch, and inside the existing `borrow raw as &r in {` block (after the `if unsafe_name(buffer.bytes(r)) { flagged = 1; }` statement) add:
+
+```
+st[c_kind()] = kind_named(flag, buffer.bytes(r));
+```
+
+Nothing else in tar.cho changes: not the header writer, not `has_body`, not `kind_of` itself, not the other flags' kinds (symbolic links, hard links, devices, FIFOs keep their kinds). No file under tools/archive other than tar.cho changes, and no contract/ file changes. The archive.cho edition and version stay as they are.
+
+The test: add a new file tests/conformance/test_archive_v7.py, imitating tests/conformance/test_archive.py, which runs the built tool through `harness.run` in a `harness.Fixture`. The test builds, in Python, a V7 header with the same helper as the issue (a 512-byte header, the checksum field as spaces when summed, the type byte left NUL), and writes `old.tar` in the fixture directory. The archive holds three entries: `docs/` (size 0, mode 0755, type NUL), `docs/plan.txt` (the 12-byte body `budget 2024\n`, mode 0644), and `top` (size 0, mode 0644, type NUL, no slash, which must stay a file), then the body padded to 512 bytes and two zero blocks.
+
+It has two tests:
+- `test_v7_directory_lists_as_directory`: runs `archive --op list old.tar` with the fixture directory as working directory, parses each stdout line as JSON, and asserts that `docs` is `"directory"`, `docs/plan.txt` is `"file"`, and `top` is `"file"`.
+- `test_v7_directory_extracts`: creates the directory `out` in the fixture, runs `archive --op extract --into out old.tar`, asserts the exit status is 0, and asserts that `out/docs/plan.txt` holds exactly `budget 2024\n`.
+
+Both fail before the change: the first sees `file` for `docs`, and the second exits 8 with `archive.duplicate-entry`.
+
+Out of scope: the rest of the issue has no later slice. Not in this change: the `archive` version bump in archive.cho, any change to `create`, and any change to the other tests of tests/conformance/test_archive.py.

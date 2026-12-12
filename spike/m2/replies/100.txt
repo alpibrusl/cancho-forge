@@ -1,0 +1,59 @@
+REQUEST
+title: move --remove: name the tombstone and its 225-byte limit when refusing
+kind: bug
+---
+Fixes cancho-tools issue 100, the first slice: the refusal wording for `move --remove` on a name of 226 to 243 bytes. The rename and the refusal rule stay as they are.
+
+Today: in `tools/move/move.cho`, `body` derives the tombstone for a removal and checks it with `bad_name`, which refuses anything over 243 bytes. When that check fails it calls `name_too_long`:
+
+```
+                            if bad_name(buffer.bytes(cb)) {
+                                e = name_too_long(heap, e, path.shown(tp));
+                                fits = false;
+                            }
+```
+
+`name_too_long` says "the name is too long to lock: this tool moves names of up to 243 bytes". That is wrong for this case. The name is under 243 bytes. The length that fails is the tombstone `.NAME.removed-HASH8`, which is 18 bytes longer than the name. So a name of 226 to 243 bytes is refused with a limit it is within. `--remove` takes names of up to 225 bytes. The source name is still locked and renamed by a plain move, which is why that succeeds.
+
+Facts: `contract/fail.cho` already provides `fail.open`, `fail.no_repair`, `fail.detail_open`, `fail.detail_text` (for a path or other bytes) and `fail.detail_int`, and `fail.add` closes the error. Use them as the other errors in `body` do. The rule `path.too-long` is already in the tool's rule list, so the catalogue does not change.
+
+Exactly what to change, in `tools/move/move.cho` only:
+
+1. In `body`, in the removal branch, replace the `if bad_name(...)` block above with:
+
+```
+                            if bad_name(buffer.bytes(cb)) {
+                                e = tombstone_too_long(heap, e, path.shown(tp), buffer.bytes(cb));
+                                fits = false;
+                            }
+```
+
+2. Add this function next to `name_too_long` (it stays, for the source's lock):
+
+```
+// The tombstone is 18 bytes longer than the name it was made from, and it must fit in 243 bytes, so
+// `--remove` takes names of up to 225 bytes. This says which name is too long, and gives that limit.
+fn tombstone_too_long[&h, &q, &t](heap: &!h Heap, e: fail.Errors, shown_path: &q [byte], tomb: &t [byte]) -> [heap] fail.Errors {
+    var w = fail.open(heap, "path.too-long", "the tombstone of this name is too long: --remove renames the file to .NAME.removed-HASH8, 18 bytes longer than the name, and that must fit in 243 bytes", "--remove takes names of up to 225 bytes; rename the file with a shell, or give it a shorter name first");
+    w = fail.no_repair(heap, w);
+    w = fail.detail_open(heap, w);
+    w = fail.detail_text(heap, w, "path", shown_path);
+    w = fail.detail_text(heap, w, "tombstone", tomb);
+    w = fail.detail_int(heap, w, "max_name_bytes", 225);
+    return fail.add(heap, e, w);
+}
+```
+
+No other line changes. The tool's behaviour is otherwise unchanged: a name of 225 bytes or fewer is removed as before, and a name of 226 to 243 bytes is still refused, now with the correct cause.
+
+What must not change: the tombstone format, the `--if-sha256` requirement, the rename itself, the `name_too_long` message for the source's lock, the `bad_name` limit for NEWNAME, the rule names in the catalogue, the `introspect` output, and every other file.
+
+The test: add `tests/conformance/test_move.py`, imitating the existing `tests/conformance/test_move.py` tests of `--remove` refusals and using `harness.Fixture`, `harness.run` and `Result.first_rule()` / `Result.doc()` from `tests/conformance/harness.py`. It creates a directory under the fixture's `root` (creating it if needed). It writes a file named with 230 `r` bytes containing `old draft\n`. It computes that file's SHA-256 with `hashlib`. It runs `move --root <root> --remove --if-sha256 <hash> <name>`. It checks:
+- the exit status is 2 and the first error's rule is `path.too-long`;
+- the error's message contains `tombstone` and the hint or detail contains `225`;
+- the message does not contain `moves names of up to 243 bytes`;
+- the file is still present under its original name, with its content unchanged.
+
+Before this change the message assertions fail. A second test in the same file does the same with a 225-byte name and expects the removal to succeed (exit 0, `changed` true), which must pass both before and after.
+
+Out of scope: the second half of the issue, which is whether `--remove` should take every name `move` takes. That is a design choice for a later change, and the issue asks for either. Also out of scope: the `docs/next-tools.md` note on the 243-byte limit, and any change to the lock sidecar length or to `bad_name`.
