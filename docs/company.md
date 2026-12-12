@@ -1708,7 +1708,7 @@ the `TOKEN_REV` its CI names) is what makes it the right file.
 
 **Status: built and tested with stand-ins** (the `abandoned after:` cases of `tests/conformance/company_review.sh`; the `abandon:` cases of
 `tests/conformance/company_change.sh`). Found live on 2026-12-12: `chg-0012`, whose fix had been merged by hand while its `pr` step was held
-by `pr-base-moved`, was abandoned so that the held step would stop ending every run. Replay then stopped deriving its steps (section 32) and
+by `pr-base-moved`, was abandoned as having nothing left to deliver. (Its hold ended each run with exit 14 but kept no other step from running.) Replay then stopped deriving its steps (section 32) and
 refused its old `company.step.reviewed` record as `event-malformed`, so every verb of the company refused. The decision was taken out of the
 journal by hand (a backup kept) and the company ran again.
 

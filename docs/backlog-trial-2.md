@@ -53,7 +53,9 @@ The live company as it is on 2026-12-12:
   by older changes, PR 198).
 * cancho-code `992d600`, and `claude-haiku-5-5` for the writer and the builder.
 * The flow `bug`: request, then fix, then review (advisory) and publish, then pr.
-* The budget in `product-tools/company.json`: 50 cents per change, 500 cents over a rolling 7 days.
+* The budget in `product-tools/company.json`: 50 cents per change, 1000 cents over a rolling 7 days, and for the company's whole life $13 and
+  20,000,000 input tokens. **Corrected 2026-12-12:** this line said 500 cents over 7 days and left the lifetime ceilings out. They were not
+  checked against what trial 1 had already spent (section 8).
 
 **Whole-trial cap: $10 of model spend**, read from the journal and counting the writer's calls. If the cap is reached the trial stops
 and is scored on what was done.
@@ -156,5 +158,15 @@ Noted before the run, not changed:
   `scripts/deps.sh` fetches and `.gitignore` keeps out of the history, and the change worker copied tracked files only. Fixed by the operator
   row key `copy_untracked` (docs/company.md section 42) and `tick.sh` running `scripts/deps.sh` after the pull. The tick was paused from
   about 11:58Z to 14:11Z. Spent before the fix: chg-0026.request, $0.095; its retry was approved after it.
+* **2026-12-12, forge 7cf0b18 (PR 201), live at 17:46Z.** Abandoning chg-0012 at 14:50Z made the company's journal unreadable, so the 14:55Z
+  tick did nothing; the record was removed by hand (a backup kept) and the tick paused until the fix was live (docs/company.md section 43).
+  The abandon was not needed for the trial: it was made on the wrong belief that chg-0012's held step stopped every run. A run skips a held
+  step. What had stopped the 14:25Z run was the budget, below, which the held step's message hid.
+
+### The budget stop (2026-12-12)
+
+At 14:11Z's end the company had spent $10.04 in the 7-day window, over its $10.00, and no model step has started since. $9.53 of it was
+spent before this trial; the trial itself had spent $0.51 of its $10. The lifetime ceilings were close too: $10.04 of $13, and 19,679,534 of
+20,000,000 input tokens, room for about one more writer call.
 
 *To be filled in when the trial ends.*
