@@ -252,6 +252,9 @@ pub fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
     if bytes.equal(code, "repo-pin-mismatch") {
         return "repo-pin-mismatch";
     }
+    if bytes.equal(code, "repo-untracked-missing") {
+        return "repo-untracked-missing";
+    }
     if bytes.equal(code, "patch-not-applicable") {
         return "patch-not-applicable";
     }
@@ -302,7 +305,7 @@ pub fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
 
 // Does a worker code refuse the repository or the patch (it holds the step), as opposed to a run that ended without a claim?
 pub fn holds_step[&c](code: &c [byte]) -> [] bool {
-    return bytes.equal(code, "repo-unusable") || bytes.equal(code, "repo-checkout-dirty") || bytes.equal(code, "repo-checkout-changed") || bytes.equal(code, "repo-pin-mismatch") || bytes.equal(code, "patch-not-applicable") || bytes.equal(code, "patch-missing") || derive_code(code);
+    return bytes.equal(code, "repo-unusable") || bytes.equal(code, "repo-checkout-dirty") || bytes.equal(code, "repo-checkout-changed") || bytes.equal(code, "repo-pin-mismatch") || bytes.equal(code, "repo-untracked-missing") || bytes.equal(code, "patch-not-applicable") || bytes.equal(code, "patch-missing") || derive_code(code);
 }
 
 // The four refusals of a row's `derive` (docs/company.md section 33): each holds the step, as a refusal of the patch does.
@@ -330,6 +333,29 @@ pub fn state_script[&h, &c](heap: &!h Heap, vcs: int, checkout: &c [byte]) -> [h
 // Make `<ev>/<sub>` a copy of the checkout's TRACKED files (no `.git`, nothing untracked): the file list and a tar beside it, removed again.
 pub fn materialise_script[&h, &c, &e, &s](heap: &!h Heap, vcs: int, checkout: &c [byte], ev: &e [byte], sub: &s [byte]) -> [heap] buffer.Buffer {
     return repo_vcs.materialise_script(heap, vcs, checkout, ev, sub);
+}
+
+// The operator's untracked paths (`copy_untracked`, docs/company.md section 42) copied from the checkout into `<ev>/<sub>`, after the tracked
+// files. Each must be a directory of the checkout, not a link, holding no link, with no tracked file in it (when the checkout is git's): any of
+// those failing exits 3 (`repo-untracked-missing`); a copy that fails exits 2. Empty when `node` is not a valid list (nothing to copy).
+pub fn untracked_script[&h, &c, &e, &b, &s, &t](heap: &!h Heap, checkout: &c [byte], ev: &e [byte], sub: &b [byte], src: &s [byte], tp: &t [int], node: int) -> [heap] buffer.Buffer {
+    if node < 0 || !repo_row.untracked_ok(src, tp, node) {
+        return buffer.empty(heap, 1);
+    }
+    var b = cat3(heap, buffer.empty(heap, 512), "cd '", checkout, "' || exit 2; for p in");
+    let n = json.count(tp, node);
+    var k = node + 1;
+    var j = 0;
+    while j < n {
+        b = cat3(heap, b, " '", json.string_view(src, tp, k), "'");
+        k = json.skip(tp, k);
+        j = j + 1;
+    }
+    b = buffer.append(heap, b, "; do { [ -d \"$p\" ] && [ ! -L \"$p\" ] && [ -z \"$(find \"$p\" -type l)\" ]; } || { echo \"untracked: $p is not a directory without links\"; exit 3; }; ");
+    b = buffer.append(heap, b, "if git rev-parse --git-dir >/dev/null 2>&1; then [ -z \"$(git ls-files -- \"$p\")\" ] || { echo \"untracked: $p holds tracked files\"; exit 3; }; fi; ");
+    b = cat3(heap, b, "d='", ev, "/");
+    b = cat3(heap, b, sub, "'/$p; ", "mkdir -p \"$(dirname \"$d\")\" && rm -rf \"$d\" && cp -R \"$p\" \"$d\" || exit 2; done");
+    return b;
 }
 
 // The build: `cancho-build --repo <ev>/base --change <ev>/change.txt --kind K --checker C --work <ev>/work --agent 'A' --provider P --model M`
@@ -567,7 +593,7 @@ fn put_patterns[&h, &s, &t](heap: &!h Heap, w: json.Writer, src: &s [byte], tp: 
 
 // The `execute` request of a `repo.change` task. The pins are a node of `src` (the operator file) or -1. The checkout, the tools directory,
 // the checker and the agent are in `grants`, never in `task.input`.
-pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap: &!h Heap, request_id: &r [byte], attempt: int, task_id_text: &k [byte], repo: &i [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], rev: &v [byte], src: &s [byte], tp: &u [int], pins: int, scripts: int, derive: int, attempts: int, agent_seconds: int, timeout_ms: int, max_output_bytes: int, execution_dir: &e [byte], checkout: &o [byte], tools_dir: &t [byte], checker: &x [byte], agent: &a [byte], vcs: int) -> [heap] buffer.Buffer {
+pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap: &!h Heap, request_id: &r [byte], attempt: int, task_id_text: &k [byte], repo: &i [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], rev: &v [byte], src: &s [byte], tp: &u [int], pins: int, scripts: int, derive: int, untracked: int, attempts: int, agent_seconds: int, timeout_ms: int, max_output_bytes: int, execution_dir: &e [byte], checkout: &o [byte], tools_dir: &t [byte], checker: &x [byte], agent: &a [byte], vcs: int) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 512);
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "contract");
@@ -612,6 +638,10 @@ pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap:
         w = json.put_key(heap, w, "writes");
         w = put_patterns(heap, w, src, tp, json.get(src, tp, derive, "writes"));
         w = json.end_object(heap, w);
+    }
+    if untracked >= 0 && repo_row.untracked_ok(src, tp, untracked) {
+        w = json.put_key(heap, w, "copy_untracked");
+        w = put_patterns(heap, w, src, tp, untracked);
     }
     w = json.put_key(heap, w, "attempts");
     w = json.put_int(heap, w, attempts);

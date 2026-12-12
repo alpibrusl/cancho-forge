@@ -26,7 +26,8 @@ import forge.verbs;
 //   2. asks the checkout for its HEAD commit, its tree and whether it is clean (nothing modified, staged or untracked): a dirty one is
 //      `repo-checkout-dirty`, one that is not a git checkout `repo-unusable`;
 //   3. copies the checkout's tracked files to `<ev>/base` (the copy the build tool is given) and to `<ev>/fresh` (a second copy that nobody
-//      touches, for the check), and reads each pin file of the copy: one that is not the operator's `compiler_rev` is `repo-pin-mismatch`
+//      touches, for the check), and beside them the row's `copy_untracked` paths (docs/company.md section 42: one that is not a directory
+//      of the checkout without links and tracked files is `repo-untracked-missing`), and reads each pin file of the copy: one that is not the operator's `compiler_rev` is `repo-pin-mismatch`
 //      and nothing is built;
 //   3b. for a retry (`kind` `retry`, docs/review-retry.md section 3): applies the first patch, `<ev>/prior.patch`, to `<ev>/base` exactly; one that
 //      does not apply is `patch-not-applicable` and nothing is built;
@@ -436,6 +437,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     let rev = text_of(src, tp, json.get(src, tp, input, "compiler_rev"));
     let vcs = vcs_of(src, tp, input);
     let pins = json.get(src, tp, input, "pins");
+    let untracked = json.get(src, tp, input, "copy_untracked");
     // the script tests of the row, checked again here: the texts go into a shell script
     let scripts = json.get(src, tp, input, "script_tests");
     var sdir = member_text(src, tp, scripts, "dir");
@@ -515,6 +517,23 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
                 }
             }
             buffer.drop(heap, ms);
+            // 2a. the operator's untracked paths, beside the tracked files (docs/company.md section 42)
+            let us = repo_task.untracked_script(heap, checkout, ev, sub, src, tp, untracked);
+            borrow us as &usb in {
+                if len(code) == 0 && buffer.size(usb) > 0 {
+                    let (status, out) = sh(heap, exec, clock, buffer.bytes(usb), buffer.bytes(eb), 65536, total);
+                    buffer.drop(heap, log);
+                    log = out;
+                    if status == 3 {
+                        code = "repo-untracked-missing";
+                        message = "a path of the row's copy_untracked is not a directory of the checkout without links and tracked files";
+                    } else if status != 0 {
+                        code = "repo-unusable";
+                        message = "a path of the row's copy_untracked could not be copied";
+                    }
+                }
+            }
+            buffer.drop(heap, us);
             copies = copies + 1;
         }
         // 3. the pins of the copy at the base commit
