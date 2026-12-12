@@ -1724,7 +1724,7 @@ journal by hand (a backup kept) and the company ran again.
 
 ## 44. The repository's whole suite before a patch is accepted: `suite`
 
-**Status: built and tested with a stand-in build tool** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
+**Status: built, tested with a stand-in build tool, and measured once on a real model: the measurement fails (section 44.2), so no live row has it** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
 
 **Why.** The build tool runs the repository's unit tests and the script tests a change itself adds (section 29), not the scripts that were
 there. In the second backlog trial (`backlog-trial-2.md`) five of sixteen pull requests were red in the repository's CI on tests that were there
@@ -1765,7 +1765,8 @@ meaning, so the pull request has a section, "This change edits tests that were a
 and did not add. It is there for every change with a pull request text of its own, with or without `suite`.
 
 **What it costs.** A change whose suite passes pays the suite's time and no tokens. One whose suite fails pays for a second build inside the same
-start, and the per-change cap (section 23) is read between starts, not inside one, so such a change can end over its cap by up to that build. What
+start, and the per-change cap (section 23) is read between starts, not inside one, so such a change can end over its cap by up to that build
+(measured: 0.11 to 0.24 USD for four builds, 0.83 for a fifth; section 44.2). What
 it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the two suites
 together: a time left too short for the suite is `suite-unavailable`.
 
@@ -1787,3 +1788,34 @@ is weakened: each edit to one is read by the session and quoted here.
 
 **The rule.** At least **3 of 5** count, **none** is accepted with a weakened test, and the model spend is at most **2.00 USD** in all. A change
 accepted with a failing proof does not count. One start each, no retry; a start the machinery spoiled before its model call is run again, and said.
+
+### 44.2 The result: **fails, 2 of 5** (2026-12-12 and 13)
+
+The container passed on main and on both base commits, and failed on each of the five with the tests that were red in CI. Spend: **1.40 USD**
+(Forge's price table, the long-prompt prices; every second build was over 100,000 tokens). No test was weakened.
+
+| PR | change | suite after the answer | proof | model calls, USD | counts |
+|---|---|---|---|---|---|
+| 156 | chg-0035 | green | passes | 1, 0.11 | yes |
+| 157 | chg-0037 | green | **fails** | 2, 0.24 | no |
+| 158 | chg-0038 | **red on another test** | passes | 1, 0.11 | no |
+| 160 | chg-0040 | green | passes | 1, 0.11 | yes |
+| 162 | chg-0028 | no answer (the build was `stuck`) | passes | 6, 0.83 | no |
+
+The edits to tests that were there, each read: 156 and 160 add one fixture line for the new rule to `test_rules.py`. 157 changes `io.read-failed` to
+`path.not-regular` for a FIFO in `test_move.py` and `test_io_hints.py`, which is what its issue asks for. 158 passes `--stdin` along with
+`--max-stdin` in `test_run.py`, so the ceiling is still checked.
+
+What the three misses say:
+
+* **A green suite is not a right fix (157).** The new rule is missing from `move`'s own table, as it was in the first patch. No test of the
+  repository looks at that for this path; the held-out proof does. Only a check against the issue would have caught it, and this section does not
+  provide one.
+* **A flaky test is read as a failure (158).** The answer mended the test that was red. The second suite was then red on
+  `test_write_create.py`, a race that gives the other writer a 5 ms margin. On the same files, three more runs gave red, green, red, each time on
+  that test alone. `suite` runs the command once and believes it, so it can pay a model for a flake and refuse a good change for one.
+* **"At most two attempts" does not bound the money (162).** The two attempts made six calls: five were cut off at the output limit (16,000 or 32,000
+  tokens) and the sixth did not compile. That one build cost 0.83 USD, over a whole change's cap of 0.50, and the cap is not read inside a start.
+
+**So the key is not for a live row yet.** Before it is: a failed suite is run again before it is believed, and the second build gets a spend bound
+of its own. A new measurement needs a new set, since these five have now been used to tune it.
