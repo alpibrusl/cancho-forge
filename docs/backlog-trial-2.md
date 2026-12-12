@@ -173,4 +173,46 @@ Raised at 17:50Z on the owner's word, for this trial: 7-day spend $10 to $19, li
 lifetime output tokens 2M to 3M. The lifetime ceiling leaves the trial at most about $9.47 in all, inside its $10 cap. The 50 cents per
 change is unchanged.
 
-*To be filled in when the trial ends.*
+### The first pass over the set (2026-12-12, ticks of 17:55Z and 19:11Z)
+
+Every issue has been tried. Sixteen became a pull request; three did not. Spent: $5.43 of the $10.
+
+"Proof" is the finder's held-out test (section 2), run on the pull request's head in a copy of its own. "CI" is cancho-tools' own.
+"Merged" is at 19:40Z; the final table is filled in when the trial ends.
+
+| id | change | pull request | CI | proof | cost, USD | state |
+|---|---|---|---|---|---|---|
+| a-01 | chg-0044 | none | | | 0.105 | the writer declined: it was not shown the body of `place.open_operand` |
+| a-02 | chg-0043 | 163 | green | pass | 0.187 | open |
+| a-03 | chg-0042 | none | | | 0.183 | `request-unfit`: the selection was too large on both tries |
+| a-04 | chg-0041 | 161 | green | **fail** | 0.173 | open; half the issue, see below |
+| b-01 | chg-0040 | 160 | red | pass | 0.226 | open; `path.bad-name` has no fixture in `test_rules.py` |
+| b-02 | chg-0039 | 159 | green | pass | 0.204 | merged |
+| b-03 | chg-0038 | 158 | red | pass | 0.558 | open; `test_run.py` expects `args.bad-value`, gets `args.conflict` |
+| b-04 | chg-0037 | 157 | red | **fail** | 0.237 | open; the new rule is not declared by `move`, and two older tests expect the old one |
+| b-05 | chg-0036 | none | | | 0.506 | over its cap with no patch: all four tries refused, see below |
+| c-01 | chg-0035 | 156 | red | pass | 0.198 | open; `limit.nesting-too-deep` has no fixture in `test_rules.py` |
+| c-02 | chg-0034 | 155 | green | pass | 0.201 | merged |
+| c-03 | chg-0033 | 154 | green | pass | 0.251 | merged |
+| c-04 | chg-0032 | 153 | green | pass | 0.271 | merged |
+| c-05 | chg-0031 | 152 | green | pass | 0.541 | merged |
+| d-01 | chg-0030 | 151 | green | pass | 0.225 | conflict with 150 in `tests/tar_test.cho`, resolved by hand |
+| d-02 | chg-0029 | 150 | green | pass | 0.428 | merged |
+| d-03 | chg-0028 | 162 | red | pass | 0.444 | open; `test_archive.py` expects `archive.truncated`, gets `archive.bad-header` |
+| d-05 | chg-0027 | 147 | green | pass | 0.274 | merged |
+| d-06 | chg-0026 | 149 | green | pass | 0.217 | merged |
+
+After the merges the proofs of all eight merged changes pass on main (`c1933ee`).
+
+What the pass shows, about the pipeline rather than the issues:
+
+* **The builder never sees the repository's whole gate.** Five of the sixteen pull requests are red on tests that were there before, and
+  in four of those five the fix itself passes its proof. The failure is found only by CI, after Forge has finished with the change.
+* **A green gate is not a done issue.** Of eleven green pull requests ten pass their proof and one (161) does not. The builder did what it
+  was asked: the request writer cut the issue to a "slice 1" and left the `--max-bytes` half out. Nothing in the flow compares the pull
+  request with the issue.
+* **The review separates nothing here.** Its verdict is `concerns` on all sixteen, the ten good ones included.
+* **The sandbox cannot run every script test.** A script test that uses `tests/conformance/devprog.py` needs the compiler, and
+  `script-test.sh` gives it neither `PATH` nor `CANCHO`. That refused all four tries of chg-0036 and two of chg-0038.
+
+*The verdict against section 5 is filled in when the trial ends.*
