@@ -300,12 +300,18 @@ pub fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
     if bytes.equal(code, "derive-wrote-outside") {
         return "derive-wrote-outside";
     }
+    if bytes.equal(code, "suite-failed") {
+        return "suite-failed";
+    }
+    if bytes.equal(code, "suite-unavailable") {
+        return "suite-unavailable";
+    }
     return "";
 }
 
 // Does a worker code refuse the repository or the patch (it holds the step), as opposed to a run that ended without a claim?
 pub fn holds_step[&c](code: &c [byte]) -> [] bool {
-    return bytes.equal(code, "repo-unusable") || bytes.equal(code, "repo-checkout-dirty") || bytes.equal(code, "repo-checkout-changed") || bytes.equal(code, "repo-pin-mismatch") || bytes.equal(code, "repo-untracked-missing") || bytes.equal(code, "patch-not-applicable") || bytes.equal(code, "patch-missing") || derive_code(code);
+    return bytes.equal(code, "repo-unusable") || bytes.equal(code, "repo-checkout-dirty") || bytes.equal(code, "repo-checkout-changed") || bytes.equal(code, "repo-pin-mismatch") || bytes.equal(code, "repo-untracked-missing") || bytes.equal(code, "patch-not-applicable") || bytes.equal(code, "patch-missing") || bytes.equal(code, "suite-failed") || bytes.equal(code, "suite-unavailable") || derive_code(code);
 }
 
 // The four refusals of a row's `derive` (docs/company.md section 33): each holds the step, as a refusal of the patch does.
@@ -361,11 +367,25 @@ pub fn untracked_script[&h, &c, &e, &b, &s, &t](heap: &!h Heap, checkout: &c [by
 // The build: `cancho-build --repo <ev>/base --change <ev>/change.txt --kind K --checker C --work <ev>/work --agent 'A' --provider P --model M`
 // and the ceilings the operator set. `exec` so the status is the tool's.
 pub fn build_script[&h, &t, &e, &k, &a, &c, &p, &m, &y](heap: &!h Heap, tools: &t [byte], ev: &e [byte], checker: &k [byte], agent: &a [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int) -> [heap] buffer.Buffer {
+    return build_text(heap, tools, ev, checker, agent, change_file(), kind, provider, model, attempts, agent_seconds);
+}
+
+// The build that answers a failed suite (docs/company.md section 44): a retry's, with the request in `<ev>/suite-change.txt` and at most two
+// attempts, fewer when the operator allows fewer.
+pub fn mend_build_script[&h, &t, &e, &k, &a, &p, &m](heap: &!h Heap, tools: &t [byte], ev: &e [byte], checker: &k [byte], agent: &a [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int) -> [heap] buffer.Buffer {
+    var most = 2;
+    if attempts == 1 {
+        most = 1;
+    }
+    return build_text(heap, tools, ev, checker, agent, "suite-change.txt", "retry", provider, model, most, agent_seconds);
+}
+
+fn build_text[&h, &t, &e, &k, &a, &f, &c, &p, &m](heap: &!h Heap, tools: &t [byte], ev: &e [byte], checker: &k [byte], agent: &a [byte], request_file: &f [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int) -> [heap] buffer.Buffer {
     var b = cat3(heap, buffer.append(heap, buffer.empty(heap, 512), "exec 2>&1; rm -rf "), ev, "/work; cd ", ev);
     b = cat3(heap, b, " || exit 2; exec ", tools, "/");
     b = cat3(heap, b, build_task.tool_name(), " --repo ", ev);
     b = cat3(heap, b, "/base --change ", ev, "/");
-    b = cat3(heap, b, change_file(), " --kind ", build_kind(kind));
+    b = cat3(heap, b, request_file, " --kind ", build_kind(kind));
     b = cat3(heap, b, " --checker ", checker, " --work ");
     b = cat3(heap, b, ev, "/work --agent '", agent);
     b = cat3(heap, b, "' --provider ", provider, " --model ");
@@ -403,6 +423,36 @@ pub fn derive_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byt
 
 pub fn derive_append_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
     return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 128), "exec 2>&1; E='"), ev), "'; cat \"$E/derive.patch\" >> \"$E/change.patch\"");
+}
+
+// The repository's whole suite (a row's `suite`, docs/company.md section 44), run `n`: `command` (checked by `repo_row.script_command_ok`) in
+// `<ev>/suite`, a copy of `<ev>/fresh` with the patch applied, its output in `<ev>/suite-<n>.log`. Exit 0 it passed, 4 it failed (the command
+// ended 1), 5 it could not say (any other ending), 3 the copy could not be made.
+pub fn suite_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte], n: int) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.empty(heap, 512), "exec 2>&1; E='", ev, "'; S=\"$E/suite\"; L=\"$E/suite-");
+    b = buffer.append(heap, buffer.push_nat(heap, b, n), ".log\"; rm -rf \"$S\" \"$L\"; cp -R \"$E/fresh\" \"$S\" && (cd \"$S\" && patch -p1 -s -i \"$E/change.patch\") || { rm -rf \"$S\"; exit 3; }; (cd \"$S\" && ");
+    b = buffer.append(heap, buffer.append(heap, b, command), ") > \"$L\" 2>&1; s=$?; rm -rf \"$S\"; case $s in 0) exit 0;; 1) exit 4;; esac; exit 5");
+    return b;
+}
+
+// What the suite's answer needs, kept before the regeneration of `derive` joins the patch: the build's own patch, `<ev>/first.patch`. What an
+// earlier run of the step left of the suite is removed.
+pub fn suite_keep_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
+    let b = cat3(heap, buffer.empty(heap, 256), "exec 2>&1; E='", ev, "'; rm -rf \"$E/first.patch\" \"$E/suite\" \"$E/suite-1.log\" \"$E/suite-2.log\" \"$E/suite-change.txt\"; ");
+    return buffer.append(heap, b, "cp \"$E/change.patch\" \"$E/first.patch\"");
+}
+
+// The start of the build that answers a failed suite: the build's own patch is the prior patch of a retry, `<ev>/base` is a new copy of `<ev>/fresh`,
+// and `<ev>/suite-change.txt` is the request, the frame below and the end of what the suite said (6,000 bytes, printable ASCII only).
+pub fn mend_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.empty(heap, 2048), "exec 2>&1; E='", ev, "'; rm -rf \"$E/base\" \"$E/prior.patch\" \"$E/suite-change.txt\"; cp \"$E/first.patch\" \"$E/prior.patch\" && cp -R \"$E/fresh\" \"$E/base\" || exit 2; { cat \"$E/");
+    b = cat3(heap, b, change_file(), "\" && printf '%s\\n' '", mend_frame());
+    return buffer.append(heap, b, "' && tail -c 6000 \"$E/suite-1.log\" | LC_ALL=C tr -cd '\\11\\12\\40-\\176'; } > \"$E/suite-change.txt\" || exit 2");
+}
+
+// No quote and no backslash: it goes between single quotes.
+fn mend_frame() -> [] &static [byte] {
+    return "\n\n## The change above is already made, and the whole test suite of the repository fails on it\n\nThe files you are shown have the change applied, and its own tests pass. The whole test suite of the repository, which it must pass too, fails as below. Make the smallest further change that makes the suite pass. Keep everything the request asks for, and the tests that prove it. When the failure shows a fault in the code, correct the code. Change an existing test only when what it expects contradicts the request, or when it keeps a list this change has to be added to (a fixture for a new error rule, for example). Never weaken or remove a test to make the suite pass.\n\nThe end of what the suite said:\n";
 }
 
 // `build_script` with the script tests the worker wrote to `<ev>/script.tests`.
@@ -593,7 +643,7 @@ fn put_patterns[&h, &s, &t](heap: &!h Heap, w: json.Writer, src: &s [byte], tp: 
 
 // The `execute` request of a `repo.change` task. The pins are a node of `src` (the operator file) or -1. The checkout, the tools directory,
 // the checker and the agent are in `grants`, never in `task.input`.
-pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap: &!h Heap, request_id: &r [byte], attempt: int, task_id_text: &k [byte], repo: &i [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], rev: &v [byte], src: &s [byte], tp: &u [int], pins: int, scripts: int, derive: int, untracked: int, attempts: int, agent_seconds: int, timeout_ms: int, max_output_bytes: int, execution_dir: &e [byte], checkout: &o [byte], tools_dir: &t [byte], checker: &x [byte], agent: &a [byte], vcs: int) -> [heap] buffer.Buffer {
+pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap: &!h Heap, request_id: &r [byte], attempt: int, task_id_text: &k [byte], repo: &i [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], rev: &v [byte], src: &s [byte], tp: &u [int], pins: int, scripts: int, derive: int, untracked: int, suite: int, attempts: int, agent_seconds: int, timeout_ms: int, max_output_bytes: int, execution_dir: &e [byte], checkout: &o [byte], tools_dir: &t [byte], checker: &x [byte], agent: &a [byte], vcs: int) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 512);
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "contract");
@@ -642,6 +692,15 @@ pub fn request[&h, &r, &k, &i, &c, &p, &m, &v, &e, &o, &t, &x, &a, &s, &u](heap:
     if untracked >= 0 && repo_row.untracked_ok(src, tp, untracked) {
         w = json.put_key(heap, w, "copy_untracked");
         w = put_patterns(heap, w, src, tp, untracked);
+    }
+    if repo_row.suite_ok(src, tp, suite) {
+        w = json.put_key(heap, w, "suite");
+        w = json.begin_object(heap, w);
+        w = json.put_key(heap, w, "command");
+        w = json.put_string(heap, w, repo_row.field_text(src, tp, suite, "command"));
+        w = json.put_key(heap, w, "timeout_ms");
+        w = json.put_int(heap, w, json.to_int(src, tp, json.get(src, tp, suite, "timeout_ms")));
+        w = json.end_object(heap, w);
     }
     w = json.put_key(heap, w, "attempts");
     w = json.put_int(heap, w, attempts);

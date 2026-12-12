@@ -13,14 +13,14 @@ import forge.repo_vcs;
 // change may touch. This module is pure: it reads a parsed operator file (`src` and its tape `tp`) and opens nothing.
 //
 //   "repos": { "<id>": { "kind", "checkout", "compiler_rev", "publish_allow", "max_patch_files", "max_patch_lines",
-//                        "slug"?, "branch"?, "pins"?, "publish_deny"?, "authority"?, "compiler"?, "vcs"?, "script_tests"?, "derive"?, "copy_untracked"? } ... }
+//                        "slug"?, "branch"?, "pins"?, "publish_deny"?, "authority"?, "compiler"?, "vcs"?, "script_tests"?, "derive"?, "copy_untracked"?, "suite"? } ... }
 //
 // The slice reads the rows it needs and rejects every other key of the autonomy registry (`gate`, `policy`: docs/autonomy.md section 3)
 // as `operator-invalid`, with the `reason:` that `rows_reason` gives. The values are checked again where they are used (the patch
 // bounds by `patch_check`, the paths by `repo_task`, the pin by the change worker), so a row grants nothing a user of it does not allow.
 
 fn row_keys() -> [] &static [byte] {
-    return " slug branch checkout kind compiler_rev pins publish_allow publish_deny max_patch_files max_patch_lines authority compiler vcs script_tests derive copy_untracked ";
+    return " slug branch checkout kind compiler_rev pins publish_allow publish_deny max_patch_files max_patch_lines authority compiler vcs script_tests derive copy_untracked suite ";
 }
 
 // The most rows, patterns in a list, and bytes of a pattern.
@@ -380,6 +380,23 @@ fn derive_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
         return false;
     }
     return patterns_ok(src, tp, json.get(src, tp, node, "when"), 1, 16) && patterns_ok(src, tp, json.get(src, tp, node, "writes"), 1, 16);
+}
+
+// `suite` (docs/company.md section 44): `{"command": a script_tests command, "timeout_ms": 1000 to 3600000}`.
+pub fn suite_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if node < 0 || !json.is_object(tp, node) || !keys_ok(src, tp, node, " command timeout_ms ") || json.count(tp, node) != 2 {
+        return false;
+    }
+    let command = json.get(src, tp, node, "command");
+    let most = json.get(src, tp, node, "timeout_ms");
+    if command < 0 || !plain(tp, command) || !script_command_ok(json.string_view(src, tp, command)) {
+        return false;
+    }
+    if most < 0 || !json.is_int(tp, most) || !json.fits_int(src, tp, most) {
+        return false;
+    }
+    let ms = json.to_int(src, tp, most);
+    return ms >= 1000 && ms <= 3600000;
 }
 
 // The node of the `writes` patterns of row `row`'s `derive`, or -1 when the row has none.
@@ -859,6 +876,10 @@ fn row_reason[&s, &t](src: &s [byte], tp: &t [int], row: int) -> [] &static [byt
     let untracked = json.get(src, tp, row, "copy_untracked");
     if untracked >= 0 && !untracked_ok(src, tp, untracked) {
         return "repos: copy_untracked is not 1 to 8 relative paths of letters, digits and ._/- with no .. and no hidden component";
+    }
+    let suite = json.get(src, tp, row, "suite");
+    if suite >= 0 && !suite_ok(src, tp, suite) {
+        return "repos: suite is not {command: 1 to 512 printable bytes with no quote and no backslash, timeout_ms: a whole number from 1000 to 3600000}";
     }
     let authority = json.get(src, tp, row, "authority");
     let compiler = json.get(src, tp, row, "compiler");

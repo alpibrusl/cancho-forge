@@ -530,6 +530,8 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `repo-checkout-changed` | the checkout's HEAD, tree or cleanliness differs when the build ends (the tripwire of design 4.2 item 5, made by the worker); holds the step | 14 | `plant` |
 | `repo-pin-mismatch` | a pin file of the checkout at its base commit is not the operator's `compiler_rev`; nothing is built; holds the step | 14 | `pin` |
 | `repo-untracked-missing` | a path of the operator row's `copy_untracked` (section 42) is not a directory of the checkout, is or holds a link, or holds a tracked file; nothing is built; holds the step | 14 | `untracked-missing`, `untracked-link`, `untracked-tracked` |
+| `suite-failed` | the repository's whole suite (the operator row's `suite`, section 44) fails on the change, and on the one more build that answered it, or that build left no answer; holds the step | 14 | `suite-failed`, `suite-stuck` |
+| `suite-unavailable` | the `suite` command ended other than 0 or 1, or ran past its time, so it could not say; no build answers it; holds the step | 14 | `suite-unavailable`, `suite-slow` |
 | `patch-not-applicable` | the build's patch does not apply to a fresh copy of the base commit (and is otherwise inside the bounds); holds the step | 14 | `stale` |
 | `patch-missing` | the build said done and left no `change.patch` that is a regular file (a link included); holds the step | 14 | `nopatch`, `linkpatch` |
 | `change-refused` | what a later run prints for a step held by a repository or patch refusal (the specific tag was printed when it happened); `retry:<id>` frees it | 14 | later run of `outside` |
@@ -1719,3 +1721,52 @@ journal by hand (a backup kept) and the company ran again.
   at it. Its accepted steps stay accepted; nothing published or opened is taken back.
 - **What does not change.** A change abandoned while *proposed* derives nothing, as before. `abandon:` on an abandoned change is still
   `gate-unknown`, and `admit:` on it too. The journal gains no kind: the same `company.gate.decided` record.
+
+## 44. The repository's whole suite before a patch is accepted: `suite`
+
+**Status: built and tested with a stand-in build tool** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
+
+**Why.** The build tool runs the repository's unit tests and the script tests a change itself adds (section 29), not the scripts that were
+there. In the second backlog trial (`backlog-trial-2.md`) five of sixteen pull requests were red in the repository's CI on tests that were there
+before, and in four of those five the fix itself was right: the failure was found after Forge had finished with the change.
+
+**The row.** The operator row may say how the repository's whole suite is run:
+
+    "suite": { "command": "/abs/path/suite.sh", "timeout_ms": 900000 }
+
+`command` is held to `script_tests`' rule (1 to 512 printable bytes, no quote, no backslash), `timeout_ms` is 1,000 to 3,600,000. Anything else is
+`operator-invalid` with the reason `repos: suite is not ...`. A row without the key changes nothing.
+
+**What the worker does.** After the patch is collected, applied and regenerated (`derive`), the change worker runs the command in a copy of the
+untouched base with the patch applied, its output in `<ev>/suite-1.log`. The command's exit is its answer: **0** the suite passes, **1** it
+fails, **anything else** (or the time running out) it could not say.
+
+* It passes: the step goes on as before. `report.json` says `"suite":"passed"`.
+* It could not say: `suite-unavailable`, the step is held, no model is asked.
+* It fails: **one more build**. The build tool runs as a retry does (section 35), from the base plus its own patch, with refactor's rules and at
+  most two attempts. Its request is the change's, a fixed frame (make the smallest change that makes the suite pass; keep what was asked for;
+  correct the code when it is at fault; edit an existing test only when it contradicts the request or keeps a list the change has to be in; never
+  weaken one) and the last 6,000 bytes of what the suite said. The whole change against the base is put together, regenerated and put to the
+  suite again (`<ev>/suite-2.log`). Passing, it is the step's patch (`"suite":"mended"`); failing, or with no answer from the build,
+  `suite-failed`, and the step is held. The patch's bounds and the step's check judge what is left, as ever.
+
+The checkout is asked for its state once more at the end (`repo-checkout-changed`).
+
+**Why this may be fed back and the audit may not.** Section 8 never shows a builder the audit's result, because the audit is held out. The
+suite is the repository's own: its files are in the builder's copy, and a person mending the change would run it.
+
+**The command is the operator's because it runs what a model wrote.** As for `script_tests`, Forge adds no sandbox. It should have no network and
+no way to write outside the copy, and it should print the failing test files by their path (`tests/conformance/test_x.py`): the build tool shows
+the model a script whose name the request holds. It must also answer truly on the untouched base. A suite that fails there fails every
+change, and every change then pays for a second build.
+
+**An edited test is named.** A builder told to make a suite pass can do it by changing the test. The frame forbids it and nothing checks the
+meaning, so the pull request has a section, "This change edits tests that were already there", with the path of each test file the patch changes
+and did not add. It is there for every change with a pull request text of its own, with or without `suite`.
+
+**What it costs.** A change whose suite passes pays the suite's time and no tokens. One whose suite fails pays for a second build inside the same
+start, and the per-change cap (section 23) is read between starts, not inside one, so such a change can end over its cap by up to that build. What
+it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the two suites
+together: a time left too short for the suite is `suite-unavailable`.
+
+**Not measured:** how often a model's second build turns a red suite green.
