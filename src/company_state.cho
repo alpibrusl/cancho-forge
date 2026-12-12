@@ -776,8 +776,9 @@ fn decide_change[&h, &g](heap: &!h Heap, changes: map.Map[int], gate: &g [byte],
     return out;
 }
 
-// An approved decision of gate `gate`: when the gate is `abandon:<id>` and change `id` is proposed or admitted, it is abandoned (4). On any other
-// state it changes nothing.
+// An approved decision of gate `gate`: when the gate is `abandon:<id>` and change `id` is proposed or admitted, it is abandoned: 4 from proposed,
+// 5 from admitted (docs/company.md section 43: its steps are still derived, and those not accepted count as passed). On any other state it changes
+// nothing. `change_state` reads 5 as 4.
 fn abandon_change[&h, &g](heap: &!h Heap, changes: map.Map[int], gate: &g [byte]) -> [heap] map.Map[int] {
     let p = abandon_prefix();
     var out = changes;
@@ -787,8 +788,10 @@ fn abandon_change[&h, &g](heap: &!h Heap, changes: map.Map[int], gate: &g [byte]
         borrow out as &ob in {
             now = change_state_in(ob, id);
         }
-        if now == 1 || now == 2 {
+        if now == 1 {
             out = map.put(heap, out, id, 4);
+        } else if now == 2 {
+            out = map.put(heap, out, id, 5);
         }
     }
     return out;
@@ -1260,6 +1263,11 @@ pub fn replay[&h, &t, &m](heap: &!h Heap, journal_text: &t [byte], m: &m company
         borrow mut passed as &!pw in {
             borrow admitted as &am in {
                 pass_over(m, contents(aw), contents(pw), am);
+                borrow changes as &cb in {
+                    borrow mut held as &!hw in {
+                        pass_abandoned(m, contents(aw), contents(pw), contents(hw), cb);
+                    }
+                }
             }
         }
     }
@@ -1297,6 +1305,21 @@ fn pass_over[&m, &a, &p, &d](m: &m company_manifest.Manifest, acc: &!a [bool], p
                 acc[i] = true;
                 passed[i] = true;
             }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The derived steps of a change abandoned after it was admitted (docs/company.md section 43) that were not accepted: counted as done (`passed`), and
+// a hold on one is lifted, so the run neither starts nor stops at a step of a change nobody wants.
+fn pass_abandoned[&m, &a, &p, &k, &c](m: &m company_manifest.Manifest, acc: &!a [bool], passed: &!p [bool], held: &!k [int], changes: &c map.Map[int]) -> [] int {
+    var i = company_manifest.own_step_count(m);
+    while i < company_manifest.step_count(m) && i < len(acc) && i < len(passed) {
+        if acc[i] == false && map.get(changes, change_part(company_manifest.step_id(m, company_manifest.step_at(m, i))), 0) == 5 {
+            acc[i] = true;
+            passed[i] = true;
+            set_held(held, i, 0);
         }
         i = i + 1;
     }
@@ -1411,9 +1434,31 @@ pub fn change_field[&i, &s](s: &s CompanyState, id: &i [byte], which: int) -> []
     return text[at..at + len_of];
 }
 
-// The state of change `id`: 0 unknown, 1 proposed, 2 admitted, 3 rejected, 4 abandoned.
+// The state of change `id`: 0 unknown, 1 proposed, 2 admitted, 3 rejected, 4 abandoned (after it was admitted or not).
 pub fn change_state[&i, &s](s: &s CompanyState, id: &i [byte]) -> [] int {
-    return map.get(s.changes, id, 0);
+    let v = map.get(s.changes, id, 0);
+    if v == 5 {
+        return 4;
+    }
+    return v;
+}
+
+// How many changes have derived steps: those admitted, and those abandoned after they were admitted (docs/company.md section 43).
+pub fn derived_change_count[&s](s: &s CompanyState) -> [] int {
+    var n = 0;
+    var e = 0;
+    while e < map.entries(s.changes) {
+        if map.is_live(s.changes, e) && (map.value_at(s.changes, e) == 2 || map.value_at(s.changes, e) == 5) {
+            n = n + 1;
+        }
+        e = e + 1;
+    }
+    return n;
+}
+
+// Was change `id` abandoned after it was admitted (docs/company.md section 43)? Its steps are derived still, as they were while it was admitted.
+pub fn abandoned_admitted[&i, &s](s: &s CompanyState, id: &i [byte]) -> [] bool {
+    return map.get(s.changes, id, 0) == 5;
 }
 
 // How many changes the journal holds in `state` (1 proposed, 2 admitted, 3 rejected, 4 abandoned); 0 for any other number. `change_count(s, 0)` is all of them.
@@ -1424,7 +1469,7 @@ pub fn change_count[&s](s: &s CompanyState, state: int) -> [] int {
     var n = 0;
     var e = 0;
     while e < map.entries(s.changes) {
-        if map.is_live(s.changes, e) && map.value_at(s.changes, e) == state {
+        if map.is_live(s.changes, e) && (map.value_at(s.changes, e) == state || state == 4 && map.value_at(s.changes, e) == 5) {
             n = n + 1;
         }
         e = e + 1;
