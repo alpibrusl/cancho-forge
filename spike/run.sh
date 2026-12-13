@@ -117,8 +117,10 @@ for m in u d; do
 done
 
 say "S13 two builds in one execution directory (issue #35): the race, and what a lock does to a build it started"
-$C build ../workers/cancho_code.cho $(ls ../src/*.cho | grep -v '/main\.cho$') --std -o "$D/cancho_code" || exit 1
-$C build ../src/*.cho --std -o "$D/forge" || exit 1
+# absolute paths: the compiler refuses a source path that starts with `..` (alpibrusl/cancho#833)
+top=$(cd .. && pwd)
+$C build "$top/workers/cancho_code.cho" $(ls "$top"/src/*.cho | grep -v '/main\.cho$') --std -o "$D/cancho_code" || exit 1
+$C build "$top"/src/*.cho --std -o "$D/forge" || exit 1
 s13=$(mktemp -d /tmp/forge-s13.XXXXXX) || exit 1
 sh s13_two_builds.sh "$D/cancho_code" "$s13" "$D/forge"
 rm -rf "$s13"
