@@ -1724,7 +1724,7 @@ journal by hand (a backup kept) and the company ran again.
 
 ## 44. The repository's whole suite before a patch is accepted: `suite`
 
-**Status: built, tested with a stand-in build tool, and measured once on a real model: the measurement fails (section 44.2), so no live row has it** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
+**Status: built, tested with a stand-in build tool, and measured once on a real model: the measurement fails (section 44.2), so no live row has it. The two faults it found in the machinery are corrected since, and not measured again (section 44.3)** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
 
 **Why.** The build tool runs the repository's unit tests and the script tests a change itself adds (section 29), not the scripts that were
 there. In the second backlog trial (`backlog-trial-2.md`) five of sixteen pull requests were red in the repository's CI on tests that were there
@@ -1743,11 +1743,15 @@ fails, **anything else** (or the time running out) it could not say.
 
 * It passes: the step goes on as before. `report.json` says `"suite":"passed"`.
 * It could not say: `suite-unavailable`, the step is held, no model is asked.
-* It fails: **one more build**. The build tool runs as a retry does (section 35), from the base plus its own patch, with refactor's rules and at
-  most two attempts. Its request is the change's, a fixed frame (make the smallest change that makes the suite pass; keep what was asked for;
+* It fails: the command is run **once more on the same files** (`<ev>/suite-1-again.log`), and that run's answer is the one taken. Passing, the
+  step goes on and no model is asked; `report.json` says `"suite":"passed-again"`, so a flaky test, or a race the change itself brings, is on
+  record and not hidden. *(Added 2026-12-13, section 44.3.)*
+* It fails twice: **one more build**. The build tool runs as a retry does (section 35), from the base plus its own patch, with refactor's rules, at
+  most two attempts and **at most two model calls** in them (`cancho-build --max-calls 2`). Its request is the change's, a fixed frame (make the smallest change that makes the suite pass; keep what was asked for;
   correct the code when it is at fault; edit an existing test only when it contradicts the request or keeps a list the change has to be in; never
-  weaken one) and the last 6,000 bytes of what the suite said. The whole change against the base is put together, regenerated and put to the
-  suite again (`<ev>/suite-2.log`). Passing, it is the step's patch (`"suite":"mended"`); failing, or with no answer from the build,
+  weaken one) and the last 6,000 bytes of what the suite said the second time. The whole change against the base is put together, regenerated and put to the
+  suite again (`<ev>/suite-2.log`, and `suite-2-again.log` after a failure). Passing, it is the step's patch (`"suite":"mended"`, or `"mended-again"` when
+  it passed the second time only); failing twice, or with no answer from the build,
   `suite-failed`, and the step is held. The patch's bounds and the step's check judge what is left, as ever.
 
 The checkout is asked for its state once more at the end (`repo-checkout-changed`).
@@ -1766,9 +1770,9 @@ and did not add. It is there for every change with a pull request text of its ow
 
 **What it costs.** A change whose suite passes pays the suite's time and no tokens. One whose suite fails pays for a second build inside the same
 start, and the per-change cap (section 23) is read between starts, not inside one, so such a change can end over its cap by up to that build
-(measured: 0.11 to 0.24 USD for four builds, 0.83 for a fifth; section 44.2). What
-it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the two suites
-together: a time left too short for the suite is `suite-unavailable`.
+(measured before the bound on calls: 0.11 to 0.24 USD for four builds, 0.83 for a fifth; section 44.2; two calls are at most about 0.34, section
+44.3). What it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the runs of the
+suite, four at most, together: a time left too short for the suite is `suite-unavailable`.
 
 ### 44.1 The measurement: the trial's five red patches (the rule, fixed 2026-12-12 before any model call)
 
@@ -1819,3 +1823,19 @@ What the three misses say:
 
 **So the key is not for a live row yet.** Before it is: a failed suite is run again before it is believed, and the second build gets a spend bound
 of its own. A new measurement needs a new set, since these five have now been used to tune it.
+
+### 44.3 The two corrections (2026-12-13, not measured on a model)
+
+**A failure is believed when it is there twice.** A red suite is run again on the same files before anything follows from it, for the first patch
+and for the answered one. This makes a flake rarer, it does not remove it. Change 158's suite was red, then red, green, red on the same files:
+at that rate two runs are both red about half the time, and a good change is still refused. The cure for such a test is to mend the test. The other side: a fault the
+change brings that shows only sometimes is now accepted more easily than by one run, which is why `report.json` keeps the word `-again`.
+
+**The second build has two model calls.** An attempt is up to three calls, since a cut-off reply is asked again with twice the output limit, so
+attempts could not bound the money. Calls can: `cancho-build --max-calls` (cancho-code pull request 157, `docs/repo-patch.md`, "A bound on the calls") counts them
+over all the attempts. At the live model's long-prompt prices (0.50 in, 2.50 out, USD per million, table of 2026-10-14) the first two of
+change 162's six calls cost 0.29 USD, not 0.83, and two calls that each fill 160,000 tokens in and 32,000 out cost 0.34. Every build that gave an
+answer in section 44.2 gave it within two calls.
+
+It is a bound on one build, not on the change: a first build near the cap of 0.50 and a second one still end over it. The build tool has to be one
+that knows `--max-calls`; an older one refuses the option (exit 2) and the change ends `suite-failed`.

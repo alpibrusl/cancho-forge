@@ -371,13 +371,13 @@ pub fn build_script[&h, &t, &e, &k, &a, &c, &p, &m, &y](heap: &!h Heap, tools: &
 }
 
 // The build that answers a failed suite (docs/company.md section 44): a retry's, with the request in `<ev>/suite-change.txt` and at most two
-// attempts, fewer when the operator allows fewer.
+// attempts, fewer when the operator allows fewer, and at most two model calls in them all (cancho-code `--max-calls`): an attempt is up to three.
 pub fn mend_build_script[&h, &t, &e, &k, &a, &p, &m](heap: &!h Heap, tools: &t [byte], ev: &e [byte], checker: &k [byte], agent: &a [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int) -> [heap] buffer.Buffer {
     var most = 2;
     if attempts == 1 {
         most = 1;
     }
-    return build_text(heap, tools, ev, checker, agent, "suite-change.txt", "retry", provider, model, most, agent_seconds);
+    return buffer.append(heap, build_text(heap, tools, ev, checker, agent, "suite-change.txt", "retry", provider, model, most, agent_seconds), " --max-calls 2");
 }
 
 fn build_text[&h, &t, &e, &k, &a, &f, &c, &p, &m](heap: &!h Heap, tools: &t [byte], ev: &e [byte], checker: &k [byte], agent: &a [byte], request_file: &f [byte], kind: &c [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int) -> [heap] buffer.Buffer {
@@ -427,10 +427,15 @@ pub fn derive_append_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buf
 
 // The repository's whole suite (a row's `suite`, docs/company.md section 44), run `n`: `command` (checked by `repo_row.script_command_ok`) in
 // `<ev>/suite`, a copy of `<ev>/fresh` with the patch applied, its output in `<ev>/suite-<n>.log`. Exit 0 it passed, 4 it failed (the command
-// ended 1), 5 it could not say (any other ending), 3 the copy could not be made.
-pub fn suite_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte], n: int) -> [heap] buffer.Buffer {
+// ended 1), 5 it could not say (any other ending), 3 the copy could not be made. `again`: the same files once more, after a run that failed
+// (`<ev>/suite-<n>-again.log`, a run `n` that did not fail leaves none).
+pub fn suite_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte], n: int, again: bool) -> [heap] buffer.Buffer {
     var b = cat3(heap, buffer.empty(heap, 512), "exec 2>&1; E='", ev, "'; S=\"$E/suite\"; L=\"$E/suite-");
-    b = buffer.append(heap, buffer.push_nat(heap, b, n), ".log\"; rm -rf \"$S\" \"$L\"; cp -R \"$E/fresh\" \"$S\" && (cd \"$S\" && patch -p1 -s -i \"$E/change.patch\") || { rm -rf \"$S\"; exit 3; }; (cd \"$S\" && ");
+    b = buffer.push_nat(heap, b, n);
+    if again {
+        b = buffer.append(heap, b, "-again");
+    }
+    b = buffer.append(heap, b, ".log\"; rm -rf \"$S\" \"$L\"; cp -R \"$E/fresh\" \"$S\" && (cd \"$S\" && patch -p1 -s -i \"$E/change.patch\") || { rm -rf \"$S\"; exit 3; }; (cd \"$S\" && ");
     b = buffer.append(heap, buffer.append(heap, b, command), ") > \"$L\" 2>&1; s=$?; rm -rf \"$S\"; case $s in 0) exit 0;; 1) exit 4;; esac; exit 5");
     return b;
 }
@@ -438,7 +443,7 @@ pub fn suite_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte
 // What the suite's answer needs, kept before the regeneration of `derive` joins the patch: the build's own patch, `<ev>/first.patch`. What an
 // earlier run of the step left of the suite is removed.
 pub fn suite_keep_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
-    let b = cat3(heap, buffer.empty(heap, 256), "exec 2>&1; E='", ev, "'; rm -rf \"$E/first.patch\" \"$E/suite\" \"$E/suite-1.log\" \"$E/suite-2.log\" \"$E/suite-change.txt\"; ");
+    let b = cat3(heap, buffer.empty(heap, 256), "exec 2>&1; E='", ev, "'; rm -rf \"$E/first.patch\" \"$E/suite\" \"$E/suite-1.log\" \"$E/suite-1-again.log\" \"$E/suite-2.log\" \"$E/suite-2-again.log\" \"$E/suite-change.txt\"; ");
     return buffer.append(heap, b, "cp \"$E/change.patch\" \"$E/first.patch\"");
 }
 
@@ -447,7 +452,7 @@ pub fn suite_keep_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer
 pub fn mend_script[&h, &e](heap: &!h Heap, ev: &e [byte]) -> [heap] buffer.Buffer {
     var b = cat3(heap, buffer.empty(heap, 2048), "exec 2>&1; E='", ev, "'; rm -rf \"$E/base\" \"$E/prior.patch\" \"$E/suite-change.txt\"; cp \"$E/first.patch\" \"$E/prior.patch\" && cp -R \"$E/fresh\" \"$E/base\" || exit 2; { cat \"$E/");
     b = cat3(heap, b, change_file(), "\" && printf '%s\\n' '", mend_frame());
-    return buffer.append(heap, b, "' && tail -c 6000 \"$E/suite-1.log\" | LC_ALL=C tr -cd '\\11\\12\\40-\\176'; } > \"$E/suite-change.txt\" || exit 2");
+    return buffer.append(heap, b, "' && tail -c 6000 \"$E/suite-1-again.log\" | LC_ALL=C tr -cd '\\11\\12\\40-\\176'; } > \"$E/suite-change.txt\" || exit 2");
 }
 
 // No quote and no backslash: it goes between single quotes.
