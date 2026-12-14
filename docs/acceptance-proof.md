@@ -1,8 +1,8 @@
 # The acceptance proof: what lets Forge merge its own pull request
 
 *Designed 2026-12-10, during the first backlog trial ([`backlog-trial.md`](backlog-trial.md)). Revised 2026-12-14, after the second one and before any
-code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **Nothing here is
-built.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
+code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **The form
+and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); nothing starts the runner yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
 evidence (section 3.3); 4, watching `main` and undoing a merge. Section 7 says what none of the four does.*
 
 ## 1. The question
@@ -69,25 +69,32 @@ script a model wrote is a program that has to be contained. A proof is a file of
 ```json
 {"cases": [
   {"name": "count-lines with bytes is refused", "covers": [1],
-   "files": [{"path": "notes.txt", "text": "one\ntwo\nthree\n"}],
-   "run": [{"argv": ["peek", "--bytes", "0:3", "--count-lines", "notes.txt"], "stdin": "",
-            "expect": {"exit": 2, "json": [["/error/rule", "is", "args.conflict"]]}}],
-   "after": [{"path": "notes.txt", "text": "one\ntwo\nthree\n"}]},
+   "files": [{"path": "notes.txt", "content": "one\ntwo\nthree\n"}],
+   "run": [{"argv": ["peek", "--bytes", "0:3", "--count-lines", "notes.txt"],
+            "expect": {"exit": 2, "json": [{"at": "/error/rule", "is": "args.conflict"}],
+                       "files": [{"path": "notes.txt", "content": "one\ntwo\nthree\n"}]}}]},
   {"name": "count-lines with lines still counts", "covers": [2], "holds_today": true, "...": "..."}
  ], "not_covered": [{"line": 4, "why": "a-test"}]}
 ```
 
-* **`files`**: what is there before: a path, a mode, a kind (`file`, `directory`, `fifo`, `link`) and, for a file, its content as a list of parts: `text`,
-  `hex`, or either of them with a `times` (a long name, the zeros of an archive). An argument is written the same way, since some defects are in bytes that are not text. **`run`**: one or more commands in order. **`after`**: what must be there at the end: a file's content, mode, or absence.
-* **`expect`**: the exit code (`is` or `is-not`), and on standard output's JSON records a pointer with `is`, `is-not`, `has`, `has-not`, `absent`, or
-  `declared` (the rule is in the tool's own `introspect` table with this exit code, which #157 was not). `any_of` holds two or more
-  such answers, for an issue that allows either ("replaced, or refused by a rule").
+*(Corrected while it was built, 2026-12-14: a check is an object and not a list of three, `after` became `files` of each command's `expect`, and the checks `are`, `starts`,
+`empty`, `above` and `count`, the record's kind `of`, and the checks on the text of the two streams were added. `src/proof_form.cho` has the whole form at its head.)*
+
+* **`files`**: what is there before: a path, a mode, a kind (`file`, `directory`, `fifo`, `link`) and, for a file, its content. A path, a content, an argument and the standard input
+  are each a string or a list of parts: `text` or `hex`, each with an optional `times` (a long name, the zeros of an archive; some defects are in bytes that are not text), and,
+  in an argument only, `dir`, the case's own directory. **`run`**: one to eight commands in order.
+* **`expect`**: the exit code (`exit`, `exit_not`); in standard output's JSON, one document or one a line, a pointer `at` (`of`: only in records of this `type`) with `is`, `are` (the
+  values of all records, in order), `is_not`, `has`, `has_not`, `starts`, `empty`, `above`, `count`, or `declared` (the rule is in the tool's own `introspect` table with this exit
+  code, which #157 was not); in the text of the two streams, `has`, `has_not`, `line` or `is`; and `files`, what must be there after the command: a content, a mode, a kind, or
+  `absent`. `any_of` holds two to four such answers, for an issue that allows either ("replaced, or refused by a rule").
+* **A command that does not exit by itself fails its case**, whatever is expected: a tool that traps does not meet "anything but exit 4". Output that is not JSON meets no check on
+  JSON, an absence included.
 * **Nothing in it is a program.** `argv[0]` is the name of a tool the repository builds, never a path and never a shell; a path in `files` and `after` is relative, with no `..`; the
   runner makes a new directory for each case. What the model can make Forge do is run the tool under test on files of the model's choice.
-* **What it cannot say**, from reading what the finders' 38 proofs of the two trials do, not from converting them. Two hold a file lock while the tool runs, and three
-  build the tool `run` again with programs of their own: the form says neither. Six write an archive header byte by byte: the form can hold the bytes, but a model has to get a
-  checksum right to write them. The other 27 place files, run a tool and read its answer. A line the form cannot say is `cannot-say`, and its pull request
-  waits for a person.
+* **What it cannot say**, from writing the finders' 38 proofs of the two trials as cases (section 6, M0): six of them. Two hold a file lock while the tool runs, three build the tool
+  `run` again with programs of their own, and one gives a later command what an earlier one printed (a token). *(This said five, from reading them; the token was found by trying.)*
+  Nor can it say "the answer fits its schema", which the finders' scripts check on nearly every answer. Six of the 32 hold an archive's bytes: the form can hold them, but a model
+  has to get a checksum right to write them. A line the form cannot say is `cannot-say`, and its pull request waits for a person.
 
 The runner is started by the operator's command, as `suite` is, so that it runs where the repository's tests do (for cancho-tools, a Linux container with no network).
 
@@ -145,7 +152,9 @@ needs the repository to run case files in its gate, which none does, and is not 
 * The policy, which repositories have `acceptance` in `require`, and the operator grant for `repo.proof`.
 * Reverting a merge. Forge never reverts on its own; a revert inside the trial window of section 6 counts against it.
 
-### 3.5 Refusals *(designed)*
+### 3.5 Refusals
+
+The runner says six of these now (`architecture.md` section 7); the others are designed.
 
 | tag | meaning |
 |---|---|
@@ -177,7 +186,7 @@ Each gets a test that reaches it when it is built, as every refusal does.
 
 ## 5. Build order
 
-1. The form and its runner (a cancho program; no model), and M0.
+1. The form and its runner (a cancho program; no model), and M0. *(Built and passed, 2026-12-14.)*
 2. The proof step, `repo.proof`, and **M2 before anything else is built on it**: if the model cannot write proofs, the rest has no use. *(Until 2026-12-14 this was last.)*
 3. `company.change.proof`, the `proofs/` directory, the runs on the base and on the head, the section in the pull request, the item `acceptance` in
    `src/merge_policy.cho`, in shadow: the verdict that says `merge-evidence-missing: gate` on every pull request today gets its first facts, and D4's count of
@@ -192,6 +201,29 @@ of 2026-12-10 was changed; M2 got one more to meet.
 **M0, the form** (no model). The session writes the finders' proofs of both trials, 38, as cases. Pass: at least **30 of 38** can be said, and each of those
 agrees with the finder's script on the base commit and on every patch and pull request of the same issue. One disagreement that is the runner's fault is mended and all are run
 again. Fewer than 30: the form is wrong and is designed again before a model is asked for anything.
+
+*M0's result (2026-12-14): **passes, 32 of 38.*** `spike/proof/cases` holds the 32, `spike/proof/m0.tsv` every run. The tools of 64 trees were built in the suite's container: the
+two commits the issues were filed on, the 30 pull requests of both trials, and the pool's 32 patches of the first trial's issues.
+
+| | runs | agree with the finder's script |
+|---|---|---|
+| on the base commit, twice each: what holds today holds, the rest fails | 32 | 32 |
+| trees the finder's script passes | 49 | 49 |
+| trees it fails | 10 | 10 |
+
+What the numbers do not say:
+
+* **They are fewer than they look.** Most live patches are a pull request too: the 59 trees are 45 different builds, and the 10 failing ones 7.
+* **The session wrote these cases, knowing the finders' scripts and which pull requests were wrong.** M0 says the form can hold such proofs, not that a model writes them from an
+  issue. That is M2.
+* **#125 fails its proof here only because of a check copied from the finder's**: a refusal carries no `data`. Without that line it passes. The finder had it from the tool's schema,
+  which the form does not know, and an issue does not say it. Its CI was red for the same reason, so it is the whole suite (piece 1) that stops this kind, not the proof.
+* **#119's check is narrower than the finder's**: "does not say 243 bytes", where the script refuses any limit the name is within. The form has no arithmetic on text.
+* **Three of the 32 were never seen to pass** (#128, #131, #135), because no right patch of those issues exists. They fail where they should; that they would let a right fix
+  through is not shown.
+* **The run on the base found two mistakes in the cases themselves.** Two `holds_today` cases expected what the tool does not do (a dry run that would change something exits 9, not
+  0; `token --format` gives several errors, not one). The verdict was `proof-wrong-about-today`, both were corrected, and only then did the proofs meet a patch. So that rule
+  catches a writer who misread the tool, which is what it is for.
 
 **M1, replay.** The trial's proofs and pull requests, as recorded in `cancho-company/trial/`, run through the built gate. Pass: the gate
 would merge exactly the pull requests the trial merged and refuse exactly the ones it did not, for the same reason.

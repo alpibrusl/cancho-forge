@@ -1,0 +1,599 @@
+edition 9;
+module forge.proof_form;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+
+// The acceptance proof's form (docs/acceptance-proof.md section 3.0): a JSON file of cases, data a model wrote. `check` says whether a file is
+// of the form, and `value` gives the bytes a value stands for. Pure but for the heap: it opens no file and starts nothing.
+//
+//   proof   {"cases": [1 to 32 of case], "not_covered": [up to 32 of {"line": n, "why": "a-test" | "cannot-say"}]?}
+//   case    {"name": text, "covers": [1 to 16 line numbers], "holds_today": bool?, "files": [up to 32 of file]?, "run": [1 to 8 of run]}
+//   file    {"path": value, "kind": "file" | "directory" | "fifo" | "link"?, "mode": "755"?, "content": value?, "target": value?}
+//   run     {"argv": [tool name, then up to 63 of value], "stdin": value?, "expect": expect}
+//   expect  {"exit": n?, "exit_not": n?, "json": [check]?, "stdout": [text check]?, "stderr": [text check]?, "files": [file check]?,
+//            "any_of": [2 to 4 of expect, with no any_of]?}, at least one of them
+//   check   {"of": the record's "type"?, "at": a JSON pointer, and one of is, are, is_not, has, has_not, starts, empty, above, count, declared}
+//   text check   one of {"has": value}, {"has_not": value}, {"line": value}, {"is": value}
+//   file check   {"path": value, "kind": "absent" | "file" | "directory" | "fifo" | "link"?, "content": value?, "mode": "755"?}
+//   value   a string, or a list of parts {"text": string, "times": n?}, {"hex": string, "times": n?} and, in argv only, {"dir": ""}: the
+//           case's own directory, absolute
+
+pub fn max_bytes() -> [] int {
+    return 1048576;
+}
+
+// The most bytes one value may stand for.
+pub fn max_value() -> [] int {
+    return 4194304;
+}
+
+fn hex_digit(c: int) -> [] int {
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    return 0 - 1;
+}
+
+// The string at `node`, decoded, at the end of `b`.
+pub fn decode[&h, &s, &t](heap: &!h Heap, b: buffer.Buffer, src: &s [byte], tp: &t [int], node: int) -> [heap] buffer.Buffer {
+    if json.string_plain(tp, node) {
+        return buffer.append(heap, b, json.string_view(src, tp, node));
+    }
+    let n = json.string_length(src, tp, node);
+    if n < 1 {
+        return b;
+    }
+    var out = b;
+    let room = box_slice(heap, n, byte_of(0));
+    borrow mut room as &!r in {
+        let view = contents(r);
+        json.string_into(src, tp, node, view);
+        out = buffer.append(heap, out, view);
+    }
+    unbox_slice(heap, room);
+    return out;
+}
+
+fn push_hex[&h, &s](heap: &!h Heap, b: buffer.Buffer, text: &s [byte]) -> [heap] buffer.Buffer {
+    var out = b;
+    var i = 0;
+    while i + 1 < len(text) {
+        out = buffer.push(heap, out, byte_of(hex_digit(int_of(text[i])) * 16 + hex_digit(int_of(text[i + 1]))));
+        i = i + 2;
+    }
+    return out;
+}
+
+// The bytes of the value at `node`, which `check` accepted; `dir` is the case's directory. No node: no bytes.
+pub fn value[&h, &s, &t, &d](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int, dir: &d [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.empty(heap, 64);
+    if node < 0 {
+        return b;
+    }
+    if json.is_string(tp, node) {
+        return decode(heap, b, src, tp, node);
+    }
+    let n = json.count(tp, node);
+    var k = node + 1;
+    var j = 0;
+    while j < n {
+        let times = json.get(src, tp, k, "times");
+        var left = 1;
+        if times >= 0 {
+            left = json.to_int(src, tp, times);
+        }
+        let text = json.get(src, tp, k, "text");
+        let hex = json.get(src, tp, k, "hex");
+        while left > 0 {
+            if text >= 0 {
+                b = decode(heap, b, src, tp, text);
+            } else if hex >= 0 {
+                b = push_hex(heap, b, json.string_view(src, tp, hex));
+            } else {
+                b = buffer.append(heap, b, dir);
+            }
+            left = left - 1;
+        }
+        k = json.skip(tp, k);
+        j = j + 1;
+    }
+    return b;
+}
+
+fn int_in[&s, &t](src: &s [byte], tp: &t [int], node: int, low: int, high: int) -> [] bool {
+    if node < 0 || !json.is_int(tp, node) || !json.fits_int(src, tp, node) {
+        return false;
+    }
+    let n = json.to_int(src, tp, node);
+    return n >= low && n <= high;
+}
+
+// Is every key of the object `node` one of `words` (each between spaces)?
+fn keys_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, words: &static [byte]) -> [] bool {
+    if node < 0 || !json.is_object(tp, node) {
+        return false;
+    }
+    var j = node + 1;
+    var left = json.count(tp, node);
+    while left > 0 {
+        if !json.string_plain(tp, j) || !word_in(words, json.string_view(src, tp, j)) {
+            return false;
+        }
+        j = json.skip(tp, j + 1);
+        left = left - 1;
+    }
+    return true;
+}
+
+fn word_in[&k](words: &static [byte], key: &k [byte]) -> [] bool {
+    if len(key) == 0 || bytes.find(key, " ") >= 0 {
+        return false;
+    }
+    var i = 0;
+    while i + len(key) + 2 <= len(words) {
+        if int_of(words[i]) == 32 && int_of(words[i + len(key) + 1]) == 32 && bytes.equal(words[i + 1..i + 1 + len(key)], key) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn one_of[&s, &t](src: &s [byte], tp: &t [int], node: int, words: &static [byte]) -> [] bool {
+    return node >= 0 && json.string_plain(tp, node) && word_in(words, json.string_view(src, tp, node));
+}
+
+// How many bytes one part stands for, once; -1 for what is not a part.
+fn part_size[&s, &t](src: &s [byte], tp: &t [int], k: int, dirs: bool) -> [] int {
+    if !keys_ok(src, tp, k, " text hex dir times ") {
+        return 0 - 1;
+    }
+    let text = json.get(src, tp, k, "text");
+    let hex = json.get(src, tp, k, "hex");
+    let dir = json.get(src, tp, k, "dir");
+    let times = json.get(src, tp, k, "times");
+    var keys = 1;
+    if times >= 0 {
+        keys = 2;
+    }
+    if json.count(tp, k) != keys || times >= 0 && !int_in(src, tp, times, 0, max_value()) {
+        return 0 - 1;
+    }
+    if text >= 0 && json.is_string(tp, text) {
+        return json.string_length(src, tp, text);
+    }
+    if hex >= 0 && json.string_plain(tp, hex) {
+        let h = json.string_view(src, tp, hex);
+        var i = 0;
+        while i < len(h) {
+            if hex_digit(int_of(h[i])) < 0 {
+                return 0 - 1;
+            }
+            i = i + 1;
+        }
+        if len(h) % 2 != 0 {
+            return 0 - 1;
+        }
+        return len(h) / 2;
+    }
+    if dir >= 0 && dirs && times < 0 && json.string_plain(tp, dir) && len(json.string_view(src, tp, dir)) == 0 {
+        return 4096;
+    }
+    return 0 - 1;
+}
+
+fn value_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, dirs: bool) -> [] bool {
+    if node < 0 {
+        return false;
+    }
+    if json.is_string(tp, node) {
+        return true;
+    }
+    if !json.is_array(tp, node) || json.count(tp, node) > 64 {
+        return false;
+    }
+    var total = 0;
+    let n = json.count(tp, node);
+    var k = node + 1;
+    var j = 0;
+    while j < n {
+        let size = part_size(src, tp, k, dirs);
+        if size < 0 {
+            return false;
+        }
+        let times = json.get(src, tp, k, "times");
+        if times >= 0 {
+            let t = json.to_int(src, tp, times);
+            if size > 0 && t > max_value() / size {
+                return false;
+            }
+            total = total + size * t;
+        } else {
+            total = total + size;
+        }
+        if total > max_value() {
+            return false;
+        }
+        k = json.skip(tp, k);
+        j = j + 1;
+    }
+    return true;
+}
+
+// A path beneath the case's directory: 1 to 4,096 bytes, no NUL, no empty, `.` or `..` component.
+pub fn path_ok[&p](path: &p [byte]) -> [] bool {
+    if len(path) == 0 || len(path) > 4096 {
+        return false;
+    }
+    var start = 0;
+    var i = 0;
+    while i <= len(path) {
+        var c = 47;
+        if i < len(path) {
+            c = int_of(path[i]);
+        }
+        if c == 0 {
+            return false;
+        }
+        if c == 47 {
+            let part = path[start..i];
+            if len(part) == 0 || bytes.equal(part, ".") || bytes.equal(part, "..") {
+                return false;
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn path_value_ok[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int) -> [heap] bool {
+    if !value_ok(src, tp, node, false) {
+        return false;
+    }
+    let b = value(heap, src, tp, node, "");
+    var yes = false;
+    borrow b as &v in {
+        yes = path_ok(buffer.bytes(v));
+    }
+    buffer.drop(heap, b);
+    return yes;
+}
+
+// Three octal digits.
+fn mode_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if !json.string_plain(tp, node) || len(json.string_view(src, tp, node)) != 3 {
+        return false;
+    }
+    let m = json.string_view(src, tp, node);
+    var i = 0;
+    while i < 3 {
+        if int_of(m[i]) < 48 || int_of(m[i]) > 55 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The mode of a `mode` node, or `other` when there is none.
+pub fn mode_of[&s, &t](src: &s [byte], tp: &t [int], node: int, other: int) -> [] int {
+    if node < 0 {
+        return other;
+    }
+    let m = json.string_view(src, tp, node);
+    return (int_of(m[0]) - 48) * 64 + (int_of(m[1]) - 48) * 8 + int_of(m[2]) - 48;
+}
+
+pub fn is[&s, &t](src: &s [byte], tp: &t [int], node: int, text: &static [byte]) -> [] bool {
+    return node >= 0 && json.is_string(tp, node) && json.string_equals(src, tp, node, text);
+}
+
+fn file_ok[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], f: int) -> [heap] bool {
+    if !keys_ok(src, tp, f, " path kind mode content target ") || !path_value_ok(heap, src, tp, json.get(src, tp, f, "path")) {
+        return false;
+    }
+    let kind = json.get(src, tp, f, "kind");
+    let mode = json.get(src, tp, f, "mode");
+    let content = json.get(src, tp, f, "content");
+    let target = json.get(src, tp, f, "target");
+    if kind >= 0 && !one_of(src, tp, kind, " file directory fifo link ") || mode >= 0 && !mode_ok(src, tp, mode) {
+        return false;
+    }
+    let plain = kind < 0 || is(src, tp, kind, "file");
+    if content >= 0 && !(plain && value_ok(src, tp, content, false)) {
+        return false;
+    }
+    if is(src, tp, kind, "link") {
+        return mode < 0 && value_ok(src, tp, target, false);
+    }
+    return target < 0;
+}
+
+// A JSON pointer: empty, or `/` and a name, again and again. No `~`, so no name with a slash in it.
+fn pointer_ok[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if node < 0 || !json.string_plain(tp, node) {
+        return false;
+    }
+    let p = json.string_view(src, tp, node);
+    return len(p) == 0 || int_of(p[0]) == 47 && bytes.find(p, "~") < 0;
+}
+
+fn check_ok[&s, &t](src: &s [byte], tp: &t [int], c: int) -> [] bool {
+    if !keys_ok(src, tp, c, " of at is are is_not has has_not starts empty above count declared ") {
+        return false;
+    }
+    let of = json.get(src, tp, c, "of");
+    var keys = 2;
+    if of >= 0 {
+        keys = 3;
+        if !json.is_string(tp, of) {
+            return false;
+        }
+    }
+    if json.count(tp, c) != keys || !pointer_ok(src, tp, json.get(src, tp, c, "at")) {
+        return false;
+    }
+    if json.get(src, tp, c, "is") >= 0 || json.get(src, tp, c, "is_not") >= 0 {
+        return true;
+    }
+    let are = json.get(src, tp, c, "are");
+    if are >= 0 {
+        return json.is_array(tp, are);
+    }
+    let has = json.get(src, tp, c, "has");
+    let hasnt = json.get(src, tp, c, "has_not");
+    let starts = json.get(src, tp, c, "starts");
+    if has >= 0 || hasnt >= 0 || starts >= 0 {
+        return value_ok(src, tp, has + hasnt + starts + 2, false);
+    }
+    let empty = json.get(src, tp, c, "empty");
+    if empty >= 0 {
+        return json.is_bool(tp, empty);
+    }
+    let declared = json.get(src, tp, c, "declared");
+    if declared >= 0 {
+        return json.to_bool(tp, declared);
+    }
+    return int_in(src, tp, json.get(src, tp, c, "count") + json.get(src, tp, c, "above") + 1, 0 - 1, 9007199254740992);
+}
+
+fn text_checks_ok[&s, &t](src: &s [byte], tp: &t [int], list: int) -> [] bool {
+    if list < 0 {
+        return true;
+    }
+    if !json.is_array(tp, list) || json.count(tp, list) > 32 {
+        return false;
+    }
+    let n = json.count(tp, list);
+    var k = list + 1;
+    var j = 0;
+    while j < n {
+        if !keys_ok(src, tp, k, " has has_not line is ") || json.count(tp, k) != 1 || !value_ok(src, tp, k + 2, false) {
+            return false;
+        }
+        k = json.skip(tp, k);
+        j = j + 1;
+    }
+    return true;
+}
+
+fn file_checks_ok[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], list: int) -> [heap] bool {
+    if list < 0 {
+        return true;
+    }
+    if !json.is_array(tp, list) || json.count(tp, list) > 32 {
+        return false;
+    }
+    let n = json.count(tp, list);
+    var k = list + 1;
+    var j = 0;
+    while j < n {
+        if !keys_ok(src, tp, k, " path kind content mode ") || !path_value_ok(heap, src, tp, json.get(src, tp, k, "path")) || json.count(tp, k) < 2 {
+            return false;
+        }
+        let kind = json.get(src, tp, k, "kind");
+        let mode = json.get(src, tp, k, "mode");
+        let content = json.get(src, tp, k, "content");
+        if kind >= 0 && !one_of(src, tp, kind, " absent file directory fifo link ") || mode >= 0 && !mode_ok(src, tp, mode) || content >= 0 && !value_ok(src, tp, content, false) {
+            return false;
+        }
+        if is(src, tp, kind, "absent") && json.count(tp, k) != 2 || content >= 0 && kind >= 0 && !is(src, tp, kind, "file") {
+            return false;
+        }
+        k = json.skip(tp, k);
+        j = j + 1;
+    }
+    return true;
+}
+
+fn expect_ok[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], e: int, inner: bool) -> [heap] bool {
+    if !keys_ok(src, tp, e, " exit exit_not json stdout stderr files any_of ") || json.count(tp, e) == 0 {
+        return false;
+    }
+    let exit = json.get(src, tp, e, "exit");
+    let exit_not = json.get(src, tp, e, "exit_not");
+    if exit >= 0 && !int_in(src, tp, exit, 0, 127) || exit_not >= 0 && !int_in(src, tp, exit_not, 0, 127) {
+        return false;
+    }
+    if !text_checks_ok(src, tp, json.get(src, tp, e, "stdout")) || !text_checks_ok(src, tp, json.get(src, tp, e, "stderr")) || !file_checks_ok(heap, src, tp, json.get(src, tp, e, "files")) {
+        return false;
+    }
+    let checks = json.get(src, tp, e, "json");
+    if checks >= 0 {
+        if !json.is_array(tp, checks) || json.count(tp, checks) > 32 {
+            return false;
+        }
+        var k = checks + 1;
+        var left = json.count(tp, checks);
+        while left > 0 {
+            if !check_ok(src, tp, k) {
+                return false;
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+    }
+    let any = json.get(src, tp, e, "any_of");
+    if any < 0 {
+        return true;
+    }
+    if inner || !json.is_array(tp, any) || json.count(tp, any) < 2 || json.count(tp, any) > 4 {
+        return false;
+    }
+    var k = any + 1;
+    var left = json.count(tp, any);
+    while left > 0 {
+        if !expect_ok(heap, src, tp, k, true) {
+            return false;
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return true;
+}
+
+// A tool's name: 1 to 64 of a-z, 0-9, `_` and `-`, a letter first. Never a path.
+pub fn tool_ok[&n](name: &n [byte]) -> [] bool {
+    if len(name) == 0 || len(name) > 64 || !bytes.is_lower(int_of(name[0])) {
+        return false;
+    }
+    var i = 0;
+    while i < len(name) {
+        let c = int_of(name[i]);
+        if !bytes.is_lower(c) && !bytes.is_digit(c) && c != 45 && c != 95 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn run_reason[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], r: int) -> [heap] &static [byte] {
+    if !keys_ok(src, tp, r, " argv stdin expect ") {
+        return "a run is {argv, stdin?, expect}";
+    }
+    let argv = json.get(src, tp, r, "argv");
+    if argv < 0 || !json.is_array(tp, argv) || json.count(tp, argv) < 1 || json.count(tp, argv) > 64 {
+        return "argv is a list of 1 to 64 values";
+    }
+    if !json.string_plain(tp, argv + 1) || !tool_ok(json.string_view(src, tp, argv + 1)) {
+        return "argv begins with the name of a tool, not a path";
+    }
+    var k = json.skip(tp, argv + 1);
+    var left = json.count(tp, argv) - 1;
+    while left > 0 {
+        if !value_ok(src, tp, k, true) {
+            return "an argument is a string or a list of parts {text|hex|dir, times?}";
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    let stdin = json.get(src, tp, r, "stdin");
+    if stdin >= 0 && !value_ok(src, tp, stdin, false) {
+        return "stdin is a string or a list of parts {text|hex, times?}";
+    }
+    if !expect_ok(heap, src, tp, json.get(src, tp, r, "expect"), false) {
+        return "expect is not {exit, exit_not, json, stdout, stderr, files, any_of}, at least one of them, each of its shape";
+    }
+    return "";
+}
+
+fn case_reason[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], c: int) -> [heap] &static [byte] {
+    if !keys_ok(src, tp, c, " name covers holds_today files run ") {
+        return "a case is {name, covers, holds_today?, files?, run}";
+    }
+    let name = json.get(src, tp, c, "name");
+    if name < 0 || json.string_length(src, tp, name) < 1 || json.string_length(src, tp, name) > 200 {
+        return "name is a text of 1 to 200 bytes";
+    }
+    let covers = json.get(src, tp, c, "covers");
+    if covers < 0 || !json.is_array(tp, covers) || json.count(tp, covers) < 1 || json.count(tp, covers) > 16 {
+        return "covers is a list of 1 to 16 line numbers";
+    }
+    var k = covers + 1;
+    var left = json.count(tp, covers);
+    while left > 0 {
+        if !int_in(src, tp, k, 1, 99) {
+            return "covers is a list of 1 to 16 line numbers";
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    let today = json.get(src, tp, c, "holds_today");
+    if today >= 0 && !json.is_bool(tp, today) {
+        return "holds_today is true or false";
+    }
+    let files = json.get(src, tp, c, "files");
+    if files >= 0 {
+        if !json.is_array(tp, files) || json.count(tp, files) > 32 {
+            return "files is a list of at most 32";
+        }
+        k = files + 1;
+        left = json.count(tp, files);
+        while left > 0 {
+            if !file_ok(heap, src, tp, k) {
+                return "a file is {path, kind?, mode?, content?, target?}, its path beneath the case's directory";
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+    }
+    let runs = json.get(src, tp, c, "run");
+    if runs < 0 || !json.is_array(tp, runs) || json.count(tp, runs) < 1 || json.count(tp, runs) > 8 {
+        return "run is a list of 1 to 8 commands";
+    }
+    k = runs + 1;
+    left = json.count(tp, runs);
+    while left > 0 {
+        let why = run_reason(heap, src, tp, k);
+        if len(why) > 0 {
+            return why;
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return "";
+}
+
+// Why the parsed file is not of the form, "" when it is, and the case it is about (from 1; 0 for the file itself).
+pub fn check[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int]) -> [heap] (&static [byte], int) {
+    if !keys_ok(src, tp, 0, " cases not_covered ") {
+        return ("the file is {cases, not_covered?}", 0);
+    }
+    let cases = json.get(src, tp, 0, "cases");
+    if cases < 0 || !json.is_array(tp, cases) || json.count(tp, cases) < 1 || json.count(tp, cases) > 32 {
+        return ("cases is a list of 1 to 32", 0);
+    }
+    let open = json.get(src, tp, 0, "not_covered");
+    if open >= 0 {
+        if !json.is_array(tp, open) || json.count(tp, open) > 32 {
+            return ("not_covered is a list of at most 32", 0);
+        }
+        var k = open + 1;
+        var left = json.count(tp, open);
+        while left > 0 {
+            if !keys_ok(src, tp, k, " line why ") || !int_in(src, tp, json.get(src, tp, k, "line"), 1, 99) || !one_of(src, tp, json.get(src, tp, k, "why"), " a-test cannot-say ") {
+                return ("not_covered holds {line, why: a-test or cannot-say}", 0);
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+    }
+    var k = cases + 1;
+    var n = 1;
+    while n <= json.count(tp, cases) {
+        let why = case_reason(heap, src, tp, k);
+        if len(why) > 0 {
+            return (why, n);
+        }
+        k = json.skip(tp, k);
+        n = n + 1;
+    }
+    return ("", 0);
+}

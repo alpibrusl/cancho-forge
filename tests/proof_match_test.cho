@@ -1,0 +1,151 @@
+edition 9;
+
+import std.bytes;
+import std.json;
+import std.test;
+import forge.proof_match;
+
+// Unit tests for src/proof_match.cho (docs/acceptance-proof.md section 3.0). Run with `cancho test`.
+
+// Does the check `c` (its JSON) hold on the output `out`, the tool's table being `table` and its exit code 2?
+fn says[&h](heap: &!h Heap, c: &static [byte], out: &static [byte]) -> [heap] bool {
+    let table = "{\"rules\":[{\"rule\":\"args.bad\",\"exit\":2},{\"rule\":\"io.gone\",\"exit\":3}]}";
+    let tape = box_slice(heap, json.tape_len(c), 0);
+    let intro = box_slice(heap, json.tape_len(table), 0);
+    var yes = false;
+    borrow mut tape as &!a in {
+        borrow mut intro as &!b in {
+            let tp = contents(a);
+            let it = contents(b);
+            json.parse(c, tp);
+            json.parse(table, it);
+            yes = proof_match.check(heap, c, tp, 0, out, table, it, 2);
+        }
+    }
+    unbox_slice(heap, tape);
+    unbox_slice(heap, intro);
+    return yes;
+}
+
+fn one() -> [] &static [byte] {
+    return "{\"ok\":false,\"error\":{\"rule\":\"args.bad\",\"hint\":\"\"},\"data\":{\"n\":3,\"next\":null,\"lines\":[{\"text\":\"a\"},{\"text\":null}]}}\n";
+}
+
+fn many() -> [] &static [byte] {
+    return "{\"type\":\"entry\",\"path\":\"a\"}\n{\"type\":\"entry\",\"path\":\"b\"}\n{\"type\":\"end\",\"ok\":true}\n";
+}
+
+fn test_is_and_is_not[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(says(heap, "{\"at\":\"/error/rule\",\"is\":\"args.bad\"}", one()));
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"is\":\"args.worse\"}", one()));
+    test.assert(says(heap, "{\"at\":\"/data/lines/1/text\",\"is\":null}", one()));
+    test.assert(says(heap, "{\"at\":\"/data/lines\",\"is\":[{\"text\":\"a\"},{\"text\":null}]}", one()));
+    test.assert(!says(heap, "{\"at\":\"/data/lines\",\"is\":[{\"text\":\"a\"}]}", one()));
+    test.assert(says(heap, "{\"at\":\"/data/n\",\"is\":3}", one()));
+    test.assert(!says(heap, "{\"at\":\"/data/n\",\"is\":\"3\"}", one()));
+    // A value that is not there is not anything.
+    test.assert(!says(heap, "{\"at\":\"/data/none\",\"is\":null}", one()));
+    test.assert(says(heap, "{\"at\":\"/data/none\",\"is_not\":1}", one()));
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"is_not\":\"args.bad\"}", one()));
+    return 0;
+}
+
+fn test_objects_are_the_same_in_any_order[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(says(heap, "{\"at\":\"\",\"is\":{\"b\":1,\"a\":true}}", "{\"a\":true,\"b\":1}"));
+    test.assert(!says(heap, "{\"at\":\"\",\"is\":{\"b\":1,\"a\":true}}", "{\"a\":false,\"b\":1}"));
+    test.assert(!says(heap, "{\"at\":\"\",\"is\":{\"b\":1}}", "{\"a\":true,\"b\":1}"));
+    return 0;
+}
+
+fn test_the_records_of_a_stream[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"are\":[\"a\",\"b\"]}", many()));
+    test.assert(!says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"are\":[\"b\",\"a\"]}", many()));
+    test.assert(!says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"are\":[\"a\"]}", many()));
+    test.assert(!says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"are\":[\"a\",\"b\",\"c\"]}", many()));
+    test.assert(says(heap, "{\"of\":\"error\",\"at\":\"/error/rule\",\"are\":[]}", many()));
+    // `is` is about one value: two entries are not one.
+    test.assert(!says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"is\":\"a\"}", many()));
+    test.assert(says(heap, "{\"of\":\"end\",\"at\":\"/ok\",\"is\":true}", many()));
+    test.assert(says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"count\":2}", many()));
+    test.assert(!says(heap, "{\"of\":\"entry\",\"at\":\"/path\",\"count\":1}", many()));
+    return 0;
+}
+
+fn test_has_and_starts[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(says(heap, "{\"at\":\"/error/rule\",\"starts\":\"args.\"}", one()));
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"starts\":\"rgs\"}", one()));
+    test.assert(says(heap, "{\"at\":\"/error/rule\",\"has\":\"bad\"}", one()));
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"has_not\":\"bad\"}", one()));
+    test.assert(says(heap, "{\"at\":\"/argv\",\"has\":\"--create\"}", "{\"argv\":[\"write\",\"--create\"]}"));
+    test.assert(!says(heap, "{\"at\":\"/argv\",\"has_not\":\"--create\"}", "{\"argv\":[\"write\",\"--create\"]}"));
+    test.assert(says(heap, "{\"at\":\"/argv\",\"has_not\":\"--create\"}", "{\"argv\":null}"));
+    return 0;
+}
+
+fn test_empty_above_count[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(says(heap, "{\"at\":\"/error/hint\",\"empty\":true}", one()));
+    test.assert(!says(heap, "{\"at\":\"/error/hint\",\"empty\":false}", one()));
+    test.assert(says(heap, "{\"at\":\"/error/rule\",\"empty\":false}", one()));
+    // A value that is not there is empty, so a missing hint is not a hint.
+    test.assert(says(heap, "{\"at\":\"/error/none\",\"empty\":true}", one()));
+    test.assert(!says(heap, "{\"at\":\"/error/none\",\"empty\":false}", one()));
+    test.assert(says(heap, "{\"at\":\"/data/n\",\"above\":2}", one()));
+    test.assert(!says(heap, "{\"at\":\"/data/n\",\"above\":3}", one()));
+    test.assert(!says(heap, "{\"at\":\"/data/none\",\"above\":0}", one()));
+    test.assert(says(heap, "{\"at\":\"/repair\",\"count\":0}", one()));
+    test.assert(!says(heap, "{\"at\":\"/data\",\"count\":0}", one()));
+    return 0;
+}
+
+fn test_declared_is_the_rule_with_this_exit_code[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(says(heap, "{\"at\":\"/error/rule\",\"declared\":true}", one()));
+    // In the table, but with exit 3 and not the 2 the tool ended with.
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"declared\":true}", "{\"error\":{\"rule\":\"io.gone\"}}"));
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"declared\":true}", "{\"error\":{\"rule\":\"args.new\"}}"));
+    test.assert(!says(heap, "{\"at\":\"/error/rule\",\"declared\":true}", "{\"ok\":true}"));
+    return 0;
+}
+
+// What is not JSON meets no check, an absence included: a tool that prints nothing has not refused in the way asked.
+fn test_output_that_is_not_json[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(!says(heap, "{\"at\":\"/data\",\"count\":0}", ""));
+    test.assert(!says(heap, "{\"at\":\"/data\",\"count\":0}", "Trace/BPT trap\n"));
+    test.assert(!says(heap, "{\"at\":\"/data\",\"count\":0}", "{\"ok\":true}\nnot json\n"));
+    test.assert(says(heap, "{\"at\":\"/data\",\"count\":0}", "{\"ok\":true}\n\n{\"ok\":true}\n"));
+    return 0;
+}
+
+fn text_says[&h](heap: &!h Heap, c: &static [byte], out: &static [byte]) -> [heap] bool {
+    let tape = box_slice(heap, json.tape_len(c), 0);
+    var yes = false;
+    borrow mut tape as &!a in {
+        let tp = contents(a);
+        json.parse(c, tp);
+        yes = proof_match.texts(heap, c, tp, 0, out);
+    }
+    unbox_slice(heap, tape);
+    return yes;
+}
+
+fn test_text_checks[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(text_says(heap, "[{\"has\":\"hint: \"},{\"has_not\":\"trap\"}]", "x\n  hint: do\n"));
+    test.assert(!text_says(heap, "[{\"has\":\"hint: \"},{\"has_not\":\"do\"}]", "x\n  hint: do\n"));
+    test.assert(text_says(heap, "[{\"line\":\"3\\tend\"}]", "1\tstart\n3\tend"));
+    test.assert(!text_says(heap, "[{\"line\":\"3\\ten\"}]", "1\tstart\n3\tend\n"));
+    test.assert(text_says(heap, "[{\"is\":\"a\\n\"}]", "a\n"));
+    test.assert(!text_says(heap, "[{\"is\":\"a\"}]", "a\n"));
+    return 0;
+}
+
+fn test_the_verdict() -> [] int {
+    // The base: today 1 of 1 holds, new 0 of 2 passes.
+    test.assert(bytes.equal(proof_match.overall(true, 1, 1, 2, 0), ""));
+    test.assert(bytes.equal(proof_match.overall(true, 1, 0, 2, 0), "proof-wrong-about-today"));
+    test.assert(bytes.equal(proof_match.overall(true, 0, 0, 2, 0), "proof-wrong-about-today"));
+    test.assert(bytes.equal(proof_match.overall(true, 1, 1, 2, 1), "proof-passes-on-base"));
+    test.assert(bytes.equal(proof_match.overall(true, 1, 1, 0, 0), "proof-passes-on-base"));
+    test.assert(bytes.equal(proof_match.overall(false, 1, 1, 2, 2), ""));
+    test.assert(bytes.equal(proof_match.overall(false, 1, 0, 2, 2), "proof-failed"));
+    test.assert(bytes.equal(proof_match.overall(false, 1, 1, 2, 1), "proof-failed"));
+    return 0;
+}

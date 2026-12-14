@@ -1,0 +1,725 @@
+edition 12;
+
+import std.buffer;
+import std.bytes;
+import std.dirs;
+import std.io;
+import std.json;
+import std.process;
+import forge.gate_env;
+import forge.journal_io;
+import forge.proof_form;
+import forge.proof_match;
+
+// The acceptance proof's runner (docs/acceptance-proof.md section 3.0): it runs a file of cases against the tools of one build.
+//
+//   proof_run <cases.json> <tools-dir> <work-dir> base|change
+//
+// Each case gets a new directory beneath `<work-dir>` (which must be there), its files, and its commands in order, each a tool of `<tools-dir>`
+// started in that directory with `PATH` its whole environment. `change`: every case must pass. `base`, the commit before the change: a case marked
+// `holds_today` must pass and every other must fail, at least one of each, and the cases are run twice and must say the same.
+//
+// Standard output: one JSON line a case, `{"case", "name", "holds_today", "passed", "why"}`, then `{"verdict": "ok" | a rule, "why", "case"}`.
+// Exit 0 ok; 1 a rule of the verdict (`proof-failed`, `proof-passes-on-base`, `proof-wrong-about-today`, `proof-unsteady`); 2 `proof-unreadable`,
+// the file is not of the form or its files cannot be placed; 3 `proof-unavailable`, it could not be run (arguments, a directory, a tool
+// that cannot be started).
+//
+// A command that ends any other way than by exiting (a signal, the deadline, more output than the cap) fails its case whatever the case
+// expects: "anything but exit 4" is not met by a tool that traps.
+//
+// Authority: docs/authority-proof-run.txt. `Exec("")` because the tools directory is an argument; the program started is always
+// `<tools-dir>/<name>` with a name `proof_form.tool_ok` accepted, or `/usr/bin/mkfifo` (cancho has no call that makes a FIFO).
+
+fn deadline_ms() -> [] int {
+    return 60000;
+}
+
+fn output_cap() -> [] int {
+    return 8388608;
+}
+
+// How a case, or a step of it, ended.
+fn passed() -> [] int {
+    return 0;
+}
+
+fn missed() -> [] int {
+    return 1;
+}
+
+fn unreadable() -> [] int {
+    return 2;
+}
+
+fn unavailable() -> [] int {
+    return 3;
+}
+
+struct Step {
+    code: int,
+    why: &static [byte],
+}
+
+fn fine() -> [] Step {
+    return Step { code: passed(), why: "" };
+}
+
+fn step(code: int, why: &static [byte]) -> [] Step {
+    return Step { code: code, why: why };
+}
+
+fn env_block[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    var env = buffer.append(heap, buffer.empty(heap, 64), "PATH=");
+    env = buffer.append(heap, env, gate_env.fixed_path());
+    return buffer.push(heap, env, byte_of(0));
+}
+
+// Run `program` in `dir`. The exit status, -1 for any other ending, -2 when it could not be started.
+fn run_in[&h, &x, &c, &d, &p, &a, &n](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, program: &p [byte], argv: &a [byte], input: &n [byte]) -> [heap, exec(""), clock, poll] (buffer.Buffer, buffer.Buffer, int) {
+    match process.channels_with_errors() {
+        process.ChannelsWithErrors::Failed(e) => {
+            return (buffer.empty(heap, 1), buffer.empty(heap, 1), 0 - 2);
+        }
+        process.ChannelsWithErrors::Ok(to_child, child_in, from_child, child_out, from_errors, child_errors) => {
+            let env = env_block(heap);
+            var out = buffer.empty(heap, 1);
+            var err = buffer.empty(heap, 1);
+            var code = 0 - 1;
+            borrow env as &vb in {
+                match exec_spawn_in(exec, dir, program, argv, buffer.bytes(vb), Stdio::Pipe(child_in), Stdio::Pipe(child_out), Stdio::Pipe(child_errors)) {
+                    Spawned::Failed(e) => {
+                        pipe_close(to_child);
+                        pipe_close(from_child);
+                        pipe_close(from_errors);
+                        code = 0 - 2;
+                    }
+                    Spawned::Ok(child) => {
+                        let (o, e, ran) = process.capture_both(heap, clock, child, to_child, from_child, from_errors, input, output_cap(), output_cap(), deadline_ms());
+                        buffer.drop(heap, out);
+                        buffer.drop(heap, err);
+                        out = o;
+                        err = e;
+                        match ran {
+                            process.Ran::Code(n) => {
+                                code = n;
+                            }
+                            process.Ran::Signaled(n) => {
+                            }
+                            process.Ran::TimedOut => {
+                            }
+                            process.Ran::TooMuch => {
+                            }
+                            process.Ran::Failed(n) => {
+                            }
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, env);
+            return (out, err, code);
+        }
+    }
+}
+
+// The position of the last `/`, or -1.
+fn last_slash[&p](path: &p [byte]) -> [] int {
+    var k = len(path) - 1;
+    while k >= 0 && int_of(path[k]) != 47 {
+        k = k - 1;
+    }
+    return k;
+}
+
+// Make `path` beneath `dir`, one component at a time; one that is there is fine. 0 or an errno.
+fn make_dirs[&d, &p](dir: &d Dir, path: &p [byte]) -> [dir_read, dir_write] int {
+    let k = bytes.find(path, "/");
+    var first = path;
+    if k >= 0 {
+        first = path[0..k];
+    }
+    match dir_mkdir(dir, first, 511) {
+        Done::Ok(n) => {
+        }
+        Done::Failed(e) => {
+            if e != 17 {
+                return e;
+            }
+        }
+    }
+    if k < 0 {
+        return 0;
+    }
+    match dir_enter(dir, first) {
+        DirOpened::Failed(e) => {
+            return e;
+        }
+        DirOpened::Ok(sub) => {
+            var held = sub;
+            var rc = 0;
+            borrow held as &s in {
+                rc = make_dirs(s, path[k + 1..len(path)]);
+            }
+            dir_close(held);
+            return rc;
+        }
+    }
+}
+
+fn done(d: Done) -> [] int {
+    match d {
+        Done::Ok(n) => {
+            return 0;
+        }
+        Done::Failed(e) => {
+            return e;
+        }
+    }
+}
+
+// Make the one file `name` (no slash) of the file node `f` in `dir`. 0 or an errno.
+fn place_one[&h, &x, &c, &d, &s, &t, &n](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, src: &s [byte], tp: &t [int], f: int, name: &n [byte]) -> [heap, exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_write] int {
+    let kind = json.get(src, tp, f, "kind");
+    let mode = json.get(src, tp, f, "mode");
+    if proof_form.is(src, tp, kind, "directory") {
+        let rc = done(dir_mkdir(dir, name, proof_form.mode_of(src, tp, mode, 511)));
+        // One that an earlier file's path made is fine, unless a mode is asked for.
+        if rc == 17 && mode < 0 {
+            return make_dirs(dir, name);
+        }
+        return rc;
+    }
+    var rc = 0;
+    if proof_form.is(src, tp, kind, "link") {
+        let target = proof_form.value(heap, src, tp, json.get(src, tp, f, "target"), "");
+        borrow target as &b in {
+            rc = done(dir_symlink(dir, name, buffer.bytes(b)));
+        }
+        buffer.drop(heap, target);
+        return rc;
+    }
+    if proof_form.is(src, tp, kind, "fifo") {
+        let (list, e1) = process.add(heap, process.argv(heap, 64), "--");
+        let (whole, e2) = process.add(heap, list, name);
+        rc = 22;
+        if e1 == 0 && e2 == 0 {
+            borrow whole as &lb in {
+                let (out, err, code) = run_in(heap, exec, clock, dir, "/usr/bin/mkfifo", process.list(lb), "");
+                buffer.drop(heap, out);
+                buffer.drop(heap, err);
+                rc = code;
+            }
+        }
+        process.drop(heap, whole);
+        return rc;
+    }
+    match dir_open_new_mode(dir, name, proof_form.mode_of(src, tp, mode, 420)) {
+        Opened::Failed(e) => {
+            return e;
+        }
+        Opened::Ok(opened) => {
+            var file = opened;
+            let data = proof_form.value(heap, src, tp, json.get(src, tp, f, "content"), "");
+            borrow mut file as &!w in {
+                borrow data as &b in {
+                    rc = journal_io.write_all(w, buffer.bytes(b));
+                }
+            }
+            buffer.drop(heap, data);
+            file_close(file);
+            return rc;
+        }
+    }
+}
+
+// Place every file of the list `files` (-1 for none) beneath `dir`, in order. 0 or not.
+fn place[&h, &x, &c, &d, &s, &t](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, src: &s [byte], tp: &t [int], files: int) -> [heap, exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_write] int {
+    if files < 0 {
+        return 0;
+    }
+    var k = files + 1;
+    var left = json.count(tp, files);
+    var rc = 0;
+    while left > 0 && rc == 0 {
+        let held = proof_form.value(heap, src, tp, json.get(src, tp, k, "path"), "");
+        borrow held as &b in {
+            let path = buffer.bytes(b);
+            let cut = last_slash(path);
+            if cut < 0 {
+                rc = place_one(heap, exec, clock, dir, src, tp, k, path);
+            } else {
+                rc = make_dirs(dir, path[0..cut]);
+                if rc == 0 {
+                    match dirs.enter(dir, path[0..cut]) {
+                        DirOpened::Failed(e) => {
+                            rc = e;
+                        }
+                        DirOpened::Ok(sub) => {
+                            var parent = sub;
+                            borrow parent as &p in {
+                                rc = place_one(heap, exec, clock, p, src, tp, k, path[cut + 1..len(path)]);
+                            }
+                            dir_close(parent);
+                        }
+                    }
+                }
+            }
+        }
+        buffer.drop(heap, held);
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return rc;
+}
+
+// Does the file at `name` in `dir` hold exactly `want`?
+fn holds[&h, &d, &n, &w](heap: &!h Heap, dir: &d Dir, name: &n [byte], want: &w [byte]) -> [heap, dir_read, file_read] bool {
+    match dir_open_read(dir, name) {
+        Opened::Failed(e) => {
+            return false;
+        }
+        Opened::Ok(opened) => {
+            var file = opened;
+            var data = buffer.empty(heap, 4096);
+            var rc = 0;
+            borrow mut file as &!x in {
+                let (got, e) = journal_io.drain(heap, x, data, len(want) + 1);
+                data = got;
+                rc = e;
+            }
+            file_close(file);
+            var yes = false;
+            borrow data as &b in {
+                yes = bytes.equal(buffer.bytes(b), want);
+            }
+            buffer.drop(heap, data);
+            return yes && rc == 0;
+        }
+    }
+}
+
+// The file check `k` on `name` in `dir`, the directory its path leads to.
+fn file_as[&h, &d, &s, &t, &n](heap: &!h Heap, dir: &d Dir, src: &s [byte], tp: &t [int], k: int, name: &n [byte]) -> [heap, dir_read, file_read] bool {
+    let want = json.get(src, tp, k, "kind");
+    let content = json.get(src, tp, k, "content");
+    let mode = json.get(src, tp, k, "mode");
+    match dir_stat(dir, name) {
+        DirStat::Failed(e) => {
+            return e == 2 && proof_form.is(src, tp, want, "absent");
+        }
+        DirStat::Ok(kind, size, when) => {
+            var expected = kind;
+            if want >= 0 {
+                expected = 0;
+                if proof_form.is(src, tp, want, "file") {
+                    expected = dirs.kind_file();
+                } else if proof_form.is(src, tp, want, "directory") {
+                    expected = dirs.kind_directory();
+                } else if proof_form.is(src, tp, want, "link") {
+                    expected = dirs.kind_link();
+                } else if proof_form.is(src, tp, want, "fifo") {
+                    expected = dirs.kind_other();
+                }
+            }
+            if kind != expected || content >= 0 && kind != dirs.kind_file() {
+                return false;
+            }
+        }
+    }
+    if mode >= 0 {
+        match dir_mode(dir, name) {
+            Done::Failed(e) => {
+                return false;
+            }
+            Done::Ok(bits) => {
+                if bits != proof_form.mode_of(src, tp, mode, 0) {
+                    return false;
+                }
+            }
+        }
+    }
+    if content < 0 {
+        return true;
+    }
+    let data = proof_form.value(heap, src, tp, content, "");
+    var yes = false;
+    borrow data as &b in {
+        yes = holds(heap, dir, name, buffer.bytes(b));
+    }
+    buffer.drop(heap, data);
+    return yes;
+}
+
+// Every file check of `list` (-1 for none) beneath the case's directory.
+fn files_as[&h, &d, &s, &t](heap: &!h Heap, dir: &d Dir, src: &s [byte], tp: &t [int], list: int) -> [heap, dir_read, file_read] bool {
+    if list < 0 {
+        return true;
+    }
+    var k = list + 1;
+    var left = json.count(tp, list);
+    var yes = true;
+    while left > 0 && yes {
+        let held = proof_form.value(heap, src, tp, json.get(src, tp, k, "path"), "");
+        borrow held as &b in {
+            let path = buffer.bytes(b);
+            let cut = last_slash(path);
+            if cut < 0 {
+                yes = file_as(heap, dir, src, tp, k, path);
+            } else {
+                match dirs.enter(dir, path[0..cut]) {
+                    DirOpened::Failed(e) => {
+                        yes = e == 2 && proof_form.is(src, tp, json.get(src, tp, k, "kind"), "absent");
+                    }
+                    DirOpened::Ok(sub) => {
+                        var parent = sub;
+                        borrow parent as &p in {
+                            yes = file_as(heap, p, src, tp, k, path[cut + 1..len(path)]);
+                        }
+                        dir_close(parent);
+                    }
+                }
+            }
+        }
+        buffer.drop(heap, held);
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return yes;
+}
+
+// What a command said and left, against the expectation `e`: "" when it is met, else what is not.
+fn meets[&h, &d, &s, &t, &o, &r, &i, &j](heap: &!h Heap, dir: &d Dir, src: &s [byte], tp: &t [int], e: int, status: int, out: &o [byte], err: &r [byte], intro: &i [byte], it: &j [int]) -> [heap, dir_read, file_read] &static [byte] {
+    if !proof_match.exits(src, tp, e, status) {
+        return "the exit code is not the expected one";
+    }
+    if !proof_match.checks(heap, src, tp, json.get(src, tp, e, "json"), out, intro, it, status) {
+        return "a check on the JSON of standard output does not hold";
+    }
+    if !proof_match.texts(heap, src, tp, json.get(src, tp, e, "stdout"), out) {
+        return "a check on the text of standard output does not hold";
+    }
+    if !proof_match.texts(heap, src, tp, json.get(src, tp, e, "stderr"), err) {
+        return "a check on the text of standard error does not hold";
+    }
+    if !files_as(heap, dir, src, tp, json.get(src, tp, e, "files")) {
+        return "a check on a file does not hold";
+    }
+    let any = json.get(src, tp, e, "any_of");
+    if any < 0 {
+        return "";
+    }
+    var k = any + 1;
+    var left = json.count(tp, any);
+    while left > 0 {
+        if len(meets(heap, dir, src, tp, k, status, out, err, intro, it)) == 0 {
+            return "";
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return "none of any_of holds";
+}
+
+// `<tools>/<name>`.
+fn program_path[&h, &p, &n](heap: &!h Heap, tools: &p [byte], name: &n [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 256), tools);
+    b = buffer.push(heap, b, byte_of(47));
+    return buffer.append(heap, b, name);
+}
+
+// One command of a case: start it, then look at what it said and left.
+fn run_one[&h, &x, &c, &d, &s, &t, &p, &w](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, src: &s [byte], tp: &t [int], r: int, tools: &p [byte], here: &w [byte]) -> [heap, exec(""), clock, poll, dir_read, file_read] Step {
+    let argv = json.get(src, tp, r, "argv");
+    let expect = json.get(src, tp, r, "expect");
+    var list = process.argv(heap, 256);
+    var bad = 0;
+    var k = json.skip(tp, argv + 1);
+    var left = json.count(tp, argv) - 1;
+    while left > 0 {
+        let one = proof_form.value(heap, src, tp, k, here);
+        borrow one as &b in {
+            let (more, e) = process.add(heap, list, buffer.bytes(b));
+            list = more;
+            if e != 0 {
+                bad = e;
+            }
+        }
+        buffer.drop(heap, one);
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    var result = step(unreadable(), "an argument holds a NUL");
+    if bad == 0 {
+        let program = program_path(heap, tools, json.string_view(src, tp, argv + 1));
+        let input = proof_form.value(heap, src, tp, json.get(src, tp, r, "stdin"), "");
+        borrow program as &pb in {
+            var table = buffer.empty(heap, 1);
+            if proof_match.asks_table(src, tp, expect) {
+                let (arg, e) = process.add(heap, process.argv(heap, 16), "introspect");
+                borrow arg as &ab in {
+                    let (o, e2, code) = run_in(heap, exec, clock, dir, buffer.bytes(pb), process.list(ab), "");
+                    buffer.drop(heap, table);
+                    buffer.drop(heap, e2);
+                    table = o;
+                }
+                process.drop(heap, arg);
+            }
+            borrow list as &lb in {
+                borrow input as &ib in {
+                    let (out, err, status) = run_in(heap, exec, clock, dir, buffer.bytes(pb), process.list(lb), buffer.bytes(ib));
+                    if status == 0 - 2 {
+                        result = step(unavailable(), "a tool could not be started");
+                    } else if status < 0 {
+                        result = step(missed(), "the command did not exit by itself: a signal, the deadline or too much output");
+                    } else {
+                        borrow out as &ob in {
+                            borrow err as &rb in {
+                                borrow table as &tb in {
+                                    let intro = buffer.bytes(tb);
+                                    let tape = box_slice(heap, json.tape_len(intro), 0);
+                                    borrow mut tape as &!tw in {
+                                        let it = contents(tw);
+                                        if json.parse(intro, it) <= 0 {
+                                            json.parse("null", it);
+                                        }
+                                        let why = meets(heap, dir, src, tp, expect, status, buffer.bytes(ob), buffer.bytes(rb), intro, it);
+                                        result = step(passed(), "");
+                                        if len(why) > 0 {
+                                            result = step(missed(), why);
+                                        }
+                                    }
+                                    unbox_slice(heap, tape);
+                                }
+                            }
+                        }
+                    }
+                    buffer.drop(heap, out);
+                    buffer.drop(heap, err);
+                }
+            }
+            buffer.drop(heap, table);
+        }
+        buffer.drop(heap, program);
+        buffer.drop(heap, input);
+    }
+    process.drop(heap, list);
+    return result;
+}
+
+// Case `c`, in the new directory `name` beneath `work`.
+fn run_case[&h, &x, &c, &d, &s, &t, &p, &w, &n](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, work: &d Dir, src: &s [byte], tp: &t [int], cs: int, tools: &p [byte], work_path: &w [byte], name: &n [byte]) -> [heap, exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_read, file_write] Step {
+    if done(dir_mkdir(work, name, 511)) != 0 {
+        return step(unavailable(), "a case's directory could not be made: is the work directory empty?");
+    }
+    match dir_enter(work, name) {
+        DirOpened::Failed(e) => {
+            return step(unavailable(), "a case's directory could not be opened");
+        }
+        DirOpened::Ok(opened) => {
+            var held = opened;
+            var result = fine();
+            let here = program_path(heap, work_path, name);
+            borrow held as &d in {
+                borrow here as &hb in {
+                    if place(heap, exec, clock, d, src, tp, json.get(src, tp, cs, "files")) != 0 {
+                        result = step(unreadable(), "a case's files cannot be placed: one is there already, or its name is too long");
+                    }
+                    let runs = json.get(src, tp, cs, "run");
+                    var k = runs + 1;
+                    var left = json.count(tp, runs);
+                    while left > 0 && result.code == passed() {
+                        result = run_one(heap, exec, clock, d, src, tp, k, tools, buffer.bytes(hb));
+                        k = json.skip(tp, k);
+                        left = left - 1;
+                    }
+                }
+            }
+            buffer.drop(heap, here);
+            dir_close(held);
+            return result;
+        }
+    }
+}
+
+fn say_case[&h, &i, &s, &t](heap: &!h Heap, io: &!i Io, src: &s [byte], tp: &t [int], cs: int, n: int, today: bool, result: Step) -> [heap, io_write] int {
+    var w = json.begin_object(heap, json.writer(heap, 256));
+    w = json.put_int(heap, json.put_key(heap, w, "case"), n);
+    let name = proof_form.decode(heap, buffer.empty(heap, 64), src, tp, json.get(src, tp, cs, "name"));
+    w = json.put_key(heap, w, "name");
+    borrow name as &b in {
+        w = json.put_string(heap, w, buffer.bytes(b));
+    }
+    buffer.drop(heap, name);
+    w = json.put_bool(heap, json.put_key(heap, w, "holds_today"), today);
+    w = json.put_bool(heap, json.put_key(heap, w, "passed"), result.code == passed());
+    w = json.put_string(heap, json.put_key(heap, w, "why"), result.why);
+    return say(heap, io, w);
+}
+
+fn say[&h, &i](heap: &!h Heap, io: &!i Io, w: json.Writer) -> [heap, io_write] int {
+    let line = json.finish(json.end_object(heap, w));
+    borrow line as &b in {
+        io.write_all(io, buffer.bytes(b));
+    }
+    io.newline(io);
+    buffer.drop(heap, line);
+    return 0;
+}
+
+// The last line, and the exit code that goes with it.
+fn end[&h, &i](heap: &!h Heap, io: &!i Io, rule: &static [byte], why: &static [byte], cs: int, code: int) -> [heap, io_write] int {
+    var w = json.begin_object(heap, json.writer(heap, 256));
+    w = json.put_string(heap, json.put_key(heap, w, "verdict"), rule);
+    w = json.put_string(heap, json.put_key(heap, w, "why"), why);
+    w = json.put_int(heap, json.put_key(heap, w, "case"), cs);
+    say(heap, io, w);
+    return code;
+}
+
+// Run the checked proof's cases, say each, and give the verdict.
+fn run_all[&h, &i, &x, &c, &d, &s, &t, &p, &w](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, work: &d Dir, src: &s [byte], tp: &t [int], tools: &p [byte], work_path: &w [byte], base: bool) -> [heap, io_write, exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    let cases = json.get(src, tp, 0, "cases");
+    var today = 0;
+    var today_ok = 0;
+    var new = 0;
+    var new_ok = 0;
+    var k = cases + 1;
+    var n = 1;
+    while n <= json.count(tp, cases) {
+        let marked = json.get(src, tp, k, "holds_today");
+        let holds_today = marked >= 0 && json.to_bool(tp, marked);
+        let number = buffer.push_nat(heap, buffer.append(heap, buffer.empty(heap, 16), "case-"), n);
+        let again = buffer.push_nat(heap, buffer.append(heap, buffer.empty(heap, 16), "again-"), n);
+        var first = fine();
+        var second = fine();
+        borrow number as &b in {
+            first = run_case(heap, exec, clock, work, src, tp, k, tools, work_path, buffer.bytes(b));
+        }
+        second = first;
+        if base && first.code <= missed() {
+            borrow again as &b in {
+                second = run_case(heap, exec, clock, work, src, tp, k, tools, work_path, buffer.bytes(b));
+            }
+        }
+        buffer.drop(heap, number);
+        buffer.drop(heap, again);
+        if first.code == unreadable() || second.code == unreadable() {
+            return end(heap, io, "proof-unreadable", first.why, n, unreadable());
+        }
+        if first.code == unavailable() || second.code == unavailable() {
+            return end(heap, io, "proof-unavailable", first.why, n, unavailable());
+        }
+        say_case(heap, io, src, tp, k, n, holds_today, first);
+        if first.code != second.code {
+            return end(heap, io, "proof-unsteady", "the case passed once and failed once on the same files", n, 1);
+        }
+        if holds_today {
+            today = today + 1;
+            today_ok = today_ok + 1 - first.code;
+        } else {
+            new = new + 1;
+            new_ok = new_ok + 1 - first.code;
+        }
+        k = json.skip(tp, k);
+        n = n + 1;
+    }
+    let rule = proof_match.overall(base, today, today_ok, new, new_ok);
+    if len(rule) > 0 {
+        return end(heap, io, rule, "", 0, 1);
+    }
+    return end(heap, io, "ok", "", 0, 0);
+}
+
+fn prove[&h, &i, &f, &x, &c, &g](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, args: &g Args) -> [args, heap, io_write, fs_read(""), exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    if arg_count(args) != 5 {
+        return end(heap, io, "proof-unavailable", "usage: proof_run <cases.json> <tools-dir> <work-dir> base|change, absolute paths", 0, unavailable());
+    }
+    let file = arg(args, 1);
+    let tools = arg(args, 2);
+    let work = arg(args, 3);
+    let base = bytes.equal(arg(args, 4), "base");
+    if !base && !bytes.equal(arg(args, 4), "change") {
+        return end(heap, io, "proof-unavailable", "the last argument is base or change", 0, unavailable());
+    }
+    if !bytes.starts_with(tools, "/") || !bytes.starts_with(work, "/") || !journal_io.path_ok(fs, file) || !journal_io.path_ok(fs, work) {
+        return end(heap, io, "proof-unavailable", "the three paths are absolute, and have no \"..\" in them", 0, unavailable());
+    }
+    if !journal_io.exists(fs, file) {
+        return end(heap, io, "proof-unavailable", "there is no file of cases at that path", 0, unavailable());
+    }
+    let (data, errno) = journal_io.read_all(heap, fs, file);
+    var code = unavailable();
+    if errno != 0 {
+        code = end(heap, io, "proof-unavailable", "the file of cases could not be read", 0, unavailable());
+    } else {
+        borrow data as &b in {
+            let src = buffer.bytes(b);
+            if len(src) > proof_form.max_bytes() {
+                code = end(heap, io, "proof-unreadable", "the file is larger than 1 MiB", 0, unreadable());
+            } else {
+                let tape = box_slice(heap, json.tape_len(src), 0);
+                borrow mut tape as &!tw in {
+                    let tp = contents(tw);
+                    if json.parse(src, tp) <= 0 {
+                        code = end(heap, io, "proof-unreadable", "the file is not JSON", 0, unreadable());
+                    } else {
+                        let (why, n) = proof_form.check(heap, src, tp);
+                        if len(why) > 0 {
+                            code = end(heap, io, "proof-unreadable", why, n, unreadable());
+                        } else {
+                            match open_dir(fs, work) {
+                                DirOpened::Failed(e) => {
+                                    code = end(heap, io, "proof-unavailable", "the work directory could not be opened", 0, unavailable());
+                                }
+                                DirOpened::Ok(opened) => {
+                                    var held = opened;
+                                    borrow held as &d in {
+                                        code = run_all(heap, io, exec, clock, d, src, tp, tools, work, base);
+                                    }
+                                    dir_close(held);
+                                }
+                            }
+                        }
+                    }
+                }
+                unbox_slice(heap, tape);
+            }
+        }
+    }
+    buffer.drop(heap, data);
+    return code;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker } = split(world);
+    release(ffi);
+    release(out);
+    release(ports);
+    release(camera);
+    release(mic);
+    release(speaker);
+    release(signals);
+    release(tty);
+    var console = io;
+    var memory = heap;
+    var code = unavailable();
+    borrow fs as &f in {
+        borrow exec as &x in {
+            borrow clock as &c in {
+                borrow mut console as &!i in {
+                    borrow mut memory as &!h in {
+                        borrow args as &g in {
+                            code = prove(h, i, f, x, c, g);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(fs);
+    release(exec);
+    release(clock);
+    release(console);
+    release(memory);
+    release(args);
+    return code;
+}

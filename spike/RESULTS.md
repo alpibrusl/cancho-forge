@@ -1221,3 +1221,15 @@ The worker `workers/repo_review.cho` against the provider, one call per diff, `b
 
 `spike/r4/run.sh` ran the product's review worker on 25 seeds (8 real correct patches, merged by a person; gateway issue 57's real faulty patch; 16 faulty variants by another author, each proven by a test of the original that fails on it) three times: 75 calls, 9.2 cents. Verdict `concerns` 74 of 75 (23 of 24 on correct seeds). Graded per item by a separate model against the code (`grades.tsv`): the proven fault named in 48 of 51 faulty replies (first item in 46); on correct seeds 0 true defects, 21 false defect claims in 13 of 24 replies. Found on the way: the review step had never been given the change request (docs/review-step.md section 4, corrected), which this run is the first to measure with.
 
+## M0 (docs/acceptance-proof.md section 6): can the finders' proofs be said as cases, and do they judge alike? (2026-12-14, Linux arm64 container, compiler 0.1.2 for the runner, 0.1.1 for the tools; no model)
+
+`spike/proof/cases/trial-N/<finder>.json` are 32 of the 38 proofs, written by hand from the finders' scripts (which stay outside the repository, as do the trials' patches);
+`spike/proof/m0.sh` is the loop that ran them in the container, and `spike/proof/m0.tsv` its table (proof, tree, the exit code the finder's verdict asks for, the runner's).
+**96 rows: 32 on the base commits, 59 on patches and pull requests, all agreeing; 5 rows are of proofs the form cannot say.** The limits of this number are in the design's section 6.
+
+* Not sayable: `trial-1/b-04`, `trial-2/b-01` (a held lock), `trial-1/c-01`, `trial-2/b-03`, `trial-2/b-05` (the tool `run` built with other programs), `trial-2/a-03` (a token one
+  command prints is the next one's argument).
+* The first run on the bases said `proof-wrong-about-today` for two (`trial-2/a-04`, `trial-2/b-02`): my mistakes about what the tools do today, mended in the cases. No case was changed
+  after it met a patch, and the runner was not changed for any of them.
+* 28 one-line faults in the runner and its two modules: 19 were caught by the tests as first written, 27 after tests were added for the rest. The one left changes nothing that can be seen (reading
+  one byte less of a file that is too long is refused either way). One of the nine that got through mattered: nothing tried a tool name with a slash after its first letter (`bin/sh`).
