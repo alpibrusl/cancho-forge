@@ -1242,3 +1242,8 @@ paths are this machine's). 103 hunks of 25 right patches (those with one hunk gi
 * The intact patches were judged beside them, and that found a fault: in the second set all 8 failed, because the trees had no `deps/cancho-token` and nothing built. Without the
   control the second set's 0 of 50 would have looked like a result. Run again with it: 8 of 8 pass, 12 are kept.
 * The rehearsal found no fault in the runner. It used the return in both sets (M0's cases name no line as `a-test`).
+
+## M2, first set (docs/acceptance-proof.md section 6): does a model write proofs that judge as the finders' do? (2026-12-14, `claude-haiku-5-5`, 27 calls, 0.104 USD)
+
+**No: 31 of 41 changes judged alike, 90% was asked.** 16 of 19 proofs accepted, 0 of 6 wrong changes passed, 19 of 19 incomplete fixes failed. `spike/proof/m2/run-1`. The causes and what the good
+figures hide are in the design's section 6.

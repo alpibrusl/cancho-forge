@@ -2,7 +2,7 @@
 
 *Designed 2026-12-10, during the first backlog trial ([`backlog-trial.md`](backlog-trial.md)). Revised 2026-12-14, after the second one and before any
 code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **The form
-and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2 is ready and not run; nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
+and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2, the model's proofs, did not pass on its first set (section 6): it refused right fixes, and passed no wrong one; nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
 evidence (section 3.3); 4, watching `main` and undoing a merge. Section 7 says what none of the four does.*
 
 ## 1. The question
@@ -286,6 +286,37 @@ Three things it showed about the rule, before any run:
 * **The first set has little room too**: 2 of its 19 cannot be said, so 17 can be written and 15 are needed.
 
 The prompt's sheet was written by the session, which knew all 38 issues. Its example was first one of #93's kind (two flags refused together); it was changed for one like none of them.
+
+*M2's result on the first set (2026-12-14, `claude-haiku-5-5`, 0.104 USD): **it does not pass.*** `spike/proof/m2/run-1` has the proofs and both tables.
+
+| | result | rule | |
+|---|---|---|---|
+| proofs accepted on the base | 16 of 19 | 15 | met |
+| agreement with the finder, over the pull requests and patches | **31 of 41, 75.6%** | 90% | **not met** |
+| wrong changes passed | 0 of 6 | 0 | met |
+| incomplete fixes failed | 19 of 19 | 90% | met |
+
+All ten disagreements are right changes refused, in five issues whose proof refuses right changes; no wrong one was passed. Read closer, the good rows are weaker than they look:
+
+* **10 of the 19 proofs did the job** on every change there was to judge. Three were refused (#99, #103, #111), five refuse a right fix (#93, #98, #104, #107, #109), and #102's is accepted but can never pass: it needs
+  programs in a directory that is built into `run`, which M0 had found cannot be said. No change of #102 was in the set, so the figures do not show it.
+* **The decision on #125 was not needed, and not because the proof was good**: #93's proof refuses it for the words of a help text ("line mode"), and it refuses two right fixes for the same words.
+* Of the 19 incomplete fixes, 17 were failed by proofs that pass a right fix too. The other 2 were failed by proofs that refuse every right fix (#98, #109), and show nothing.
+
+Why, by issue:
+
+| issue | cause |
+|---|---|
+| #93 | asks for the exact words "line mode" in a help text; the sheet says not to |
+| #98 | **the proof may be the one that is right.** The issue asks that `introspect` not describe `--parents` as a flag that leaves the tool's reach unchanged; pull request 121 left its `role` at `none`, which says that (it is open, not merged). The finder's script did not look |
+| #104 | asks that the exit code not be 1, which the issue allows when the table declares it |
+| #107 | **the form**: a value in a JSON check cannot be given in parts, so the model had to write a 256-byte name out, and miscounted it |
+| #109 | a misreading: with a name in the header, `list` shows that name |
+| #99, #103 | **the form**: the first answer gave one part where a list of one is wanted, or an empty `covers` on a `holds_today` case, and that used up the one return |
+| #111 | an archive's header with a wrong checksum, twice |
+
+The form cost more than the two: 5 of the 8 first answers that were sent back broke on those two points. Accepting a lone part, parts in a JSON check, and an empty `covers` on a `holds_today` case loses nothing. Mending the form
+would not have been enough here: with #107 right the agreement is 34 of 41, 83%.
 
 ## 7. Who finds the work: not one of the four pieces
 
