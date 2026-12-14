@@ -278,7 +278,7 @@ as the finder says, 20 of 20 and 10 of 10 incomplete fixes failed. That tests th
 Three things it showed about the rule, before any run:
 
 * **"No proof passes where the finder's fails" cannot be met honestly on #93.** Pull request 125, and the live patch it came from, are wrong in one thing: the refusal carries a `data`, which
-  the tool's schema does not allow. The issue does not say so, and a proof is written from the issue. **Proposed, for the owner to decide before the run:** these two trees do not count in
+  the tool's schema does not allow. The issue does not say so, and a proof is written from the issue. **Proposed, and decided by the owner on 2026-12-14, before the run:** these two trees do not count in
   that line, because the whole suite is red on them twice (piece 1) and they would never reach the merge. They still count in the 90%. Every other wrong change counts as fixed, the
   ones with a green suite (#113, #119, #161) above all. `score.sh` prints both readings.
 * **The second set cannot pass as the rule stands.** It has 12 incomplete fixes, and the rule asks for 20. And 4 of its 19 issues cannot be said in the form, so a model would have to
