@@ -1874,3 +1874,10 @@ weakened: each edit to one is read by the session and quoted here.
 * the model spend is at most **2.00 USD** in all. No start is made once 1.65 is spent.
 
 No retry. A start the machinery spoiled before its model call is run again, and said.
+
+**Before the draw (2026-12-14).** Two starts were lost to the session's own set-up (relative paths; the live row's pin, 0.1.2, on commits that pin 0.1.1);
+no suite ran in them. The third drew one entry, chg-0001, and it was red for a fault of this step: a file the regeneration deletes was left
+in the suite's copy as an empty one, because the Mac's `patch` does not remove it, and cancho-tools' package check refuses it. Every cancho-tools
+change under `contract/` would have gone red and paid for a build. The patches are now applied with `patch -E`, in the suite's copy and in
+a retry's two, and the draw was started again from its first entry. The proofs are run in the suite's container: the Mac's `python3` became 3.15
+on 2026-12-13 and has no `jsonschema`. All 23 fail on an unpatched base.

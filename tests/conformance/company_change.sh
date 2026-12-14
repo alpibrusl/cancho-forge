@@ -597,10 +597,11 @@ refused suite-slow suite-unavailable good op-su-slow "$w/ck-su-slow"
 suite_row su-plant "true"; sed "s|\"command\":\"true\"|\"command\":\"echo x > $w/ck-su-plant/planted.txt\"|" "$w/op-su-plant.json" > "$w/op-su-plant2.json"
 refused suite-plant repo-checkout-changed good op-su-plant2 ""
 mkderive ck-su-dv
-DERIVE='{"when":["src/**"],"command":"sh scripts/derive.sh","writes":["generated/**"]}' SUITE='{"command":"test -f generated/out.txt && grep -q fixed src/a.cho || exit 1","timeout_ms":20000}' operator op-su-dv "$w/ck-su-dv"
+printf 'old\n' > "$w/ck-su-dv/generated/old.txt"; git_in "$w/ck-su-dv" add -A && git_in "$w/ck-su-dv" commit -q -m old || exit 1
+DERIVE='{"when":["src/**"],"command":"rm -f generated/old.txt && sh scripts/derive.sh","writes":["generated/**"]}' SUITE='{"command":"test -f generated/out.txt && ! test -e generated/old.txt && grep -q fixed src/a.cho || exit 1","timeout_ms":20000}' operator op-su-dv "$w/ck-su-dv"
 mkco co-su-dv good
 run "$w/co-su-dv" "$w/op-su-dv.json"
-check "suite: the regenerated files are in what it is run on, and once in the answered change" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"suite\":\"mended\"' '$w/co-su-dv/steps/chg/ev/report.json' && [ \$(grep -c '^+++ tree/generated/out.txt' '$w/co-su-dv/steps/chg/ev/change.patch') = 1 ]"
+check "suite: the regenerated files are in what it is run on, one the regeneration deletes is not there, not even empty, and once in the answered change" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"suite\":\"mended\"' '$w/co-su-dv/steps/chg/ev/report.json' && [ \$(grep -c '^+++ tree/generated/out.txt' '$w/co-su-dv/steps/chg/ev/change.patch') = 1 ]"
 for sv in '{"command":"true"}' '{"command":"true","timeout_ms":999}' '{"command":"true","timeout_ms":1000,"x":1}' '"true"'; do
   SUITE="$sv" operator op-su-bad "$w/ck-su-no"
   rm -rf "$w/co-suite-invalid"
