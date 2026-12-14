@@ -1247,3 +1247,12 @@ paths are this machine's). 103 hunks of 25 right patches (those with one hunk gi
 
 **No: 31 of 41 changes judged alike, 90% was asked.** 16 of 19 proofs accepted, 0 of 6 wrong changes passed, 19 of 19 incomplete fixes failed. `spike/proof/m2/run-1`. The causes and what the good
 figures hide are in the design's section 6.
+
+The two tuning runs on the same set (`run-2`, `run-3`, 29 and 26 calls, 0.112 and 0.096 USD) gave 86.8% and 72.7%, and run 3 passed a wrong change (#119). They count for nothing but the lesson: the form's faults
+went, the judgement's moved about.
+
+The screen of the three-proof vote (`screen-1` to `screen-3`, the same set, frozen at `dad64cd`, 0.299 USD): 34 of 36 settled changes as the finder says, no wrong one passed, 15 of 19 issues with two usable proofs. It
+meets its rule, with none to spare on two lines, and it is not M2.
+
+**M2 passes on the second set, its one run** (`final-1` to `final-3`, three proofs an issue, 0.380 USD): 13 of 14 settled changes as the finder says, both wrong ones and all 10 settled incomplete fixes refused. The run
+was interrupted when its container image was removed and went on from the saved replies; `docs/acceptance-proof.md` section 6.1 says how.

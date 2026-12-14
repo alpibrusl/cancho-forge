@@ -7,5 +7,6 @@ for s in "$1"/*.skill; do
   t=$(basename "$s" .skill); echo "$t" >> "$3/tools.txt"
   { echo "--- $t skill"; sed '/^## Authority/,$d' "$s"
     echo "--- the reference, its part on $t"; awk -v h="### \`$t\`" 'index($0,h)==1{p=1;print;next} /^##/{p=0} p' "$2"
-    echo "--- $t introspect (its schemas and limits)"; jq -c '{limits,guarantees,exit_codes,schemas}' "$1/$t.introspect"; } > "$3/$t.txt"
+    echo "--- $t introspect (its schemas and limits; then its flags, each with its JSON pointer)"; jq -c '{limits,guarantees,exit_codes,schemas}' "$1/$t.introspect"
+    jq -r '.flags|to_entries[]|"/flags/\(.key) \(.value|tojson)"' "$1/$t.introspect"; } > "$3/$t.txt"
 done
