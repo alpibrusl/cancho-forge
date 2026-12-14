@@ -19,7 +19,8 @@ import forge.proof_match;
 // started in that directory with `PATH` its whole environment. `change`: every case must pass. `base`, the commit before the change: a case marked
 // `holds_today` must pass and every other must fail, at least one of each, and the cases are run twice and must say the same.
 //
-// Standard output: one JSON line a case, `{"case", "name", "holds_today", "passed", "why"}`, then `{"verdict": "ok" | a rule, "why", "case"}`.
+// Standard output: one JSON line a case, `{"case", "name", "holds_today", "passed", "why", "run", "exit"}`, `run` the command it ended at and `exit`
+// its exit code; what command R of case N printed stays in `<work-dir>/case-N.R.out`. Then `{"verdict": "ok" | a rule, "why", "case"}`.
 // Exit 0 ok; 1 a rule of the verdict (`proof-failed`, `proof-passes-on-base`, `proof-wrong-about-today`, `proof-unsteady`); 2 `proof-unreadable`,
 // the file is not of the form or its files cannot be placed; 3 `proof-unavailable`, it could not be run (arguments, a directory, a tool
 // that cannot be started).
@@ -58,14 +59,17 @@ fn unavailable() -> [] int {
 struct Step {
     code: int,
     why: &static [byte],
+    // The command it ended at, from 1, and the exit code of it (-1 for any other ending).
+    run: int,
+    exit: int,
 }
 
 fn fine() -> [] Step {
-    return Step { code: passed(), why: "" };
+    return Step { code: passed(), why: "", run: 0, exit: 0 - 1 };
 }
 
 fn step(code: int, why: &static [byte]) -> [] Step {
-    return Step { code: code, why: why };
+    return Step { code: code, why: why, run: 0, exit: 0 - 1 };
 }
 
 fn env_block[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
@@ -426,8 +430,31 @@ fn program_path[&h, &p, &n](heap: &!h Heap, tools: &p [byte], name: &n [byte]) -
     return buffer.append(heap, b, name);
 }
 
+// Keep what a command printed beside the case's directory, for whoever reads the verdict. It decides nothing, so a failure to write is let be.
+fn keep[&h, &d, &n, &o](heap: &!h Heap, work: &d Dir, name: &n [byte], number: int, out: &o [byte]) -> [heap, dir_write, file_write] int {
+    var b = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 32), name), ".");
+    b = buffer.append(heap, buffer.push_nat(heap, b, number), ".out");
+    var rc = 0;
+    borrow b as &v in {
+        match dir_open_new(work, buffer.bytes(v)) {
+            Opened::Failed(e) => {
+                rc = e;
+            }
+            Opened::Ok(opened) => {
+                var file = opened;
+                borrow mut file as &!w in {
+                    rc = journal_io.write_all(w, out);
+                }
+                file_close(file);
+            }
+        }
+    }
+    buffer.drop(heap, b);
+    return rc;
+}
+
 // One command of a case: start it, then look at what it said and left.
-fn run_one[&h, &x, &c, &d, &s, &t, &p, &w](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, src: &s [byte], tp: &t [int], r: int, tools: &p [byte], here: &w [byte]) -> [heap, exec(""), clock, poll, dir_read, file_read] Step {
+fn run_one[&h, &x, &c, &d, &s, &t, &p, &w, &k, &n](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, src: &s [byte], tp: &t [int], r: int, tools: &p [byte], here: &w [byte], work: &k Dir, name: &n [byte], number: int) -> [heap, exec(""), clock, poll, dir_read, dir_write, file_read, file_write] Step {
     let argv = json.get(src, tp, r, "argv");
     let expect = json.get(src, tp, r, "expect");
     var list = process.argv(heap, 256);
@@ -469,7 +496,7 @@ fn run_one[&h, &x, &c, &d, &s, &t, &p, &w](heap: &!h Heap, exec: &x Exec(""), cl
                     if status == 0 - 2 {
                         result = step(unavailable(), "a tool could not be started");
                     } else if status < 0 {
-                        result = step(missed(), "the command did not exit by itself: a signal, the deadline or too much output");
+                        result = Step { code: missed(), why: "the command did not exit by itself: a signal, the deadline or too much output", run: number, exit: 0 - 1 };
                     } else {
                         borrow out as &ob in {
                             borrow err as &rb in {
@@ -482,15 +509,18 @@ fn run_one[&h, &x, &c, &d, &s, &t, &p, &w](heap: &!h Heap, exec: &x Exec(""), cl
                                             json.parse("null", it);
                                         }
                                         let why = meets(heap, dir, src, tp, expect, status, buffer.bytes(ob), buffer.bytes(rb), intro, it);
-                                        result = step(passed(), "");
+                                        result = Step { code: passed(), why: "", run: number, exit: status };
                                         if len(why) > 0 {
-                                            result = step(missed(), why);
+                                            result = Step { code: missed(), why: why, run: number, exit: status };
                                         }
                                     }
                                     unbox_slice(heap, tape);
                                 }
                             }
                         }
+                    }
+                    borrow out as &ob in {
+                        keep(heap, work, name, number, buffer.bytes(ob));
                     }
                     buffer.drop(heap, out);
                     buffer.drop(heap, err);
@@ -525,11 +555,11 @@ fn run_case[&h, &x, &c, &d, &s, &t, &p, &w, &n](heap: &!h Heap, exec: &x Exec(""
                     }
                     let runs = json.get(src, tp, cs, "run");
                     var k = runs + 1;
-                    var left = json.count(tp, runs);
-                    while left > 0 && result.code == passed() {
-                        result = run_one(heap, exec, clock, d, src, tp, k, tools, buffer.bytes(hb));
+                    var n = 1;
+                    while n <= json.count(tp, runs) && result.code == passed() {
+                        result = run_one(heap, exec, clock, d, src, tp, k, tools, buffer.bytes(hb), work, name, n);
                         k = json.skip(tp, k);
-                        left = left - 1;
+                        n = n + 1;
                     }
                 }
             }
@@ -552,6 +582,8 @@ fn say_case[&h, &i, &s, &t](heap: &!h Heap, io: &!i Io, src: &s [byte], tp: &t [
     w = json.put_bool(heap, json.put_key(heap, w, "holds_today"), today);
     w = json.put_bool(heap, json.put_key(heap, w, "passed"), result.code == passed());
     w = json.put_string(heap, json.put_key(heap, w, "why"), result.why);
+    w = json.put_int(heap, json.put_key(heap, w, "run"), result.run);
+    w = json.put_int(heap, json.put_key(heap, w, "exit"), result.exit);
     return say(heap, io, w);
 }
 

@@ -3,6 +3,7 @@ module forge.proof_form;
 
 import std.buffer;
 import std.bytes;
+import std.crypto;
 import std.json;
 
 // The acceptance proof's form (docs/acceptance-proof.md section 3.0): a JSON file of cases, data a model wrote. `check` says whether a file is
@@ -17,7 +18,8 @@ import std.json;
 //   check   {"of": the record's "type"?, "at": a JSON pointer, and one of is, are, is_not, has, has_not, starts, empty, above, count, declared}
 //   text check   one of {"has": value}, {"has_not": value}, {"line": value}, {"is": value}
 //   file check   {"path": value, "kind": "absent" | "file" | "directory" | "fifo" | "link"?, "content": value?, "mode": "755"?}
-//   value   a string, or a list of parts {"text": string, "times": n?}, {"hex": string, "times": n?} and, in argv only, {"dir": ""}: the
+//   value   a string, or a list of parts {"text": string, "times": n?}, {"hex": string, "times": n?}, {"sha256": string}: the digest of that
+//           text in hex, which a model cannot work out and a tool's precondition may ask for; and, in argv only, {"dir": ""}: the
 //           case's own directory, absolute
 
 pub fn max_bytes() -> [] int {
@@ -69,6 +71,29 @@ fn push_hex[&h, &s](heap: &!h Heap, b: buffer.Buffer, text: &s [byte]) -> [heap]
     return out;
 }
 
+// The SHA-256 of the string at `node`, in hex.
+fn push_digest[&h, &s, &t](heap: &!h Heap, b: buffer.Buffer, src: &s [byte], tp: &t [int], node: int) -> [heap] buffer.Buffer {
+    var out = b;
+    let text = decode(heap, buffer.empty(heap, 64), src, tp, node);
+    let raw = box_slice(heap, 32, byte_of(0));
+    borrow mut raw as &!rw in {
+        borrow text as &x in {
+            crypto.sha256(buffer.bytes(x), contents(rw));
+        }
+        let sum = contents(rw);
+        let digits = "0123456789abcdef";
+        var k = 0;
+        while k < 32 {
+            out = buffer.push(heap, out, digits[int_of(sum[k]) / 16]);
+            out = buffer.push(heap, out, digits[int_of(sum[k]) % 16]);
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, raw);
+    buffer.drop(heap, text);
+    return out;
+}
+
 // The bytes of the value at `node`, which `check` accepted; `dir` is the case's directory. No node: no bytes.
 pub fn value[&h, &s, &t, &d](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int, dir: &d [byte]) -> [heap] buffer.Buffer {
     var b = buffer.empty(heap, 64);
@@ -89,11 +114,14 @@ pub fn value[&h, &s, &t, &d](heap: &!h Heap, src: &s [byte], tp: &t [int], node:
         }
         let text = json.get(src, tp, k, "text");
         let hex = json.get(src, tp, k, "hex");
+        let digest = json.get(src, tp, k, "sha256");
         while left > 0 {
             if text >= 0 {
                 b = decode(heap, b, src, tp, text);
             } else if hex >= 0 {
                 b = push_hex(heap, b, json.string_view(src, tp, hex));
+            } else if digest >= 0 {
+                b = push_digest(heap, b, src, tp, digest);
             } else {
                 b = buffer.append(heap, b, dir);
             }
@@ -150,11 +178,12 @@ fn one_of[&s, &t](src: &s [byte], tp: &t [int], node: int, words: &static [byte]
 
 // How many bytes one part stands for, once; -1 for what is not a part.
 fn part_size[&s, &t](src: &s [byte], tp: &t [int], k: int, dirs: bool) -> [] int {
-    if !keys_ok(src, tp, k, " text hex dir times ") {
+    if !keys_ok(src, tp, k, " text hex sha256 dir times ") {
         return 0 - 1;
     }
     let text = json.get(src, tp, k, "text");
     let hex = json.get(src, tp, k, "hex");
+    let digest = json.get(src, tp, k, "sha256");
     let dir = json.get(src, tp, k, "dir");
     let times = json.get(src, tp, k, "times");
     var keys = 1;
@@ -180,6 +209,9 @@ fn part_size[&s, &t](src: &s [byte], tp: &t [int], k: int, dirs: bool) -> [] int
             return 0 - 1;
         }
         return len(h) / 2;
+    }
+    if digest >= 0 && times < 0 && json.is_string(tp, digest) {
+        return 64;
     }
     if dir >= 0 && dirs && times < 0 && json.string_plain(tp, dir) && len(json.string_view(src, tp, dir)) == 0 {
         return 4096;

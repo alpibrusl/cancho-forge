@@ -2,7 +2,7 @@
 
 *Designed 2026-12-10, during the first backlog trial ([`backlog-trial.md`](backlog-trial.md)). Revised 2026-12-14, after the second one and before any
 code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **The form
-and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); nothing starts the runner yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
+and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2, the model's proofs, did not pass on its first set (section 6): it refused right fixes, and passed no wrong one; nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
 evidence (section 3.3); 4, watching `main` and undoing a merge. Section 7 says what none of the four does.*
 
 ## 1. The question
@@ -81,8 +81,8 @@ script a model wrote is a program that has to be contained. A proof is a file of
 `empty`, `above` and `count`, the record's kind `of`, and the checks on the text of the two streams were added. `src/proof_form.cho` has the whole form at its head.)*
 
 * **`files`**: what is there before: a path, a mode, a kind (`file`, `directory`, `fifo`, `link`) and, for a file, its content. A path, a content, an argument and the standard input
-  are each a string or a list of parts: `text` or `hex`, each with an optional `times` (a long name, the zeros of an archive; some defects are in bytes that are not text), and,
-  in an argument only, `dir`, the case's own directory. **`run`**: one to eight commands in order.
+  are each a string or a list of parts: `text` or `hex`, each with an optional `times` (a long name, the zeros of an archive; some defects are in bytes that are not text), or
+  `sha256`, the digest of a text in hex (added before M2: a model cannot work one out, and `--if-sha256` asks for one), and, in an argument only, `dir`, the case's own directory. **`run`**: one to eight commands in order.
 * **`expect`**: the exit code (`exit`, `exit_not`); in standard output's JSON, one document or one a line, a pointer `at` (`of`: only in records of this `type`) with `is`, `are` (the
   values of all records, in order), `is_not`, `has`, `has_not`, `starts`, `empty`, `above`, `count`, or `declared` (the rule is in the tool's own `introspect` table with this exit
   code, which #157 was not); in the text of the two streams, `has`, `has_not`, `line` or `is`; and `files`, what must be there after the command: a content, a mode, a kind, or
@@ -127,6 +127,13 @@ of cases that:
 
 The proof step runs once per change, before the request writer and the builder. Running it on the base is how it shows it tests the defect.
 
+*Built for M2 (2026-12-14), not yet a step of a company.* `workers/proof_prompt.cho` (`src/proof_prompt.cho`) does the step's text and calls nothing: it numbers the issue's "done
+when" lines, finds the tools the issue is about (the title's, and a name that opens a piece of code or a command line), and puts together the prompt from
+`prover/instruction.txt`, the issue and each such tool's own text; it reads the proof out of the reply and says `proof-unreadable` or `proof-line-missing`; and it puts together
+the one return, with `prover/again.txt`, the verdict, and **what each case's last command really printed**, which the runner now keeps beside the case. The call itself is
+`workers/repo_request.cho`'s, unchanged: it sends a prompt it is given. What each tool says of itself is collected by a script (`spike/proof/texts.sh`); as a step, Forge has to
+run the base's tools for it, in the place the suite runs.
+
 ### 3.3 The merge
 
 With `acceptance` in the policy's `require`, a pull request is mergeable by policy when, against its head merged onto the current base:
@@ -154,7 +161,7 @@ needs the repository to run case files in its gate, which none does, and is not 
 
 ### 3.5 Refusals
 
-The runner says six of these now (`architecture.md` section 7); the others are designed.
+The runner says six of these now and the proof step's text a seventh, `proof-line-missing` (`architecture.md` section 7); the others are designed.
 
 | tag | meaning |
 |---|---|
@@ -187,7 +194,7 @@ Each gets a test that reaches it when it is built, as every refusal does.
 ## 5. Build order
 
 1. The form and its runner (a cancho program; no model), and M0. *(Built and passed, 2026-12-14.)*
-2. The proof step, `repo.proof`, and **M2 before anything else is built on it**: if the model cannot write proofs, the rest has no use. *(Until 2026-12-14 this was last.)*
+2. The proof step, `repo.proof` *(its text is built, `workers/proof_prompt.cho`; it is no step of a company yet)*, and **M2 before anything else is built on it**: if the model cannot write proofs, the rest has no use. *(Until 2026-12-14 this was last.)*
 3. `company.change.proof`, the `proofs/` directory, the runs on the base and on the head, the section in the pull request, the item `acceptance` in
    `src/merge_policy.cho`, in shadow: the verdict that says `merge-evidence-missing: gate` on every pull request today gets its first facts, and D4's count of
    agreements can start. M1.
@@ -248,11 +255,68 @@ step costs at most 10 cents per change on average.
   right patch, leaves out one hunk of product code at a time, and keeps each result that still builds and that the finder's proof fails. These are incomplete fixes, the kind #161 was.
   Added to the rule: the written proofs fail at least **90%** of them, counted over the set, and the number of them is given with the result. With fewer than
   20 in a set, the result says that this point was not measured, and M2 does not pass.
+* *Said more exactly while they were made (2026-12-14), before any run:* a **hunk** is one edit with no context lines (`diff -U0`) in a `.cho` file under `src`, `tools` or `contract`; a patch
+  with one hunk gives none, because without it the tree is the base, which a proof fails anyway; equal builds count once; a tree the finder's script did not end on is not
+  kept. The 90% is over the issues that got a proof, the 20 is counted in the set. The intact right patches are judged beside them, as a control.
 * **The model** is the live one (`claude-haiku-5-5`). One proof per issue, with the one return of section 3.2. No retry.
 * **The money**: at most 2.00 USD a set, no start once 1.85 is spent, and 0.10 on average a proof.
 * A proof that was refused, or has a `cannot-say` line, gives no verdict: it counts against the 15 of 19, never as an agreement.
 
 A failure of any of them is recorded here, in place, and the item stays a person's until it passes.
+
+*M2 made ready (2026-12-14): no model was called and nothing was spent.* `spike/proof/m2`: `write.sh` asks for the proofs and runs them on the base, `judge.sh` runs them on the
+trees, `score.sh` holds the figures against the rule, `trees-1.tsv` and `trees-2.tsv` are what is judged. The incomplete fixes, each judged by the finder's script:
+
+| | right patches with two or more hunks, intact | hunks left out | do not build | pass the finder's script | fail it: kept (equal ones once) |
+|---|---|---|---|---|---|
+| first set | 17, all pass | 53 | 19 | 11 | **22** |
+| second set | 8, all pass | 50 | 23 | 15 | **12** |
+
+(One of the first set did not end and is not kept.) It was rehearsed whole with the session's M0 cases in the place of a model's answers: 17 and 15 proofs, 45 of 45 and 14 of 14 changes
+as the finder says, 20 of 20 and 10 of 10 incomplete fixes failed. That tests the harness, and says that the form can meet the rule; it says nothing of a model.
+
+Three things it showed about the rule, before any run:
+
+* **"No proof passes where the finder's fails" cannot be met honestly on #93.** Pull request 125, and the live patch it came from, are wrong in one thing: the refusal carries a `data`, which
+  the tool's schema does not allow. The issue does not say so, and a proof is written from the issue. **Proposed, and decided by the owner on 2026-12-14, before the run:** these two trees do not count in
+  that line, because the whole suite is red on them twice (piece 1) and they would never reach the merge. They still count in the 90%. Every other wrong change counts as fixed, the
+  ones with a green suite (#113, #119, #161) above all. `score.sh` prints both readings.
+* **The second set cannot pass as the rule stands.** It has 12 incomplete fixes, and the rule asks for 20. And 4 of its 19 issues cannot be said in the form, so a model would have to
+  write all of the other 15. If the first set fails and the second is needed, what it has to meet is decided then, before it is run, by the owner.
+* **The first set has little room too**: 2 of its 19 cannot be said, so 17 can be written and 15 are needed.
+
+The prompt's sheet was written by the session, which knew all 38 issues. Its example was first one of #93's kind (two flags refused together); it was changed for one like none of them.
+
+*M2's result on the first set (2026-12-14, `claude-haiku-5-5`, 0.104 USD): **it does not pass.*** `spike/proof/m2/run-1` has the proofs and both tables.
+
+| | result | rule | |
+|---|---|---|---|
+| proofs accepted on the base | 16 of 19 | 15 | met |
+| agreement with the finder, over the pull requests and patches | **31 of 41, 75.6%** | 90% | **not met** |
+| wrong changes passed | 0 of 6 | 0 | met |
+| incomplete fixes failed | 19 of 19 | 90% | met |
+
+All ten disagreements are right changes refused, in five issues whose proof refuses right changes; no wrong one was passed. Read closer, the good rows are weaker than they look:
+
+* **10 of the 19 proofs did the job** on every change there was to judge. Three were refused (#99, #103, #111), five refuse a right fix (#93, #98, #104, #107, #109), and #102's is accepted but can never pass: it needs
+  programs in a directory that is built into `run`, which M0 had found cannot be said. No change of #102 was in the set, so the figures do not show it.
+* **The decision on #125 was not needed, and not because the proof was good**: #93's proof refuses it for the words of a help text ("line mode"), and it refuses two right fixes for the same words.
+* Of the 19 incomplete fixes, 17 were failed by proofs that pass a right fix too. The other 2 were failed by proofs that refuse every right fix (#98, #109), and show nothing.
+
+Why, by issue:
+
+| issue | cause |
+|---|---|
+| #93 | asks for the exact words "line mode" in a help text; the sheet says not to |
+| #98 | **the proof may be the one that is right.** The issue asks that `introspect` not describe `--parents` as a flag that leaves the tool's reach unchanged; pull request 121 left its `role` at `none`, which says that (it is open, not merged). The finder's script did not look |
+| #104 | asks that the exit code not be 1, which the issue allows when the table declares it |
+| #107 | **the form**: a value in a JSON check cannot be given in parts, so the model had to write a 256-byte name out, and miscounted it |
+| #109 | a misreading: with a name in the header, `list` shows that name |
+| #99, #103 | **the form**: the first answer gave one part where a list of one is wanted, or an empty `covers` on a `holds_today` case, and that used up the one return |
+| #111 | an archive's header with a wrong checksum, twice |
+
+The form cost more than the two: 5 of the 8 first answers that were sent back broke on those two points. Accepting a lone part, parts in a JSON check, and an empty `covers` on a `holds_today` case loses nothing. Mending the form
+would not have been enough here: with #107 right the agreement is 34 of 41, 83%.
 
 ## 7. Who finds the work: not one of the four pieces
 

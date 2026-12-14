@@ -1,0 +1,109 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.proof_prompt;
+
+// Unit tests for src/proof_prompt.cho (docs/acceptance-proof.md section 3.2). Run with `cancho test`.
+
+fn lines_are[&h](heap: &!h Heap, issue: &static [byte], want: &static [byte]) -> [heap] bool {
+    let got = proof_prompt.done_when(heap, issue);
+    var same = false;
+    borrow got as &g in {
+        same = bytes.equal(buffer.bytes(g), want);
+    }
+    buffer.drop(heap, got);
+    return same;
+}
+
+fn test_the_lines_of_a_list[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(lines_are(heap, "t\n\n## Done when\n\n- one\n- two,\n  and more\n\n- three\n\n## After\n- not\n", "one\ntwo, and more\nthree\n"));
+    test.assert(lines_are(heap, "t\n### It is DONE when:\n* a\n1. b\n12. c\n", "a\nb\nc\n"));
+    // What stands before the list is not a line of it, and an indented item goes on from the one above.
+    test.assert(lines_are(heap, "t\n## Done when\nAll of:\n- a\n  - b\n", "a - b\n"));
+    test.assert(lines_are(heap, "t\r\n## Done when\r\n- a\r\n- b\r\n", "a\nb\n"));
+    return 0;
+}
+
+fn test_the_lines_without_a_list[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(lines_are(heap, "t\n## Done when\nit is\nso.\n\nAnd so.\n", "it is so. And so.\n"));
+    test.assert(lines_are(heap, "a title\n\ntext\n- a\n", "a title\n"));
+    test.assert(lines_are(heap, "a title\n## Done when\n\n## Next\nx\n", "a title\n"));
+    // A `#` inside a fence is no heading, and a `-` inside one no item.
+    test.assert(lines_are(heap, "t\n## Done when\n- a:\n```\n# x\n- y\n```\n- b\n", "a: ``` # x - y ```\nb\n"));
+    test.assert(proof_prompt.count("a\nb\n") == 2);
+    test.assert(proof_prompt.count("") == 0);
+    return 0;
+}
+
+fn test_the_tools_an_issue_is_about[&h](heap: &!h Heap) -> [] int {
+    test.assert(proof_prompt.about("write: it fails\n", "write"));
+    test.assert(proof_prompt.about("x\n`write --create` and", "write"));
+    test.assert(proof_prompt.about("x\nuse `write`.", "write"));
+    test.assert(proof_prompt.about("x\n$ write a\n", "write"));
+    test.assert(proof_prompt.about("x `write", "write"));
+    test.assert(!proof_prompt.about("x\nthe write fails, we write: no\n", "write"));
+    test.assert(!proof_prompt.about("writer: x `writes` $ writer\n", "write"));
+    test.assert(!proof_prompt.about("x", ""));
+    test.assert(!proof_prompt.about("write", "write"));
+    return 0;
+}
+
+fn test_the_proof_in_a_reply[&h](heap: &!h Heap) -> [] int {
+    test.assert(bytes.equal(proof_prompt.proof_of("{\"a\":{}}"), "{\"a\":{}}"));
+    test.assert(bytes.equal(proof_prompt.proof_of("Here:\n```json\n{\"a\":1}\n```\nDone."), "{\"a\":1}"));
+    test.assert(len(proof_prompt.proof_of("none")) == 0);
+    test.assert(len(proof_prompt.proof_of("} {")) == 0);
+    test.assert(len(proof_prompt.proof_of("")) == 0);
+    return 0;
+}
+
+fn missing[&h](heap: &!h Heap, proof: &static [byte], lines: int) -> [heap] int {
+    let tape = box_slice(heap, json.tape_len(proof), 0);
+    var n = 0 - 1;
+    borrow mut tape as &!t in {
+        let tp = contents(t);
+        json.parse(proof, tp);
+        n = proof_prompt.line_missing(proof, tp, lines);
+    }
+    unbox_slice(heap, tape);
+    return n;
+}
+
+fn test_every_line_is_answered_for[&h](heap: &!h Heap) -> [heap] int {
+    let p = "{\"cases\":[{\"covers\":[1]},{\"covers\":[1,3]}],\"not_covered\":[{\"line\":4,\"why\":\"a-test\"}]}";
+    test.assert_eq(missing(heap, p, 4), 2);
+    test.assert_eq(missing(heap, "{\"cases\":[{\"covers\":[2,1]}],\"not_covered\":[{\"line\":3,\"why\":\"a-test\"}]}", 3), 0);
+    test.assert_eq(missing(heap, "{\"cases\":[{\"covers\":[2,1]}],\"not_covered\":[{\"line\":3,\"why\":\"a-test\"}]}", 4), 4);
+    test.assert_eq(missing(heap, "{\"cases\":[{\"covers\":[1]}]}", 1), 0);
+    // A line past the last one.
+    test.assert_eq(missing(heap, "{\"cases\":[{\"covers\":[1,2]}]}", 1), 2);
+    test.assert_eq(missing(heap, "{\"cases\":[{\"covers\":[1]}],\"not_covered\":[{\"line\":9,\"why\":\"a-test\"}]}", 1), 9);
+    return 0;
+}
+
+fn test_a_long_output_is_cut[&h](heap: &!h Heap) -> [heap] int {
+    let many = box_slice(heap, 3001, byte_of(120));
+    borrow many as &m in {
+        let cut = proof_prompt.ended(heap, buffer.empty(heap, 16), "L\n", contents(m));
+        borrow cut as &c in {
+            test.assert_eq(buffer.size(c), 2 + 35 + 3000 + 12);
+            test.assert(bytes.ends_with(buffer.bytes(c), "x [cut here]\n"));
+        }
+        buffer.drop(heap, cut);
+        let whole = proof_prompt.ended(heap, buffer.empty(heap, 16), "L\n", contents(m)[0..3000]);
+        borrow whole as &w in {
+            test.assert(bytes.ends_with(buffer.bytes(w), "xxx\n"));
+        }
+        buffer.drop(heap, whole);
+    }
+    unbox_slice(heap, many);
+    let none = proof_prompt.ended(heap, buffer.empty(heap, 16), "L\n", "");
+    borrow none as &n in {
+        test.assert(bytes.equal(buffer.bytes(n), "L\n  standard output of that command: (nothing)\n"));
+    }
+    buffer.drop(heap, none);
+    return 0;
+}
