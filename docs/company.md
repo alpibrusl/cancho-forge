@@ -1908,3 +1908,83 @@ and 105) and 1 that was not (the flake, twice). The second build has no evidence
 **What follows (decided 2026-12-14).** The second build is the row's to ask for, `"mend": true`, and is off without it. A live row may then use the suite with no model
 call, and hold a change that fails it, where today it becomes a red pull request. `mend` waits for a passing measurement, on changes that come up in use. Before
 a live row has `suite` at all, `test_write_create.py` is mended, since at the rate above it would hold right changes.
+
+## 45. The acceptance proof as steps of a flow: `repo.proof` and `repo.prove`
+
+**Status: designed 2026-12-15; what is built is said at the end of this section.** The proof itself, its form, its runner, its prompts and the vote are
+[`acceptance-proof.md`](acceptance-proof.md); this section is how a company runs them. It is the shadow of that document's section 6.1: the verdict is written
+in the pull request and the journal, and a person merges. No live flow has the two steps.
+
+**The flow.** Two steps, off unless a manifest's flow names them:
+
+    { "id": "proof",   "role": "writer",   "task_type": "repo.proof",   "needs": [], "input": "-" },
+    { "id": "request", "role": "writer",   "task_type": "repo.request", "needs": ["proof"], ... },
+    { "id": "fix",     "role": "builder",  "task_type": "repo.change",  "needs": ["request"], ... },
+    { "id": "prove",   "role": "reviewer", "task_type": "repo.prove",   "needs": ["fix", "proof"], "input": "-" },
+    { "id": "publish", "role": "system",   "task_type": "repo.publish", "needs": ["fix"], ... },
+    { "id": "pr",      "role": "system",   "task_type": "repo.pr",      "needs": ["publish", "prove"], ... }
+
+* `repo.proof` names a repository as `repo.request` does, and no `check`, `gate`, `change_kind`, `contract` or `library`.
+* `repo.prove` needs exactly one `repo.change` step and one `repo.proof` step, and **that change step must need the proof step, directly or through its
+  other needs**; otherwise `prove-step-invalid`. A step starts only when what it needs is accepted, and an accepted artifact's SHA-256 is in the journal and is
+  read again before every step that needs it. So the proofs are fixed before the change begins, by the rules every flow already has, and no new record is
+  needed (`acceptance-proof.md` section 3.1, point 1, designed one, `company.change.proof`). `artifact-invalid` is the answer to proofs that changed since.
+* `repo.pr` may need, beside its one `repo.publish` step, one `repo.prove` step of the same change: the pull request then waits for the verdict. With any other
+  second need it is `pr-step-invalid`, as before.
+
+**The operator's side.** Two grants, and without either the steps are refused before they start (`proof-not-granted`, exit 1, nothing written):
+
+    "proof": { "worker", "provider", "model", "key_file", "host", "max_tokens", "sheets" }      the model call, the shape of `request` (section 40)
+    "repos": { "<id>": { ..., "proof": { "command": "/abs/path/proof.sh", "timeout_ms": 900000 } } }
+
+`sheets` holds `instruction.txt` and `again.txt` (`prover/`). `command` is held to `suite`'s rules (section 44) and has no `mend`. It is run in the root of a copy, with two or three arguments, `<dir>` a
+directory of Forge's for this step:
+
+| call | what it does | exit |
+|---|---|---|
+| `command build <dir>` | builds the copy's tools into `<dir>/built`, and writes what each says of itself: `<dir>/texts/tools.txt`, one name a line, and `<dir>/texts/<tool>.txt` | 0, or it could not |
+| `command run <dir> base` | runs `<dir>/proof.json` against `<dir>/built` with `proof_run`, its lines on standard output, each command's output left in `<dir>/out` | `proof_run`'s: 0 ok, 1 refused, 2 unreadable; anything else it could not say |
+| `command run <dir> change` | the same on the change; it need leave nothing in `<dir>/out` | the same |
+
+It runs what a model wrote, so it belongs where the suite runs: a container with no network, no capability, and, for `run`, nothing of the home. On a change `<dir>` should be
+mounted read only for `run`. Forge adds no sandbox, as for `suite`.
+
+**`repo.proof`** (`src/company_proof_step.cho`):
+
+1. The change worker, kind `proof-build`: the checkout's tracked files at its checked state into `<ev>/base`, as for kind `copy`, then `command build`. `<dir>` is `<ev>/prover`.
+2. Three proofs, one after the other, each in its own context: the prompt (`instruction.txt`, the issue and its numbered "done when" lines, the text of the tools it is about), one call of the
+   operator's request worker (section 40's, unchanged: the network and no programs), the reply's form, and the proof on the base (the change worker, kind `proof-base`: no copy is
+   made, `command run <dir> base`). A fault of the form and a fault found on the base are each given back once, so a proof has at most three calls and a step nine.
+3. `proofs.json`, the artifact: for each of the three, how it ended (`ok`, or the rule that refused it), its tries, how many lines it cannot say, and the proof itself when it was accepted.
+
+**It never stops the change.** A proof that is refused is recorded with its rule; a step in which none is usable is accepted with none, and the pull request is opened as today. Only what
+says nothing about the proof stops it: a file or the journal that cannot be written, a need that changed. What the calls spent is recorded call by call, whatever their ending, and counts
+toward the change's cap (section 23), which is read between starts: the step can pass it by its own calls (measured: 0.02 USD an issue for the three, 19 issues; nine calls at the bound, about 0.22).
+
+**`repo.prove`** (`src/company_prove_step.cho`), after the change step is accepted, so after its audit and suite:
+
+1. `proofs.json` is read (its bytes checked against the journal). A proof is usable when it ended `ok` with no line it cannot say. With fewer than two usable, nothing is run.
+2. The change worker, kind `proof-build-change`: the copy, the accepted patch applied to it, `command build`.
+3. Each usable proof: kind `proof-change`, `command run <dir> change`. Exit 0 it passes; 1 it fails; anything else it did not say.
+4. `acceptance.json`, the artifact, and the verdict (`src/proof_vote.cho`, pure): `holds` when two or three pass, `fails` when two or three fail, `unsettled` otherwise.
+
+It calls no model. Every verdict accepts the step; a copy or a build that failed is `unsettled`, with its reason.
+
+**The builder never sees a proof.** They are in the execution directories of the two steps and nowhere else: not in the request writer's prompt, its input, the builder's or the reviewer's (`take_needs`
+checks a need of these steps and gives no copy of it). It is a rule of what Forge hands over, not a wall: every step runs as the same user. A test looks for a word of the proof in every file of the
+other steps.
+
+**What the pull request says.** In its section "Shadow verdict", before the line on merging: `acceptance proof: holds (3 of 3 proofs pass)`, then a line for each proof: passes; fails, with the case, why and the exit code; or why it
+was not usable, and the "done when" lines that a proof says a test of the change answers for (`a-test`) or that it cannot say. The case's name is a model's, so it is written as code. The record
+`company.pr.verdict` gets `acceptance`: `holds`, `fails`, `unsettled`, or `none` for a change with no such step; a record from before has no such field. The 20 pull requests of section 6.1 are counted from it.
+
+**The policy.** `merge_policy` gets a tenth fact, `acceptance`, the last of the evidence: present when the verdict is `holds`, absent otherwise. `gate` is still absent on every
+pull request, so the verdict's line is what it was, and Forge merges nothing.
+
+**A change under way when the flow gains the steps** (section 41): its proof step is passed over, since the change began without it, and its prove step, when it still runs, says `unsettled`, "the change
+began before its flow had proofs". Nothing is written after the fact.
+
+**A step killed half way** is started over: its replies are asked for again, at most nine calls more, and what the first start spent stays recorded, because the usage file is added to and never begun again.
+
+**Refusals.** `proof-step-invalid` (no `repo.prove` step needs the `repo.proof` step: its proofs would be paid for and never read), `prove-step-invalid`, `proof-not-granted`, and `operator-invalid` for a grant or a row's `proof` of another
+shape. The rules a proof is refused with are `acceptance-proof.md` section 3.5's; `proof-request-failed` is new: the model was not reached, or its reply was cut twice.
