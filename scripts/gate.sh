@@ -7,6 +7,7 @@
 #   repo request        workers/repo_request.cho offline, the request writer's worker (scripts/check_repo_request.sh)
 #   cancho code adapter  workers/cancho_code.cho against a stand-in build tool and real child processes (scripts/check_cancho_code.sh)
 #   tool runner          workers/tool_run.cho against stand-in tools and real child processes (scripts/check_tool_run.sh)
+#   proof runner         workers/proof_run.cho against stand-in tools (scripts/check_proof_run.sh)
 #   forge build          `forge build` end to end against the adapter and a stand-in build tool (scripts/check_build_run.sh)
 #   forge gate           `forge gate` end to end against real git checkouts and a real runner (scripts/check_gate_run.sh)
 #   recover              `forge recover` on journals a crash left, one real crash included (scripts/check_recover.sh)
@@ -183,6 +184,10 @@ CANCHO="$C" sh scripts/check_cancho_code.sh "$scratch/cancho-code" || fail=1
 echo "== tool runner (workers/tool_run.cho, tool.run: stand-in tools, real child processes, the tool's group killed at its deadline and on TERM)"
 mkdir "$scratch/tool-run" || exit 1
 CANCHO="$C" sh scripts/check_tool_run.sh "$scratch/tool-run" || fail=1
+
+echo "== proof runner (workers/proof_run.cho, docs/acceptance-proof.md: stand-in tools, every rule and exit code, each kind of file, the case files of spike/proof)"
+mkdir "$scratch/proof-run" || exit 1
+CANCHO="$C" sh scripts/check_proof_run.sh "$scratch/proof-run" || fail=1
 
 echo "== forge build (issue #34: the operator's configuration, the brief file, the adapter and a stand-in build tool, the journal)"
 mkdir "$scratch/build-run" || exit 1

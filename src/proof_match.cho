@@ -1,0 +1,397 @@
+edition 9;
+module forge.proof_match;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.proof_form;
+
+// What a run of the acceptance proof said, against what its case expects (docs/acceptance-proof.md section 3.0). Pure but for the heap. The checks
+// on files are the runner's (workers/proof_run.cho), which holds the directory.
+
+// The node of `pointer` (`/a/0/b`, checked by `proof_form`) in the document, or -1.
+pub fn at[&s, &t, &p](src: &s [byte], tp: &t [int], pointer: &p [byte]) -> [] int {
+    var node = 0;
+    var i = 0;
+    while i < len(pointer) {
+        var end = i + 1;
+        while end < len(pointer) && int_of(pointer[end]) != 47 {
+            end = end + 1;
+        }
+        let name = pointer[i + 1..end];
+        if json.is_array(tp, node) {
+            var n = 0;
+            var k = 0;
+            if len(name) == 0 || len(name) > 9 {
+                return 0 - 1;
+            }
+            while k < len(name) {
+                if !bytes.is_digit(int_of(name[k])) {
+                    return 0 - 1;
+                }
+                n = n * 10 + int_of(name[k]) - 48;
+                k = k + 1;
+            }
+            node = json.at(tp, node, n);
+        } else {
+            node = json.get(src, tp, node, name);
+        }
+        if node < 0 {
+            return 0 - 1;
+        }
+        i = end;
+    }
+    return node;
+}
+
+// Do two JSON values say the same? Objects without regard to order.
+pub fn same[&h, &a, &b, &c, &d](heap: &!h Heap, x: &a [byte], xt: &b [int], i: int, y: &c [byte], yt: &d [int], j: int) -> [heap] bool {
+    if json.is_int(xt, i) && json.is_int(yt, j) {
+        return json.fits_int(x, xt, i) && json.fits_int(y, yt, j) && json.to_int(x, xt, i) == json.to_int(y, yt, j);
+    }
+    if json.is_number(xt, i) && json.is_number(yt, j) {
+        return json.to_float(x, xt, i) == json.to_float(y, yt, j);
+    }
+    if json.kind(xt, i) != json.kind(yt, j) {
+        return false;
+    }
+    if json.is_string(xt, i) {
+        let want = proof_form.decode(heap, buffer.empty(heap, 64), x, xt, i);
+        var yes = false;
+        borrow want as &w in {
+            yes = json.string_equals(y, yt, j, buffer.bytes(w));
+        }
+        buffer.drop(heap, want);
+        return yes;
+    }
+    if json.count(xt, i) != json.count(yt, j) {
+        return false;
+    }
+    var left = json.count(xt, i);
+    if json.is_array(xt, i) {
+        var p = i + 1;
+        var q = j + 1;
+        while left > 0 {
+            if !same(heap, x, xt, p, y, yt, q) {
+                return false;
+            }
+            p = json.skip(xt, p);
+            q = json.skip(yt, q);
+            left = left - 1;
+        }
+        return true;
+    }
+    if json.is_object(xt, i) {
+        var p = i + 1;
+        while left > 0 {
+            let key = proof_form.decode(heap, buffer.empty(heap, 32), x, xt, p);
+            var q = 0 - 1;
+            borrow key as &kb in {
+                q = json.get(y, yt, j, buffer.bytes(kb));
+            }
+            buffer.drop(heap, key);
+            if q < 0 || !same(heap, x, xt, p + 1, y, yt, q) {
+                return false;
+            }
+            p = json.skip(xt, p + 1);
+            left = left - 1;
+        }
+    }
+    return true;
+}
+
+// Does the value hold `needle`: a string that contains it, or a list with such a string?
+fn holds[&h, &s, &t, &n](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int, needle: &n [byte], first: bool) -> [heap] bool {
+    if json.is_string(tp, node) {
+        let text = proof_form.decode(heap, buffer.empty(heap, 64), src, tp, node);
+        var yes = false;
+        borrow text as &b in {
+            if first {
+                yes = bytes.starts_with(buffer.bytes(b), needle);
+            } else {
+                yes = bytes.find(buffer.bytes(b), needle) >= 0;
+            }
+        }
+        buffer.drop(heap, text);
+        return yes;
+    }
+    if json.is_array(tp, node) {
+        var k = node + 1;
+        var left = json.count(tp, node);
+        while left > 0 {
+            if json.is_string(tp, k) && holds(heap, src, tp, k, needle, first) {
+                return true;
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+    }
+    return false;
+}
+
+// Null, false, "", [] and {} are empty. A number is not.
+fn is_empty[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    if json.is_number(tp, node) {
+        return false;
+    }
+    if json.is_bool(tp, node) {
+        return !json.to_bool(tp, node);
+    }
+    if json.is_string(tp, node) {
+        return json.string_length(src, tp, node) == 0;
+    }
+    return json.count(tp, node) == 0;
+}
+
+// Is the rule at `node` in the tool's own table (`rules` of its introspect answer), with the exit code `status`?
+fn is_declared[&h, &s, &t, &i, &j](heap: &!h Heap, src: &s [byte], tp: &t [int], node: int, intro: &i [byte], it: &j [int], status: int) -> [heap] bool {
+    let rules = json.get(intro, it, 0, "rules");
+    if rules < 0 || !json.is_array(it, rules) || !json.is_string(tp, node) {
+        return false;
+    }
+    var k = rules + 1;
+    var left = json.count(it, rules);
+    while left > 0 {
+        let rule = json.get(intro, it, k, "rule");
+        let exit = json.get(intro, it, k, "exit");
+        if rule >= 0 && exit >= 0 && same(heap, intro, it, rule, src, tp, node) && json.is_int(it, exit) && json.to_int(intro, it, exit) == status {
+            return true;
+        }
+        k = json.skip(it, k);
+        left = left - 1;
+    }
+    return false;
+}
+
+// What a check has seen of the values at its pointer: how many, how many that answer it, and whether the last was in its place in `are`.
+pub struct Seen {
+    values: int,
+    hits: int,
+}
+
+// One record `rec` of the output, for check `c` of the proof.
+fn record[&h, &s, &t, &r, &q, &i, &j](heap: &!h Heap, src: &s [byte], tp: &t [int], c: int, rec: &r [byte], rt: &q [int], intro: &i [byte], it: &j [int], status: int, seen: Seen) -> [heap] Seen {
+    let of = json.get(src, tp, c, "of");
+    if of >= 0 {
+        let kind = json.get(rec, rt, 0, "type");
+        if kind < 0 || !same(heap, src, tp, of, rec, rt, kind) {
+            return seen;
+        }
+    }
+    let node = at(rec, rt, json.string_view(src, tp, json.get(src, tp, c, "at")));
+    if node < 0 {
+        return seen;
+    }
+    var hit = false;
+    let want = json.get(src, tp, c, "is");
+    let unwanted = json.get(src, tp, c, "is_not");
+    let are = json.get(src, tp, c, "are");
+    let has = json.get(src, tp, c, "has") + json.get(src, tp, c, "has_not") + 1;
+    let starts = json.get(src, tp, c, "starts");
+    let above = json.get(src, tp, c, "above");
+    if want >= 0 {
+        hit = same(heap, src, tp, want, rec, rt, node);
+    } else if unwanted >= 0 {
+        hit = same(heap, src, tp, unwanted, rec, rt, node);
+    } else if are >= 0 {
+        let k = json.at(tp, are, seen.values);
+        hit = k >= 0 && same(heap, src, tp, k, rec, rt, node);
+    } else if has >= 0 || starts >= 0 {
+        let needle = proof_form.value(heap, src, tp, has + starts + 1, "");
+        borrow needle as &n in {
+            hit = holds(heap, rec, rt, node, buffer.bytes(n), starts >= 0);
+        }
+        buffer.drop(heap, needle);
+    } else if json.get(src, tp, c, "empty") >= 0 {
+        hit = is_empty(rec, rt, node);
+    } else if above >= 0 {
+        hit = json.is_int(rt, node) && json.fits_int(rec, rt, node) && json.to_int(rec, rt, node) > json.to_int(src, tp, above);
+    } else if json.get(src, tp, c, "declared") >= 0 {
+        hit = is_declared(heap, rec, rt, node, intro, it, status);
+    }
+    if hit {
+        return Seen { values: seen.values + 1, hits: seen.hits + 1 };
+    }
+    return Seen { values: seen.values + 1, hits: seen.hits };
+}
+
+// What the check says of all the values it saw.
+pub fn verdict[&s, &t](src: &s [byte], tp: &t [int], c: int, seen: Seen) -> [] bool {
+    if json.get(src, tp, c, "is") >= 0 {
+        return seen.values == 1 && seen.hits == 1;
+    }
+    let are = json.get(src, tp, c, "are");
+    if are >= 0 {
+        return seen.values == json.count(tp, are) && seen.hits == seen.values;
+    }
+    if json.get(src, tp, c, "is_not") >= 0 || json.get(src, tp, c, "has_not") >= 0 {
+        return seen.hits == 0;
+    }
+    if json.get(src, tp, c, "has") >= 0 || json.get(src, tp, c, "starts") >= 0 {
+        return seen.hits >= 1;
+    }
+    let empty = json.get(src, tp, c, "empty");
+    if empty >= 0 {
+        if json.to_bool(tp, empty) {
+            return seen.hits == seen.values;
+        }
+        return seen.hits < seen.values;
+    }
+    let count = json.get(src, tp, c, "count");
+    if count >= 0 {
+        return seen.values == json.to_int(src, tp, count);
+    }
+    return seen.values >= 1 && seen.hits == seen.values;
+}
+
+// Check `c` on the output: its records are the whole of it when it is one JSON document, else each line that is not blank. Output that is
+// neither fails every check.
+pub fn check[&h, &s, &t, &o, &i, &j](heap: &!h Heap, src: &s [byte], tp: &t [int], c: int, out: &o [byte], intro: &i [byte], it: &j [int], status: int) -> [heap] bool {
+    var seen = Seen { values: 0, hits: 0 };
+    var good = true;
+    let tape = box_slice(heap, json.tape_len(out), 0);
+    borrow mut tape as &!tw in {
+        let rt = contents(tw);
+        if json.parse(out, rt) > 0 {
+            seen = record(heap, src, tp, c, out, rt, intro, it, status, seen);
+        } else {
+            var start = 0;
+            while start < len(out) && good {
+                var end = start;
+                while end < len(out) && int_of(out[end]) != 10 {
+                    end = end + 1;
+                }
+                let line = bytes.trim(out[start..end]);
+                if len(line) > 0 {
+                    if json.parse(line, rt) > 0 {
+                        seen = record(heap, src, tp, c, line, rt, intro, it, status, seen);
+                    } else {
+                        good = false;
+                    }
+                }
+                start = end + 1;
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return good && len(out) > 0 && verdict(src, tp, c, seen);
+}
+
+// Every check of the list `list` (-1 for none) on the output `out`.
+pub fn checks[&h, &s, &t, &o, &i, &j](heap: &!h Heap, src: &s [byte], tp: &t [int], list: int, out: &o [byte], intro: &i [byte], it: &j [int], status: int) -> [heap] bool {
+    if list < 0 {
+        return true;
+    }
+    var k = list + 1;
+    var left = json.count(tp, list);
+    while left > 0 {
+        if !check(heap, src, tp, k, out, intro, it, status) {
+            return false;
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return true;
+}
+
+fn has_line[&o, &w](out: &o [byte], want: &w [byte]) -> [] bool {
+    var start = 0;
+    while start < len(out) {
+        var end = start;
+        while end < len(out) && int_of(out[end]) != 10 {
+            end = end + 1;
+        }
+        if bytes.equal(out[start..end], want) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+// Every text check of `list` (-1 for none) on what a stream said.
+pub fn texts[&h, &s, &t, &o](heap: &!h Heap, src: &s [byte], tp: &t [int], list: int, out: &o [byte]) -> [heap] bool {
+    if list < 0 {
+        return true;
+    }
+    var k = list + 1;
+    var left = json.count(tp, list);
+    while left > 0 {
+        let want = proof_form.value(heap, src, tp, k + 2, "");
+        var yes = false;
+        borrow want as &w in {
+            let text = buffer.bytes(w);
+            if json.get(src, tp, k, "has") >= 0 {
+                yes = bytes.find(out, text) >= 0;
+            } else if json.get(src, tp, k, "has_not") >= 0 {
+                yes = bytes.find(out, text) < 0;
+            } else if json.get(src, tp, k, "line") >= 0 {
+                yes = has_line(out, text);
+            } else {
+                yes = bytes.equal(out, text);
+            }
+        }
+        buffer.drop(heap, want);
+        if !yes {
+            return false;
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return true;
+}
+
+// The exit code against `exit` and `exit_not` of the expectation `e`.
+pub fn exits[&s, &t](src: &s [byte], tp: &t [int], e: int, status: int) -> [] bool {
+    let want = json.get(src, tp, e, "exit");
+    let unwanted = json.get(src, tp, e, "exit_not");
+    return (want < 0 || json.to_int(src, tp, want) == status) && (unwanted < 0 || json.to_int(src, tp, unwanted) != status);
+}
+
+// Does the expectation ask the tool's own table (`declared`)?
+pub fn asks_table[&s, &t](src: &s [byte], tp: &t [int], e: int) -> [] bool {
+    let checks = json.get(src, tp, e, "json");
+    if checks >= 0 {
+        var k = checks + 1;
+        var left = json.count(tp, checks);
+        while left > 0 {
+            if json.get(src, tp, k, "declared") >= 0 {
+                return true;
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+    }
+    let any = json.get(src, tp, e, "any_of");
+    if any >= 0 {
+        var k = any + 1;
+        var left = json.count(tp, any);
+        while left > 0 {
+            if asks_table(src, tp, k) {
+                return true;
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+    }
+    return false;
+}
+
+// The proof's verdict from its cases, `""` or a rule tag. On the base commit (`base`) a case marked `holds_today` must pass and every other must
+// fail, and there is at least one of each; on a change every case must pass. `today`: how many are marked, `today_ok` of them passed, `new` the
+// others, `new_ok` of them passed.
+pub fn overall(base: bool, today: int, today_ok: int, new: int, new_ok: int) -> [] &static [byte] {
+    if base {
+        if today_ok < today || today == 0 {
+            return "proof-wrong-about-today";
+        }
+        if new_ok > 0 || new == 0 {
+            return "proof-passes-on-base";
+        }
+        return "";
+    }
+    if today_ok < today || new_ok < new {
+        return "proof-failed";
+    }
+    return "";
+}

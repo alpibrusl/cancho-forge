@@ -1,0 +1,192 @@
+edition 9;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.proof_form;
+
+// Unit tests for src/proof_form.cho (docs/acceptance-proof.md section 3.0). Run with `cancho test`.
+
+// The case a fault is about, 0 for the file, or -1 when the text is of the form (or is not JSON).
+fn fault[&h, &s](heap: &!h Heap, src: &s [byte]) -> [heap] int {
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    var at = 0 - 2;
+    borrow mut tape as &!w in {
+        let tp = contents(w);
+        if json.parse(src, tp) > 0 {
+            let (why, n) = proof_form.check(heap, src, tp);
+            at = n;
+            if len(why) == 0 {
+                at = 0 - 1;
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return at;
+}
+
+fn replaced[&h, &a, &b](heap: &!h Heap, before: &a [byte], after: &b [byte], text: &static [byte]) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 256), before);
+    b = buffer.append(heap, b, text);
+    b = buffer.append(heap, b, after);
+    var at = 0;
+    borrow b as &v in {
+        at = fault(heap, buffer.bytes(v));
+    }
+    buffer.drop(heap, b);
+    return at;
+}
+
+// A proof with one case, `text` its files, its argv's rest or its expectation.
+fn with_file[&h](heap: &!h Heap, text: &static [byte]) -> [heap] int {
+    return replaced(heap, "{\"cases\":[{\"name\":\"n\",\"covers\":[1],\"files\":[", "],\"run\":[{\"argv\":[\"peek\"],\"expect\":{\"exit\":0}}]}]}", text);
+}
+
+fn with_argv[&h](heap: &!h Heap, text: &static [byte]) -> [heap] int {
+    return replaced(heap, "{\"cases\":[{\"name\":\"n\",\"covers\":[1],\"run\":[{\"argv\":[", "],\"expect\":{\"exit\":0}}]}]}", text);
+}
+
+fn with_expect[&h](heap: &!h Heap, text: &static [byte]) -> [heap] int {
+    return replaced(heap, "{\"cases\":[{\"name\":\"n\",\"covers\":[1],\"run\":[{\"argv\":[\"peek\"],\"expect\":", "}]}]}", text);
+}
+
+fn with_case[&h](heap: &!h Heap, text: &static [byte]) -> [heap] int {
+    return replaced(heap, "{\"cases\":[{", ",\"run\":[{\"argv\":[\"peek\"],\"expect\":{\"exit\":0}}]}]}", text);
+}
+
+fn test_the_files_shape[&h](heap: &!h Heap) -> [heap] int {
+    let ok = 0 - 1;
+    test.assert_eq(fault(heap, "{\"cases\":[]}"), 0);
+    test.assert_eq(fault(heap, "[]"), 0);
+    test.assert_eq(fault(heap, "{\"cases\":[{}]}"), 1);
+    test.assert_eq(with_case(heap, "\"name\":\"n\",\"covers\":[1]"), ok);
+    test.assert_eq(with_case(heap, "\"name\":\"n\",\"covers\":[1],\"holds_today\":true"), ok);
+    test.assert_eq(with_case(heap, "\"name\":\"n\",\"covers\":[1],\"holds_today\":1"), 1);
+    test.assert_eq(with_case(heap, "\"name\":\"n\",\"covers\":[]"), 1);
+    test.assert_eq(with_case(heap, "\"name\":\"n\",\"covers\":[0]"), 1);
+    test.assert_eq(with_case(heap, "\"name\":\"\",\"covers\":[1]"), 1);
+    test.assert_eq(with_case(heap, "\"name\":\"n\",\"covers\":[1],\"shell\":\"ls\""), 1);
+    return 0;
+}
+
+fn test_not_covered_has_two_words[&h](heap: &!h Heap) -> [heap] int {
+    let good = "{\"cases\":[{\"name\":\"n\",\"covers\":[1],\"run\":[{\"argv\":[\"peek\"],\"expect\":{\"exit\":0}}]}],\"not_covered\":[";
+    test.assert_eq(replaced(heap, good, "]}", "{\"line\":2,\"why\":\"a-test\"},{\"line\":3,\"why\":\"cannot-say\"}"), 0 - 1);
+    test.assert_eq(replaced(heap, good, "]}", "{\"line\":2,\"why\":\"too hard\"}"), 0);
+    test.assert_eq(replaced(heap, good, "]}", "{\"line\":0,\"why\":\"a-test\"}"), 0);
+    return 0;
+}
+
+fn test_a_files_path_stays_beneath_the_case[&h](heap: &!h Heap) -> [heap] int {
+    let ok = 0 - 1;
+    test.assert_eq(with_file(heap, "{\"path\":\"a/b.txt\",\"content\":\"x\"}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"a..b\"}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"../b\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"a/../../b\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"/etc/x\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"a//b\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"./b\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":[{\"text\":\"a\"},{\"hex\":\"00\"}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":[{\"text\":\"..\"},{\"text\":\"/x\"}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":[{\"dir\":\"\"}]}"), 1);
+    return 0;
+}
+
+fn test_a_files_kinds[&h](heap: &!h Heap) -> [heap] int {
+    let ok = 0 - 1;
+    test.assert_eq(with_file(heap, "{\"path\":\"d\",\"kind\":\"directory\",\"mode\":\"755\"}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"d\",\"kind\":\"directory\",\"content\":\"x\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"l\",\"kind\":\"link\",\"target\":\"d\"}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"l\",\"kind\":\"link\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"kind\":\"fifo\"}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"kind\":\"socket\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"target\":\"x\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"mode\":\"0755\"}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"mode\":\"798\"}"), 1);
+    return 0;
+}
+
+fn test_parts[&h](heap: &!h Heap) -> [heap] int {
+    let ok = 0 - 1;
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"hex\":\"00ff\"},{\"text\":\"x\",\"times\":4000}]}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"hex\":\"0\"}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"hex\":\"0G\"}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"hex\":\"00\",\"text\":\"a\"}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"times\":2}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"text\":\"a\",\"times\":-1}]}"), 1);
+    // 4 MiB is the most one value may stand for, in one part or in several.
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"text\":\"a\",\"times\":4194304}]}"), ok);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"text\":\"ab\",\"times\":4194304}]}"), 1);
+    test.assert_eq(with_file(heap, "{\"path\":\"p\",\"content\":[{\"text\":\"a\",\"times\":4194304},{\"text\":\"b\"}]}"), 1);
+    return 0;
+}
+
+fn test_argv_begins_with_a_tools_name[&h](heap: &!h Heap) -> [heap] int {
+    let ok = 0 - 1;
+    test.assert_eq(with_argv(heap, "\"peek\",\"--bytes\",[{\"dir\":\"\"},{\"text\":\"/a\"}]"), ok);
+    test.assert_eq(with_argv(heap, "\"/bin/sh\""), 1);
+    test.assert_eq(with_argv(heap, "\"../peek\""), 1);
+    test.assert_eq(with_argv(heap, "\"bin/sh\""), 1);
+    test.assert_eq(with_argv(heap, "\"a-b_2\""), ok);
+    test.assert_eq(with_argv(heap, "\"\""), 1);
+    test.assert_eq(with_argv(heap, "[{\"text\":\"peek\"}]"), 1);
+    test.assert_eq(with_argv(heap, ""), 1);
+    test.assert_eq(with_argv(heap, "\"peek\",3"), 1);
+    test.assert_eq(with_argv(heap, "\"peek\",[{\"dir\":\"x\"}]"), 1);
+    return 0;
+}
+
+fn test_an_expectation_says_something[&h](heap: &!h Heap) -> [heap] int {
+    let ok = 0 - 1;
+    test.assert_eq(with_expect(heap, "{}"), 1);
+    test.assert_eq(with_expect(heap, "{\"exit\":128}"), 1);
+    test.assert_eq(with_expect(heap, "{\"exit_not\":4}"), ok);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"is\":null}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"is\":1,\"has\":\"x\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"a\",\"is\":1}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a~1b\",\"is\":1}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"of\":\"entry\",\"are\":[]}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"are\":1}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"count\":0}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"count\":\"0\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"above\":0}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"empty\":0}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"declared\":false}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"json\":[{\"at\":\"/a\",\"has\":3}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"stdout\":[{\"line\":\"a\"}],\"stderr\":[{\"has_not\":\"b\"}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"stdout\":[{\"matches\":\"a.*\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"files\":[{\"path\":\"a\",\"kind\":\"absent\"}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"files\":[{\"path\":\"a\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"files\":[{\"path\":\"../a\",\"kind\":\"absent\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"files\":[{\"path\":\"a\",\"kind\":\"absent\",\"content\":\"\"}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"any_of\":[{\"exit\":0},{\"exit\":2}]}"), ok);
+    test.assert_eq(with_expect(heap, "{\"any_of\":[{\"exit\":0}]}"), 1);
+    test.assert_eq(with_expect(heap, "{\"any_of\":[{\"exit\":0},{\"any_of\":[{\"exit\":0},{\"exit\":1}]}]}"), 1);
+    return 0;
+}
+
+fn value_is[&h, &w](heap: &!h Heap, src: &static [byte], want: &w [byte]) -> [heap] bool {
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    var yes = false;
+    borrow mut tape as &!w2 in {
+        let tp = contents(w2);
+        json.parse(src, tp);
+        let b = proof_form.value(heap, src, tp, 0, "/here");
+        borrow b as &v in {
+            yes = bytes.equal(buffer.bytes(v), want);
+        }
+        buffer.drop(heap, b);
+    }
+    unbox_slice(heap, tape);
+    return yes;
+}
+
+fn test_the_bytes_of_a_value[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(value_is(heap, "\"a\\nb\"", "a\nb"));
+    test.assert(value_is(heap, "[{\"text\":\"ab\",\"times\":3},{\"hex\":\"0a7a\"},{\"dir\":\"\"}]", "ababab\nz/here"));
+    test.assert(value_is(heap, "[{\"text\":\"ab\",\"times\":0}]", ""));
+    return 0;
+}
