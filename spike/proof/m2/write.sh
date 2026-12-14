@@ -7,7 +7,7 @@
 set -u
 F=$(cd "$(dirname "$0")/../../.." && pwd); set_=$1; O=$2; W=$3; KEY=$4; shift 4
 : "${BIN:?}" "${IN:?}" "${TOOLS:?}"; IMAGE=${IMAGE:-cancho-tools-suite:0.1.2}; MODEL=${MODEL:-claude-haiku-5-5}
-STOP=1.85   # USD: no issue starts once this is spent; one issue's worst case (6 calls) is under 0.15, so the set stays under 2.00
+STOP=${STOP:-1.85}   # USD: no issue starts once this is spent; one issue's worst case (6 calls) is under 0.15
 mkdir -p "$O"; [ -f "$O/results.tsv" ] || printf 'issue\tending\ttries\tcalls\tusd\tcases\tcannot_say\tsha256\n' > "$O/results.tsv"
 
 # USD of usage files: claude-haiku-5-5's prices of product-tools/prices.json (2026-10-14), the dearer ones for a prompt over 100,000 tokens

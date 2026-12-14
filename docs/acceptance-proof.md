@@ -134,6 +134,17 @@ the one return, with `prover/again.txt`, the verdict, and **what each case's las
 `workers/repo_request.cho`'s, unchanged: it sends a prompt it is given. What each tool says of itself is collected by a script (`spike/proof/texts.sh`); as a step, Forge has to
 run the base's tools for it, in the place the suite runs.
 
+*Proposed (2026-12-14), not built as a step: three proofs and a vote.* The step writes three proofs of an issue, each in its own context and none shown another's. Each is accepted or refused
+by itself, as above. The change is then judged by every usable one (accepted, with no line it cannot say):
+
+| usable proofs that pass the change | verdict | then |
+|---|---|---|
+| two or three | `acceptance` holds | a proof that fails it is shown in the pull request |
+| two or three **fail** it | it does not hold | a person's |
+| anything else (fewer than two agree, or fewer than two are usable) | unsettled, `merge-evidence-missing` | a person's |
+
+Whole proofs vote, not cases: two proofs that fail a change for different reasons still say that it fails. A filer's proof needs no vote.
+
 ### 3.3 The merge
 
 With `acceptance` in the policy's `require`, a pull request is mergeable by policy when, against its head merged onto the current base:
@@ -344,9 +355,56 @@ texts refused right fixes, so it was changed, and each flag is now shown with it
   fixes over words; run 3's lets a reworded fault through. One sheet does not settle that.
 * **No further tuning on this set.** It moves the faults about, and the set has been read three times.
 
-*A lead, not a result:* counted as a vote, the three runs judge 40 of the 45 changes they have a majority on as the finder does, 88.9%, and pass no wrong one; all three together pass 10 of the 37 right ones. The sheets were
-different and the count was made afterwards. But three proofs of one issue cost under 2 cents, and their faults are mostly not the same ones, which is what a vote needs. Two of its five misses are #98's, where the
-proof may be right.
+*A lead, not a result:* counted as a vote, the three runs settle 44 of the 48 changes and judge 40 of them as the finder does, 90.9%, and pass no wrong one; all three together pass 10 of the 37 right ones. (This said 40 of
+45 at first: it took #104's one usable proof for a majority.) The sheets were different and the count was made afterwards. Three proofs of one issue cost under 2 cents.
+
+### 6.1 The vote and its rule *(proposed 2026-12-14; the owner decides before anything is run)*
+
+**The vote is weaker than it looks.** A vote mends faults that fall on one proof by chance. Some of ours do not: #93 and #98 were refused in two of the runs, and every time a proof of #98 was usable. Drawing each
+issue's answer from what the three runs said of it, 14 right changes at a time and with the two wrong ones caught, 90% agreement is reached
+
+| | one proof | the vote |
+|---|---|---|
+| from all three runs | 23% of the time | **29%** |
+| from runs 2 and 3 (run 1's form faults are mended) | 39% | **82%** |
+
+Two or three answers an issue are too few to say which is nearer. Nor does it make a wrong change safe: if a third of single proofs would pass it, as one of #100's three did, two of three pass it 26% of the time.
+
+**And the second set can be used once.** It is the last one no model has answered. Spent on something that fails three times in four, it teaches little and then new issues have to be found. So, two steps.
+
+**Step 1, the screen: the first set again, three proofs an issue, with everything frozen.** The sheet, the form, the runner and the scripts are the commit that the owner says yes to. It is not tuning, because nothing is
+changed after it, and it is **not M2**: meeting it only earns the second set. If it fails, the second set is not touched, and what comes next is the owner's.
+
+**Step 2, the second set, once**, with the same commit. Meeting it is M2. There is no second try on it and nothing is mended between the steps.
+
+| | step 1: first set | step 2: second set | why |
+|---|---|---|---|
+| issues with two usable proofs or more | 15 of 19 | **12 of 19** | 4 of the second set's 19 cannot be said in the form; 12 of the other 15 is the same 79% as 15 of 19 |
+| changes the vote settles | 30 of 48 | 10 of 16 | so that it is not met by abstaining |
+| agreement with the finder, on those | 90% | 90% | as fixed. On 10 to 16 changes that is **one** miss |
+| wrong changes passed | none, but for #93's two (decided before) | none | as fixed |
+| wrong changes the vote fails | 4 of 8 | 1 of 2 | unsettled is safe, but shows nothing |
+| incomplete fixes failed | 90%, at least 15 settled | 90%, **at least 8 settled** | the rule asked for 20 in the set and it has 12 |
+
+`vote_score.sh` is the rule: it prints each line and `the whole rule: met` or `NOT MET`, and a figure it does not print does not count. A disagreement is counted as it falls, also where the finder may be the one that is
+wrong (#98). An unsettled change is not an agreement. Nothing is asked again because its answer is bad; a run that stops for a reason outside it (the network, the key) goes on from its last whole issue.
+
+**What passing would not show.** The second set has at most 14 changes that must not pass. If none of them does, as many as one in five such changes could still pass (95% bound, 0 of 14: 19%; 0 of 10: 26%). So M2 alone
+does not let Forge merge. **After it, a shadow:** on the next 20 live pull requests with a settled vote, the verdict is written in the pull request and a person merges. Forge merges by itself (M3) only if the vote
+passed none that the person found wrong. The shadow record of `company.md` section 37 is already kept for this.
+
+**The money**: three passes of about 0.10 USD a set. Each pass starts no issue once 0.18 is spent (`STOP=0.18`) and one issue is at most 0.15, so a step stays **under 1.00** and both under 2.00. The second step starts
+only if the first meets its rule.
+
+**What is changed before the screen, and from what.** One paragraph of the sheet, on texts whose new words are free. Run 1's way refused right fixes (#93) and run 3's passed a wrong one (#100). Now: if today's text states
+something untrue, check that it is gone; if only a reader can judge the new one, `cannot-say`. This comes from the first set's failures. But the session that wrote it has read the second set too, and #131 is an issue
+of this kind, so that the sheet suits #131 is worth less than the rest. It has a price: more `cannot-say`, so fewer usable proofs.
+
+**Known when this was written:** counted by `vote_score.sh`, the three old runs meet step 1's rule, by one change. The 15, the 90% and "none" are M2's own; the other floors are new. It is why the screen is run
+fresh, not read off them.
+
+**If the screen fails**, the likelier help is a better model, not more votes: five proofs instead of three move the 29% to 32%. One `claude-sonnet-5-5` proof an issue would be about 2 USD a set, at the tokens of runs 2
+and 3 and the prices of 2026-10-14, or 11 cents a proof, which is over M2's 10. That is a new decision.
 
 ## 7. Who finds the work: not one of the four pieces
 
