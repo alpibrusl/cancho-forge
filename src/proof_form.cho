@@ -10,7 +10,7 @@ import std.json;
 // of the form, and `value` gives the bytes a value stands for. Pure but for the heap: it opens no file and starts nothing.
 //
 //   proof   {"cases": [1 to 32 of case], "not_covered": [up to 32 of {"line": n, "why": "a-test" | "cannot-say"}]?}
-//   case    {"name": text, "covers": [1 to 16 line numbers], "holds_today": bool?, "files": [up to 32 of file]?, "run": [1 to 8 of run]}
+//   case    {"name": text, "covers": [1 to 16 line numbers, or none when it holds today], "holds_today": bool?, "files": [up to 32 of file]?, "run": [1 to 8 of run]}
 //   file    {"path": value, "kind": "file" | "directory" | "fifo" | "link"?, "mode": "755"?, "content": value?, "target": value?}
 //   run     {"argv": [tool name, then up to 63 of value], "stdin": value?, "expect": expect}
 //   expect  {"exit": n?, "exit_not": n?, "json": [check]?, "stdout": [text check]?, "stderr": [text check]?, "files": [file check]?,
@@ -20,7 +20,8 @@ import std.json;
 //   file check   {"path": value, "kind": "absent" | "file" | "directory" | "fifo" | "link"?, "content": value?, "mode": "755"?}
 //   value   a string, or a list of parts {"text": string, "times": n?}, {"hex": string, "times": n?}, {"sha256": string}: the digest of that
 //           text in hex, which a model cannot work out and a tool's precondition may ask for; and, in argv only, {"dir": ""}: the
-//           case's own directory, absolute
+//           case's own directory, absolute. One part may stand alone, without the list, and {"parts": value} is that value: in a JSON check's
+//           is, is_not and are, where a list is a JSON list, it is how a text is given in parts
 
 pub fn max_bytes() -> [] int {
     return 1048576;
@@ -103,8 +104,17 @@ pub fn value[&h, &s, &t, &d](heap: &!h Heap, src: &s [byte], tp: &t [int], node:
     if json.is_string(tp, node) {
         return decode(heap, b, src, tp, node);
     }
-    let n = json.count(tp, node);
+    var n = json.count(tp, node);
     var k = node + 1;
+    if json.is_object(tp, node) {
+        let parts = json.get(src, tp, node, "parts");
+        if parts >= 0 {
+            buffer.drop(heap, b);
+            return value(heap, src, tp, parts, dir);
+        }
+        n = 1;
+        k = node;
+    }
     var j = 0;
     while j < n {
         let times = json.get(src, tp, k, "times");
@@ -219,19 +229,37 @@ fn part_size[&s, &t](src: &s [byte], tp: &t [int], k: int, dirs: bool) -> [] int
     return 0 - 1;
 }
 
-fn value_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, dirs: bool) -> [] bool {
+// Is the node `{"parts": ...}` and nothing else?
+pub fn in_parts[&s, &t](src: &s [byte], tp: &t [int], node: int) -> [] bool {
+    return node >= 0 && json.is_object(tp, node) && json.count(tp, node) == 1 && json.get(src, tp, node, "parts") >= 0;
+}
+
+// Is the node a value? `{"parts": ...}` holds a string or a list, never another of its kind.
+pub fn value_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, dirs: bool) -> [] bool {
+    if in_parts(src, tp, node) {
+        let inner = json.get(src, tp, node, "parts");
+        return !in_parts(src, tp, inner) && plain_value_ok(src, tp, inner, dirs);
+    }
+    return plain_value_ok(src, tp, node, dirs);
+}
+
+fn plain_value_ok[&s, &t](src: &s [byte], tp: &t [int], node: int, dirs: bool) -> [] bool {
     if node < 0 {
         return false;
     }
     if json.is_string(tp, node) {
         return true;
     }
-    if !json.is_array(tp, node) || json.count(tp, node) > 64 {
-        return false;
+    var n = 1;
+    var k = node;
+    if !json.is_object(tp, node) {
+        if !json.is_array(tp, node) || json.count(tp, node) > 64 {
+            return false;
+        }
+        n = json.count(tp, node);
+        k = node + 1;
     }
     var total = 0;
-    let n = json.count(tp, node);
-    var k = node + 1;
     var j = 0;
     while j < n {
         let size = part_size(src, tp, k, dirs);
@@ -371,12 +399,25 @@ fn check_ok[&s, &t](src: &s [byte], tp: &t [int], c: int) -> [] bool {
     if json.count(tp, c) != keys || !pointer_ok(src, tp, json.get(src, tp, c, "at")) {
         return false;
     }
-    if json.get(src, tp, c, "is") >= 0 || json.get(src, tp, c, "is_not") >= 0 {
-        return true;
+    let want = json.get(src, tp, c, "is") + json.get(src, tp, c, "is_not") + 1;
+    if want >= 0 {
+        return !in_parts(src, tp, want) || value_ok(src, tp, want, false);
     }
     let are = json.get(src, tp, c, "are");
     if are >= 0 {
-        return json.is_array(tp, are);
+        if !json.is_array(tp, are) {
+            return false;
+        }
+        var k = are + 1;
+        var left = json.count(tp, are);
+        while left > 0 {
+            if in_parts(src, tp, k) && !value_ok(src, tp, k, false) {
+                return false;
+            }
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+        return true;
     }
     let has = json.get(src, tp, c, "has");
     let hasnt = json.get(src, tp, c, "has_not");
@@ -521,14 +562,14 @@ fn run_reason[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], r: int) 
     var left = json.count(tp, argv) - 1;
     while left > 0 {
         if !value_ok(src, tp, k, true) {
-            return "an argument is a string or a list of parts {text|hex|dir, times?}";
+            return "an argument is a string or a list of parts {text|hex|sha256|dir, times?}";
         }
         k = json.skip(tp, k);
         left = left - 1;
     }
     let stdin = json.get(src, tp, r, "stdin");
     if stdin >= 0 && !value_ok(src, tp, stdin, false) {
-        return "stdin is a string or a list of parts {text|hex, times?}";
+        return "stdin is a string or a list of parts {text|hex|sha256, times?}";
     }
     if !expect_ok(heap, src, tp, json.get(src, tp, r, "expect"), false) {
         return "expect is not {exit, exit_not, json, stdout, stderr, files, any_of}, at least one of them, each of its shape";
@@ -545,8 +586,9 @@ fn case_reason[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], c: int)
         return "name is a text of 1 to 200 bytes";
     }
     let covers = json.get(src, tp, c, "covers");
-    if covers < 0 || !json.is_array(tp, covers) || json.count(tp, covers) < 1 || json.count(tp, covers) > 16 {
-        return "covers is a list of 1 to 16 line numbers";
+    let today = json.get(src, tp, c, "holds_today");
+    if covers < 0 || !json.is_array(tp, covers) || json.count(tp, covers) > 16 || json.count(tp, covers) == 0 && !(today >= 0 && json.to_bool(tp, today)) {
+        return "covers is a list of 1 to 16 line numbers, and may be empty only when holds_today is true";
     }
     var k = covers + 1;
     var left = json.count(tp, covers);
@@ -557,7 +599,6 @@ fn case_reason[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int], c: int)
         k = json.skip(tp, k);
         left = left - 1;
     }
-    let today = json.get(src, tp, c, "holds_today");
     if today >= 0 && !json.is_bool(tp, today) {
         return "holds_today is true or false";
     }

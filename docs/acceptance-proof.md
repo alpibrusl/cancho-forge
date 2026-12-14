@@ -122,7 +122,7 @@ of cases that:
 | source | when | who writes it |
 |---|---|---|
 | the filer | an issue filed by an agent (the trial's finders, a future `audit` agent) | the agent that found the defect, as in the trial. Its issue and its proof are filed together; the proof goes to `proofs/`, the issue to GitHub |
-| the proof step | any other issue (a person's) | a new step, `repo.proof`, before `repo.change`. A model gets the issue and the tool's own `introspect` and reference text from the base, **not** a patch or any later context, and writes the cases. A file that is not of the form, or that fails point 2 or 4, goes back once with the refusal; a second one is refused. Its own context, as the review's. |
+| the proof step | any other issue (a person's) | a new step, `repo.proof`, before `repo.change`. A model gets the issue and the tool's own `introspect` and reference text from the base, **not** a patch or any later context, and writes the cases. A file that is not of the form, or that fails point 2 or 4, goes back with the refusal, once for a fault of its form and once for one found on the base; after that it is refused. Its own context, as the review's. |
 | none | the proof step fails or is refused | the pull request is opened as today and waits for a person (`merge-evidence-missing`, item `acceptance`). Nothing is lost; the trial's flow is the fallback |
 
 The proof step runs once per change, before the request writer and the builder. Running it on the base is how it shows it tests the defect.
@@ -317,6 +317,14 @@ Why, by issue:
 
 The form cost more than the two: 5 of the 8 first answers that were sent back broke on those two points. Accepting a lone part, parts in a JSON check, and an empty `covers` on a `holds_today` case loses nothing. Mending the form
 would not have been enough here: with #107 right the agreement is 34 of 41, 83%.
+
+*Mended after it (2026-12-14), with the owner's yes to try again on the same 19 issues. **That second run is tuning: the answers and the changes had been read, so whatever it gives, M2 is
+not passed by it.*** Only a set not seen by then can pass it.
+
+* The form takes one part without its list, `{"parts": ...}` for a text in a JSON check, and an empty `covers` on a `holds_today` case.
+* A fault of the form and one found on the base are each given back once, so a proof is asked for at most three times (section 3.2 said once in all).
+* The sheet says more on leaving a right fix its choices: no words of a text, check instead that today's are gone; each alternative of the issue; only the field a line is about; and to think of two
+  right fixes and a half one before answering. It names no tool and no issue.
 
 ## 7. Who finds the work: not one of the four pieces
 
