@@ -1,7 +1,7 @@
 #!/bin/sh
 # The acceptance proof's runner (workers/proof_run.cho; docs/acceptance-proof.md section 3.0): its authority report against the checked-in
 # one (docs/authority-proof-run.txt), then the program built and run against stand-in tools by tests/conformance/proof_run.sh, and the
-# case files of spike/proof read by it (each must be of the form).
+# case files of spike/proof read by it (each must be of the form). And the proof step's text (workers/proof_prompt.cho), the same way.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
 # Usage: CANCHO=path/to/cancho scripts/check_proof_run.sh <scratch directory, empty, a path with no component that starts with a dash>
 set -u
@@ -32,6 +32,22 @@ if $C build workers/proof_run.cho $libs --std -o "$tr/proof_run"; then
   done
 else
   echo "FAIL proof runner: did not build"
+  fail=1
+fi
+# The proof step's text (workers/proof_prompt.cho): its authority report, then each mode, with the runner's verdict given back.
+$C authority workers/proof_prompt.cho $libs --std | sed -n '/^performs/,/^provably/p' | sed '$d' > "$tr/authority-prompt.txt"
+if cmp -s "$tr/authority-prompt.txt" docs/authority-proof-prompt.txt; then
+  echo "ok   proof step authority: the report is the checked-in one"
+else
+  echo "FAIL proof step authority: differs from docs/authority-proof-prompt.txt"; diff docs/authority-proof-prompt.txt "$tr/authority-prompt.txt"; fail=1
+fi
+mkdir "$tr/prompt"
+if [ -x "$tr/proof_run" ] && $C build workers/proof_prompt.cho $libs --std -o "$tr/proof_prompt"; then
+  sh tests/conformance/proof_prompt.sh "$tr/proof_prompt" "$tr/proof_run" "$PWD/prover" "$tr/prompt" > "$tr/out2" || fail=1
+  cat "$tr/out2"
+  if grep -q '^FAIL ' "$tr/out2"; then fail=1; fi
+else
+  echo "FAIL proof step: did not build"
   fail=1
 fi
 exit "$fail"

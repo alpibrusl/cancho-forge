@@ -95,6 +95,8 @@ no() {
   printf '{"cases":[{"name":"a","covers":[1],"files":[{"path":"d","kind":"directory","mode":"700"},{"path":"x","mode":"755","content":"#!"}],"run":[{"argv":["both"],"expect":%s}]}]}' "$2" > "$D/p"
   t "$1" 1 proof-failed change tools < "$D/p"
 }
+no "a case that fails says at which command and with what exit code" '{"exit":7}'
+grep -q '"run":1,"exit":0}' "$D/in/$n.out" && [ "$(cat "$D/w/$n/case-1.1.out")" = out ] && echo "ok   and what the command printed is kept" || { echo "FAIL the command's answer is not kept"; cat "$D/in/$n.out"; }
 no "a mode that is another" '{"files":[{"path":"x","mode":"644"}]}'
 no "a kind that is another" '{"files":[{"path":"d","kind":"file"}]}'
 no "a file that should be there and is not" '{"files":[{"path":"y","kind":"file"}]}'

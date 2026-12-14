@@ -185,7 +185,7 @@ echo "== tool runner (workers/tool_run.cho, tool.run: stand-in tools, real child
 mkdir "$scratch/tool-run" || exit 1
 CANCHO="$C" sh scripts/check_tool_run.sh "$scratch/tool-run" || fail=1
 
-echo "== proof runner (workers/proof_run.cho, docs/acceptance-proof.md: stand-in tools, every rule and exit code, each kind of file, the case files of spike/proof)"
+echo "== proof runner (workers/proof_run.cho, docs/acceptance-proof.md: stand-in tools, every rule and exit code, each kind of file, the case files of spike/proof; and workers/proof_prompt.cho, the proof step's text)"
 mkdir "$scratch/proof-run" || exit 1
 CANCHO="$C" sh scripts/check_proof_run.sh "$scratch/proof-run" || fail=1
 

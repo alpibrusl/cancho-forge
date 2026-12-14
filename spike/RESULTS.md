@@ -1233,3 +1233,12 @@ The worker `workers/repo_review.cho` against the provider, one call per diff, `b
   after it met a patch, and the runner was not changed for any of them.
 * 28 one-line faults in the runner and its two modules: 19 were caught by the tests as first written, 27 after tests were added for the rest. The one left changes nothing that can be seen (reading
   one byte less of a file that is too long is refused either way). One of the nine that got through mattered: nothing tried a tool name with a slash after its first letter (`bin/sh`).
+
+## M2 made ready (docs/acceptance-proof.md section 6): the harness and the incomplete fixes (2026-12-14, the same container; no model, nothing spent)
+
+`spike/proof/m2/{write,judge,score}.sh`; `replay_writer.sh` answers with M0's cases in a model's place; `make/` holds the scripts that made the incomplete fixes, as they were run (their
+paths are this machine's). 103 hunks of 25 right patches (those with one hunk give none), one tree for each, of which 34 failed the finder's script and are kept (22 and 12).
+
+* The intact patches were judged beside them, and that found a fault: in the second set all 8 failed, because the trees had no `deps/cancho-token` and nothing built. Without the
+  control the second set's 0 of 50 would have looked like a result. Run again with it: 8 of 8 pass, 12 are kept.
+* The rehearsal found no fault in the runner. It used the return in both sets (M0's cases name no line as `a-test`).

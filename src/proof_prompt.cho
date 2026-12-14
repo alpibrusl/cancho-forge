@@ -1,0 +1,287 @@
+edition 9;
+module forge.proof_prompt;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+
+// The proof step's text (docs/acceptance-proof.md section 3.2): an issue's numbered "done when" lines, the tools it is about, the prompt that asks
+// for a proof, the proof in a reply, whether it answers for every line, and the prompt that gives a refused one back. Pure but for the heap.
+
+pub fn line_end[&t](text: &t [byte], from: int) -> [] int {
+    var i = from;
+    while i < len(text) && int_of(text[i]) != 10 {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn next_line[&t](text: &t [byte], from: int) -> [] int {
+    let e = line_end(text, from);
+    if e < len(text) {
+        return e + 1;
+    }
+    return e;
+}
+
+fn blank(c: int) -> [] bool {
+    return c == 32 || c >= 9 && c <= 13;
+}
+
+pub fn trimmed[&t](text: &t [byte]) -> [] &t [byte] {
+    var a = 0;
+    var b = len(text);
+    while a < b && blank(int_of(text[a])) {
+        a = a + 1;
+    }
+    while b > a && blank(int_of(text[b - 1])) {
+        b = b - 1;
+    }
+    return text[a..b];
+}
+
+fn lower(c: int) -> [] int {
+    if c >= 65 && c <= 90 {
+        return c + 32;
+    }
+    return c;
+}
+
+// Does `line` hold `word` (lower case), whatever the case of its letters?
+fn holds[&l](line: &l [byte], word: &static [byte]) -> [] bool {
+    var i = 0;
+    while i + len(word) <= len(line) {
+        var k = 0;
+        while k < len(word) && lower(int_of(line[i + k])) == int_of(word[k]) {
+            k = k + 1;
+        }
+        if k == len(word) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The text of a list item, after its mark (`-`, `*` or `1.` in the first column), or where none starts: -1.
+fn item_at[&l](line: &l [byte]) -> [] int {
+    if bytes.starts_with(line, "- ") || bytes.starts_with(line, "* ") {
+        return 2;
+    }
+    var i = 0;
+    while i < len(line) && int_of(line[i]) >= 48 && int_of(line[i]) <= 57 {
+        i = i + 1;
+    }
+    if i > 0 && i < 3 && bytes.starts_with(line[i..len(line)], ". ") {
+        return i + 2;
+    }
+    return 0 - 1;
+}
+
+// The issue's "done when" lines, each on one line of its own: the items of the list under a heading that says "done when", with the lines that go on
+// from each; the whole section as one line when it has no list; the issue's title when there is no such section.
+pub fn done_when[&h, &i](heap: &!h Heap, issue: &i [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 512);
+    var inside = false;
+    var fenced = false;
+    var items = false;
+    var any = false;
+    var at = 0;
+    // a list in the section? then what stands before it is not a line
+    while at < len(issue) {
+        let line = issue[at..line_end(issue, at)];
+        if bytes.starts_with(line, "```") {
+            fenced = !fenced;
+        } else if bytes.starts_with(line, "#") && !fenced {
+            inside = holds(line, "done when");
+        } else if inside && !fenced && item_at(line) >= 0 {
+            items = true;
+        }
+        at = next_line(issue, at);
+    }
+    inside = false;
+    fenced = false;
+    at = 0;
+    while at < len(issue) {
+        let line = issue[at..line_end(issue, at)];
+        if bytes.starts_with(line, "```") {
+            fenced = !fenced;
+        }
+        if bytes.starts_with(line, "#") && !fenced {
+            inside = holds(line, "done when");
+        } else if inside {
+            let mark = item_at(line);
+            if items && mark >= 0 && !fenced {
+                if any {
+                    out = buffer.append(heap, out, "\n");
+                }
+                out = buffer.append(heap, out, trimmed(line[mark..len(line)]));
+                any = true;
+            } else if len(trimmed(line)) > 0 && (!items || any) {
+                if any {
+                    out = buffer.append(heap, out, " ");
+                }
+                out = buffer.append(heap, out, trimmed(line));
+                any = true;
+            }
+        }
+        at = next_line(issue, at);
+    }
+    if !any {
+        out = buffer.append(heap, out, trimmed(issue[0..line_end(issue, 0)]));
+    }
+    return buffer.append(heap, out, "\n");
+}
+
+// How many lines `lines` (the text of `done_when`) has.
+pub fn count[&l](lines: &l [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    while i < len(lines) {
+        if int_of(lines[i]) == 10 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Does the name `tool` stand at `at` as the first word of a command: nothing of a name after it?
+fn word_here[&i, &n](issue: &i [byte], at: int, tool: &n [byte]) -> [] bool {
+    if at + len(tool) > len(issue) || !bytes.equal(issue[at..at + len(tool)], tool) {
+        return false;
+    }
+    if at + len(tool) == len(issue) {
+        return true;
+    }
+    let c = int_of(issue[at + len(tool)]);
+    return blank(c) || c == 96 || c == 58;
+}
+
+// Is the issue about `tool`? Its title starts with the name and a colon, or the name opens a piece of code (after a backquote) or a command
+// line (after `$ `). A tool's name in plain prose does not count: `list`, `write` and `run` are words.
+pub fn about[&i, &n](issue: &i [byte], tool: &n [byte]) -> [] bool {
+    if len(tool) == 0 {
+        return false;
+    }
+    if bytes.starts_with(issue, tool) && len(issue) > len(tool) && int_of(issue[len(tool)]) == 58 {
+        return true;
+    }
+    var i = 0;
+    while i < len(issue) {
+        if int_of(issue[i]) == 96 && word_here(issue, i + 1, tool) {
+            return true;
+        }
+        if int_of(issue[i]) == 36 && i + 1 < len(issue) && int_of(issue[i + 1]) == 32 && word_here(issue, i + 2, tool) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The head of the prompt: what is asked, the issue and its numbered lines. The text of each tool follows, by `tool_text`.
+pub fn head[&h, &s, &i, &l](heap: &!h Heap, sheet: &s [byte], issue: &i [byte], lines: &l [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(sheet) + len(issue) + len(lines) + 256), sheet);
+    out = buffer.append(heap, buffer.append(heap, out, "\n=== THE ISSUE ===\n"), trimmed(issue));
+    out = buffer.append(heap, out, "\n\n=== ITS DONE WHEN LINES ===\n");
+    var at = 0;
+    var n = 1;
+    while at < len(lines) {
+        out = buffer.append(heap, buffer.push_nat(heap, out, n), ". ");
+        out = buffer.append(heap, buffer.append(heap, out, lines[at..line_end(lines, at)]), "\n");
+        at = next_line(lines, at);
+        n = n + 1;
+    }
+    return out;
+}
+
+pub fn tool_text[&h, &n, &t](heap: &!h Heap, prompt: buffer.Buffer, tool: &n [byte], text: &t [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.append(heap, buffer.append(heap, prompt, "\n=== THE TOOL "), tool), " ===\n");
+    return buffer.append(heap, buffer.append(heap, out, trimmed(text)), "\n");
+}
+
+// The proof in a reply: from its first `{` to its last `}`, so that a fence or a sentence around it does no harm. Empty when there is none.
+pub fn proof_of[&r](reply: &r [byte]) -> [] &r [byte] {
+    var a = 0;
+    while a < len(reply) && int_of(reply[a]) != 123 {
+        a = a + 1;
+    }
+    var b = len(reply);
+    while b > a && int_of(reply[b - 1]) != 125 {
+        b = b - 1;
+    }
+    return reply[a..b];
+}
+
+// Is the number `n` in the list at `list`, whose items are numbers or, with `key`, objects that hold one under it?
+fn listed[&s, &t](src: &s [byte], tp: &t [int], list: int, key: &static [byte], n: int) -> [] bool {
+    var k = list + 1;
+    var left = json.count(tp, list);
+    while left > 0 {
+        var at = k;
+        if len(key) > 0 {
+            at = json.get(src, tp, k, key);
+        }
+        if json.to_int(src, tp, at) == n {
+            return true;
+        }
+        k = json.skip(tp, k);
+        left = left - 1;
+    }
+    return false;
+}
+
+// The first line from 1 to 99 that breaks the rule `proof-line-missing` for an issue of `lines` lines, 0 when none does: one that no case covers and
+// `not_covered` does not list, or one past the last that the proof names. `src` was found to be of the form by `proof_form.check`.
+pub fn line_missing[&s, &t](src: &s [byte], tp: &t [int], lines: int) -> [] int {
+    let cases = json.get(src, tp, 0, "cases");
+    let open = json.get(src, tp, 0, "not_covered");
+    var n = 1;
+    while n <= 99 {
+        var named = open >= 0 && listed(src, tp, open, "line", n);
+        var k = cases + 1;
+        var left = json.count(tp, cases);
+        while left > 0 && !named {
+            named = listed(src, tp, json.get(src, tp, k, "covers"), "", n);
+            k = json.skip(tp, k);
+            left = left - 1;
+        }
+        if named != n <= lines {
+            return n;
+        }
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The prompt that gives a refused proof back: the first one, the answer, the sheet of what the rules mean and what was found. `shown` is the text
+// of how each case ended (`ended`), empty when nothing was run.
+pub fn again[&h, &p, &r, &s, &v, &o](heap: &!h Heap, prompt: &p [byte], reply: &r [byte], sheet: &s [byte], verdict: &v [byte], shown: &o [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(prompt) + len(reply) + len(shown) + 4096), prompt);
+    out = buffer.append(heap, buffer.append(heap, out, "\n=== YOUR FIRST ANSWER ===\n"), trimmed(reply));
+    out = buffer.append(heap, buffer.append(heap, out, "\n\n=== IT WAS REFUSED ===\n"), trimmed(sheet));
+    out = buffer.append(heap, buffer.append(heap, buffer.append(heap, out, "\n\nThe verdict: "), trimmed(verdict)), "\n");
+    if len(shown) > 0 {
+        out = buffer.append(heap, buffer.append(heap, out, "\nHow each case ended on the tools as they are today:\n"), shown);
+    }
+    return out;
+}
+
+// The most bytes of one command's output that a returned proof shows.
+fn most_shown() -> [] int {
+    return 3000;
+}
+
+// One case's end, at the end of `out`: the runner's line and what the command it ended at printed.
+pub fn ended[&h, &l, &o](heap: &!h Heap, out: buffer.Buffer, line: &l [byte], printed: &o [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.append(heap, out, trimmed(line)), "\n  standard output of that command: ");
+    if len(printed) == 0 {
+        return buffer.append(heap, b, "(nothing)\n");
+    }
+    if len(printed) > most_shown() {
+        b = buffer.append(heap, b, printed[0..most_shown()]);
+        return buffer.append(heap, b, " [cut here]\n");
+    }
+    return buffer.append(heap, buffer.append(heap, b, trimmed(printed)), "\n");
+}
