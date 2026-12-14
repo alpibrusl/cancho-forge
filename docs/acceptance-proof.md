@@ -2,7 +2,7 @@
 
 *Designed 2026-12-10, during the first backlog trial ([`backlog-trial.md`](backlog-trial.md)). Revised 2026-12-14, after the second one and before any
 code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **The form
-and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2, the model's proofs, did not pass on its first set (section 6): it refused right fixes, and passed no wrong one; nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
+and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2, the model's proofs, did not pass on its first set (section 6), nor come near it when tuned on that set; nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
 evidence (section 3.3); 4, watching `main` and undoing a merge. Section 7 says what none of the four does.*
 
 ## 1. The question
@@ -325,6 +325,28 @@ not passed by it.*** Only a set not seen by then can pass it.
 * A fault of the form and one found on the base are each given back once, so a proof is asked for at most three times (section 3.2 said once in all).
 * The sheet says more on leaving a right fix its choices: no words of a text, check instead that today's are gone; each alternative of the issue; only the field a line is about; and to think of two
   right fixes and a half one before answering. It names no tool and no issue.
+
+*The tuning runs (2026-12-14).* There were two, because the first showed two faults of the mending itself: a `holds_today` case may now leave `covers` out, not only empty; and the advice on help
+texts refused right fixes, so it was changed, and each flag is now shown with its JSON pointer. `spike/proof/m2/run-2` and `run-3`.
+
+| | run 1 (M2) | run 2 | run 3 |
+|---|---|---|---|
+| proofs that give a verdict (accepted, and no line they cannot say) | 16 of 19 | 14 | 16 |
+| agreement with the finder | 31 of 41, 75.6% | 33 of 38, 86.8% | **32 of 44, 72.7%** |
+| wrong changes passed | 0 of 6 | 0 of 8 | **2 of 8** (#119 and its live patch) |
+| incomplete fixes failed | 19 of 19 | 18 of 18 | 20 of 20 |
+| cost, USD | 0.104 | 0.112 | 0.096 |
+
+* **The form is no longer the trouble**: in run 3 one first answer of 19 was not of the form (#107, a file that cannot be placed), and three left a line unanswered. All four were accepted after a return.
+* **What is left is the model's judgement, and it is not steady.** #94 and #105 were judged right in runs 1 and 2 and wrong in run 3, by proofs that ask for something the issue does not say. #98 and #99
+  were never of use.
+* **Run 3 passed a wrong change, and the sheet led to it.** Told to check that a text is not today's whole text, #100's proof took a message that says the same wrong thing in other words. Run 1's sheet refused right
+  fixes over words; run 3's lets a reworded fault through. One sheet does not settle that.
+* **No further tuning on this set.** It moves the faults about, and the set has been read three times.
+
+*A lead, not a result:* counted as a vote, the three runs judge 40 of the 45 changes they have a majority on as the finder does, 88.9%, and pass no wrong one; all three together pass 10 of the 37 right ones. The sheets were
+different and the count was made afterwards. But three proofs of one issue cost under 2 cents, and their faults are mostly not the same ones, which is what a vote needs. Two of its five misses are #98's, where the
+proof may be right.
 
 ## 7. Who finds the work: not one of the four pieces
 

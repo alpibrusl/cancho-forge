@@ -1247,3 +1247,6 @@ paths are this machine's). 103 hunks of 25 right patches (those with one hunk gi
 
 **No: 31 of 41 changes judged alike, 90% was asked.** 16 of 19 proofs accepted, 0 of 6 wrong changes passed, 19 of 19 incomplete fixes failed. `spike/proof/m2/run-1`. The causes and what the good
 figures hide are in the design's section 6.
+
+The two tuning runs on the same set (`run-2`, `run-3`, 29 and 26 calls, 0.112 and 0.096 USD) gave 86.8% and 72.7%, and run 3 passed a wrong change (#119). They count for nothing but the lesson: the form's faults
+went, the judgement's moved about.
