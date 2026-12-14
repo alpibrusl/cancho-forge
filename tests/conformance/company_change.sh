@@ -8,7 +8,7 @@
 # The good path (patch accepted with its digest, a `company.step.change` record, the checkout untouched), the build tool writing the copy it
 # was given (the checkout and the fresh copy unchanged), one case per refusal tag of the slice (patch-path-denied for a path outside
 # publish_allow and one inside publish_deny, patch-kind-invalid for a rename and a binary hunk, patch-too-large, patch-not-applicable,
-# repo-checkout-dirty, repo-checkout-changed, repo-pin-mismatch, repo-untracked-missing, repo-unconfigured, repo-kind-mismatch, operator-invalid), a lying worker (a
+# repo-checkout-dirty, repo-checkout-changed, repo-pin-mismatch, repo-untracked-missing, suite-failed, suite-unavailable, repo-unconfigured, repo-kind-mismatch, operator-invalid), a lying worker (a
 # patch that applies and breaks the gate: check-failed, held, `retry:` frees it), runs that end without a claim, a build that hangs (its group
 # killed), spend recorded, a patch edited after acceptance, publish refusing a change step, and a Forge killed in the middle of a change.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
@@ -45,7 +45,7 @@ mkrepo() { # name: a library with a gate that a BROKEN word in src/a.cho fails
 }
 # the operator file: <name> <checkout> [rev] [kind] [max lines]
 operator() {
-  rev=${3:-$REV}; kind=${4:-library}; lines=${5:-20}; pins=; [ -z "${PINS:-}" ] || pins=",\"pins\":$PINS"; [ -z "${SCRIPTS:-}" ] || pins="$pins,\"script_tests\":$SCRIPTS"; [ -z "${DERIVE:-}" ] || pins="$pins,\"derive\":$DERIVE"; [ -z "${UNTRACKED:-}" ] || pins="$pins,\"copy_untracked\":$UNTRACKED"
+  rev=${3:-$REV}; kind=${4:-library}; lines=${5:-20}; pins=; [ -z "${PINS:-}" ] || pins=",\"pins\":$PINS"; [ -z "${SCRIPTS:-}" ] || pins="$pins,\"script_tests\":$SCRIPTS"; [ -z "${DERIVE:-}" ] || pins="$pins,\"derive\":$DERIVE"; [ -z "${UNTRACKED:-}" ] || pins="$pins,\"copy_untracked\":$UNTRACKED"; [ -z "${SUITE:-}" ] || pins="$pins,\"suite\":$SUITE"
   cat > "$w/$1.json" <<EOT
 {"workers":"$w/workers","tools":"$w/tools","checker":"/opt/cancho/bin/cancho","agent":"stand-in-agent","check_timeout_ms":30000,"build_timeout_ms":10000,
  "repos":{"diff":{"kind":"$kind","checkout":"$2","compiler_rev":"$rev","publish_allow":["src/**","tests/**"],"publish_deny":["src/secret/**"],"max_patch_files":3,"max_patch_lines":$lines$pins}}}
@@ -558,25 +558,87 @@ refused untracked-invalid operator-invalid good op-uti "" 1
 check "untracked-invalid: the reason names copy_untracked" sh -c "grep -q 'repos: copy_untracked is not' '$w/out'"
 UNTRACKED=
 
+# ---- the repository's whole suite (docs/company.md section 44): run on the finished patch; answered once when it fails only where the row says `mend`
+suite_row() { mkrepo "ck-$1"; SUITE="{\"command\":\"$2\",\"timeout_ms\":${3:-20000}${MEND-,\"mend\":true}}" operator "op-$1" "$w/ck-$1"; }
+suite_row su-ok "grep -q edited src/a.cho"; mkco co-su-ok good
+run "$w/co-su-ok" "$w/op-su-ok.json"
+check "suite: one that passes on the patched copy changes nothing: accepted, report.json says passed, one build" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -q '\"suite\":\"passed\"' '$w/co-su-ok/steps/chg/ev/report.json' && [ ! -e '$w/co-su-ok/steps/chg/ev/suite-change.txt' ] && [ ! -e '$w/co-su-ok/steps/chg/ev/suite' ]"
+check "suite: a row without one says nothing of it in report.json" sh -c "! grep -q suite '$w/co1/steps/chg/ev/report.json'"
+suite_row su-mend "grep -q fixed src/a.cho || { echo tests/a_test.cho wants the fix; exit 1; }"; mkco co-su-mend good
+run "$w/co-su-mend" "$w/op-su-mend.json"
+sue="$w/co-su-mend/steps/chg/ev"
+check "suite: one that fails is answered by one more build, and the answered change is accepted (mended)" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -q '\"suite\":\"mended\"' '$sue/report.json'"
+check "suite: the accepted patch is the whole change against the base, the first build's line and the second's" sh -c "grep -q '^+edited' '$sue/change.patch' && grep -q '^+fixed' '$sue/change.patch' && [ \$(grep -c '^--- base/src/a.cho' '$sue/change.patch') = 1 ]"
+check "suite: the second build is a retry's (refactor), at most two attempts and two model calls, given the request and the end of what the suite said" sh -c "grep -qx 'A:refactor' '$sue/work/args.txt' && grep -qx 'A:--attempts' '$sue/work/args.txt' && [ \$(grep -cx 'A:2' '$sue/work/args.txt') = 2 ] && grep -qx 'A:--max-calls' '$sue/work/args.txt' && [ \"\$(head -1 '$sue/suite-change.txt')\" = good ] && grep -qx 'tests/a_test.cho wants the fix' '$sue/suite-change.txt'"
+check "suite: what the second build spent is recorded" sh -c "grep 'company.spend.recorded' '$w/co-su-mend/company.journal' | grep -q '\"input\":300'"
+check "suite: the step's own request is untouched, and so is the checkout" sh -c "[ \"\$(cat '$sue/change.txt')\" = good ] && [ -z \"\$(git -C '$w/ck-su-mend' status --porcelain --untracked-files=all)\" ]"
+for mv in '' ',"mend":false'; do
+  n=held; [ -z "$mv" ] || n=held-off; MEND="$mv"; suite_row "su-$n" "echo run >> $w/runs-$n; echo never; exit 1"
+  refused "suite-$n" suite-failed good "op-su-$n" "$w/ck-su-$n"
+  che="$w/co-suite-$n/steps/chg/ev"
+  check "suite-$n: without \"mend\": true one that fails twice is refused, no build is asked and no more is spent" sh -c "[ \$(wc -l < '$w/runs-$n') = 2 ] && [ ! -e '$che/suite-change.txt' ] && [ ! -e '$che/suite-2.log' ] && grep -q '\"suite\":\"failed\"' '$che/report.json' && ! grep 'company.spend.recorded' '$w/co-suite-$n/company.journal' | grep -q '\"input\":300'"
+done
+unset MEND
+suite_row su-no "{ echo never; exit 1; }"
+refused suite-failed suite-failed good op-su-no "$w/ck-su-no"
+check "suite-failed: each of the two patches failed twice, and report.json says failed" sh -c "for l in 1 1-again 2 2-again; do [ -s '$w/co-suite-failed/steps/chg/ev/suite-'\$l.log ] || exit 1; done; grep -q '\"suite\":\"failed\"' '$w/co-suite-failed/steps/chg/ev/report.json'"
+run "$w/co-suite-failed" "$w/op-su-no.json"
+check "suite-failed: the next run builds nothing until retry:chg is approved" sh -c "[ \$(cat '$w/rc') = 14 ] && [ \$(grep -c 'company.step.admitted' '$w/co-suite-failed/company.journal') = 1 ]"
+refused suite-stuck suite-failed "good x-stuck" op-su-no "$w/ck-su-no"
+check "suite-stuck: a second build that gives up leaves the suite failed, run once, and its spend recorded" sh -c "[ ! -e '$w/co-suite-stuck/steps/chg/ev/suite-2.log' ] && grep 'company.spend.recorded' '$w/co-suite-stuck/company.journal' | grep -q '\"input\":300'"
+# a failure is believed when it is there twice: the command counts its own runs in a file outside the copy
+suite_row su-flake "echo run >> $w/flake1; echo flake; [ \$(wc -l < $w/flake1) -ge 2 ] || exit 1"; mkco co-su-flake good
+run "$w/co-su-flake" "$w/op-su-flake.json"
+check "suite: one that fails and then passes on the same files is a pass, no build is asked, and report.json says passed-again" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -q '\"suite\":\"passed-again\"' '$w/co-su-flake/steps/chg/ev/report.json' && [ ! -e '$w/co-su-flake/steps/chg/ev/suite-change.txt' ] && [ \$(wc -l < '$w/flake1') = 2 ]"
+suite_row su-flake2 "echo run >> $w/flake2; grep -q fixed src/a.cho && [ \$(wc -l < $w/flake2) -ge 4 ] || exit 1"; mkco co-su-flake2 good
+run "$w/co-su-flake2" "$w/op-su-flake2.json"
+check "suite: the answered change too: failed twice, mended, failed, passed: mended-again" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"suite\":\"mended-again\"' '$w/co-su-flake2/steps/chg/ev/report.json' && [ \$(wc -l < '$w/flake2') = 4 ]"
+suite_row su-fadeout "echo run >> $w/flake3; exit \$(wc -l < $w/flake3)"
+refused suite-fadeout suite-unavailable good op-su-fadeout "$w/ck-su-fadeout"
+check "suite: one that fails and then cannot say has not failed: no build is asked" sh -c "[ ! -e '$w/co-suite-fadeout/steps/chg/ev/suite-change.txt' ]"
+suite_row su-un "exit 2"
+refused suite-unavailable suite-unavailable good op-su-un "$w/ck-su-un"
+check "suite-unavailable: a suite that cannot say is never answered by a build" sh -c "[ ! -e '$w/co-suite-unavailable/steps/chg/ev/suite-change.txt' ] && grep -q '\"suite\":\"unavailable\"' '$w/co-suite-unavailable/steps/chg/ev/report.json'"
+suite_row su-slow "sleep 20" 1000
+refused suite-slow suite-unavailable good op-su-slow "$w/ck-su-slow"
+suite_row su-plant "true"; sed "s|\"command\":\"true\"|\"command\":\"echo x > $w/ck-su-plant/planted.txt\"|" "$w/op-su-plant.json" > "$w/op-su-plant2.json"
+refused suite-plant repo-checkout-changed good op-su-plant2 ""
+mkderive ck-su-dv
+printf 'old\n' > "$w/ck-su-dv/generated/old.txt"; git_in "$w/ck-su-dv" add -A && git_in "$w/ck-su-dv" commit -q -m old || exit 1
+DERIVE='{"when":["src/**"],"command":"rm -f generated/old.txt && sh scripts/derive.sh","writes":["generated/**"]}' SUITE='{"command":"test -f generated/out.txt && ! test -e generated/old.txt && grep -q fixed src/a.cho || exit 1","timeout_ms":20000,"mend":true}' operator op-su-dv "$w/ck-su-dv"
+mkco co-su-dv good
+run "$w/co-su-dv" "$w/op-su-dv.json"
+check "suite: the regenerated files are in what it is run on, one the regeneration deletes is not there, not even empty, and once in the answered change" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"suite\":\"mended\"' '$w/co-su-dv/steps/chg/ev/report.json' && [ \$(grep -c '^+++ tree/generated/out.txt' '$w/co-su-dv/steps/chg/ev/change.patch') = 1 ]"
+for sv in '{"command":"true"}' '{"command":"true","timeout_ms":999}' '{"command":"true","timeout_ms":1000,"x":1}' '{"command":"true","timeout_ms":1000,"mend":"yes"}' '"true"'; do
+  SUITE="$sv" operator op-su-bad "$w/ck-su-no"
+  rm -rf "$w/co-suite-invalid"
+  refused suite-invalid operator-invalid good op-su-bad "" 1
+  check "suite-invalid: the reason names suite ($sv)" sh -c "grep -q 'repos: suite is not' '$w/out'"
+done
+unset SUITE DERIVE
+
 # ---- the pull request text of a change (docs/pr-publish.md section 10): the change's title, `Refs <url>` when it has one, its request
 mkrepo ckpt
 git -C "$w/ckpt" remote add origin https://github.com/alpibrusl/cancho-diff.git
 git -C "$w/ckpt" config user.email forge@example.invalid; git -C "$w/ckpt" config user.name forge
 aprow op-pt ",\"auto_publish\":{\"diff\":{\"branch_prefix\":\"forge/\"}}" "$w/ckpt"
+sed 's|"publish_allow":\["src/\*\*"\]|"publish_allow":["src/**","tests/**"]|' "$w/op-pt.json" > "$w/op-pt2.json" && mv "$w/op-pt2.json" "$w/op-pt.json"
 copt="$w/copt"
 mkdir -p "$copt/steps/chg/ev" "$copt/changes" || exit 1
 cp "$w/co1/prices.json" "$w/co1/audit_change.sh" "$copt/" || exit 1
 sed 's/"flows":{"bug":\[\(.*\)\]},"steps"/"flows":{"bug":[\1,{"id":"pub","role":"system","task_type":"repo.publish","needs":["fix"],"input":"publish"}]},"steps"/' "$cod/company.json" > "$copt/company.json"
 run "$copt" "$w/op-pt.json"
 printf 'the output is too noisy for `logs`\n' > "$w/pt-request.txt"
+printf 'the output is too noisy for `logs`\nEDITTEST\n' > "$w/pt-request2.txt"
 "$F" company change add "$copt" repo=diff kind=bug justification=defect "title=Quiet the logs" "file=$w/pt-request.txt" > /dev/null 2>&1
-"$F" company change add "$copt" repo=diff kind=bug justification=defect "title=Second one" "file=$w/pt-request.txt" "url=https://github.com/alpibrusl/cancho-diff/issues/9" > /dev/null 2>&1
+"$F" company change add "$copt" repo=diff kind=bug justification=defect "title=Second one" "file=$w/pt-request2.txt" "url=https://github.com/alpibrusl/cancho-diff/issues/9" > /dev/null 2>&1
 run "$copt" "$w/op-pt.json"
 pt1="$copt/steps/chg-0001.fix/pr.md"; pt2="$copt/steps/chg-0002.fix/pr.md"
 check "pr text: both changes are built and published by their flows" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg-0001.pub' '$w/out' && grep -qx 'accepted: chg-0002.pub' '$w/out' && [ -s '$pt1' ] && [ -s '$pt2' ]"
 check "pr text: the title is the change's title, and the stale sentence is gone" sh -c "[ \"\$(head -1 '$pt1')\" = 'Quiet the logs' ] && ! grep -q 'was not opened' '$pt1' && grep -q 'never pushes on its own' '$pt1'"
 check "pr text: the request is quoted, inside a fence its backquotes cannot close" sh -c "grep -q 'The request the builder was given' '$pt1' && grep -qx 'the output is too noisy for \`logs\`' '$pt1'"
 check "pr text: a change filed without a URL has no Refs line; one with url= has Refs <url>" sh -c "! grep -q '^Refs ' '$pt1' && grep -qx 'Refs https://github.com/alpibrusl/cancho-diff/issues/9' '$pt2' && [ \"\$(head -1 '$pt2')\" = 'Second one' ]"
+check "pr text: a change that edits a test that was there names it, and not the test it adds; one that edits none has no such section" sh -c "grep -qx -- '- \`tests/a_test.cho\`' '$pt2' && ! grep -q 'b_test.cho\`' '$pt2' && grep -q 'edits tests that were already there' '$pt2' && ! grep -q 'edits tests that were already there' '$pt1'"
 check "pr text: a flow without a review step writes no review section" sh -c "! grep -q 'The review (advisory)' '$pt1'"
 # ---- repo.pr as a step of the company (docs/pr-publish.md section 7): the published commit put on GitHub where the operator granted auto_pr. GitHub is
 # tests/conformance/stub_fetch.py, a stand-in for the operator's fetch that keeps a real bare git repository as the remote (no network).

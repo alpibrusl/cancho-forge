@@ -43,6 +43,11 @@ import forge.verbs;
 //      path of its `writes` (`derive-path-written`), runs the operator's command on a copy of `<ev>/fresh` with the patch applied, and appends
 //      what the command changed to the patch, refusing a command that failed (`derive-failed`), a change it made that is not a text diff
 //      (`derive-patch-invalid`) or one outside `writes` (`derive-wrote-outside`);
+//   5c. when the row declares `suite` (docs/company.md section 44): runs the operator's command, the repository's whole test suite, on a copy of
+//      `<ev>/fresh` with the patch applied. One that fails is run once more, and one that fails twice is `suite-failed`. Only when the
+//      row says `"mend": true` is it answered once first: the build tool runs again as a retry does, from the base plus its own patch, with
+//      the end of what the suite said in the request, and the whole change it leaves (regenerated files included) is put to the suite again.
+//      One that could not say is `suite-unavailable`; the checkout is asked for its state once more at the end (`repo-checkout-changed`);
 //   For the request writer's selection check (`kind` `select-<kind>`, docs/request-step.md section 8): one copy, `base`, step 4 with
 //   `--select-only yes` (the build tool calls no model and writes no patch) and nothing of step 5. It succeeds with the ending `selected` (the
 //   tool selected) or `unfit` (it refused `bundle-too-large`); any other refusal is the build's code. The tool's lines are in `build.log`.
@@ -251,7 +256,7 @@ fn refuse[&h, &i, &r, &k](heap: &!h Heap, io: &!i Io, request_id: &r [byte], tas
 }
 
 // The report: what was asked of the checkout, what its state was, how the build ended.
-fn report_json[&h, &r, &c, &b, &t](heap: &!h Heap, repo: &r [byte], kind: &c [byte], base: &b [byte], tree: &t [byte], ending: &static [byte], builder_exit: int, patch_bytes: int, log_bytes: int) -> [heap] buffer.Buffer {
+fn report_json[&h, &r, &c, &b, &t](heap: &!h Heap, repo: &r [byte], kind: &c [byte], base: &b [byte], tree: &t [byte], ending: &static [byte], builder_exit: int, patch_bytes: int, log_bytes: int, suite: &static [byte]) -> [heap] buffer.Buffer {
     var w = json.writer(heap, 256);
     w = json.begin_object(heap, w);
     w = json.put_key(heap, w, "schema");
@@ -272,6 +277,10 @@ fn report_json[&h, &r, &c, &b, &t](heap: &!h Heap, repo: &r [byte], kind: &c [by
     w = json.put_int(heap, w, patch_bytes);
     w = json.put_key(heap, w, "log_bytes");
     w = json.put_int(heap, w, log_bytes);
+    if len(suite) > 0 {
+        w = json.put_key(heap, w, "suite");
+        w = json.put_string(heap, w, suite);
+    }
     w = json.end_object(heap, w);
     return json.finish(w);
 }
@@ -335,7 +344,7 @@ fn shell_fault(status: int, bad: &static [byte]) -> [] &static [byte] {
 
 // The evidence and the answer once the run is over: `build.log` and `report.json` always (they say what happened), `change.patch` when the
 // run left one that passed every stage. `code` empty is `succeeded`.
-fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), request_id: &r [byte], task_id: &k [byte], exec_dir: &p [byte], repo: &q [byte], kind: &b [byte], base: &t [byte], tree: &u [byte], log: &w [byte], code: &static [byte], message: &static [byte], ending: &static [byte], builder_exit: int, with_patch: bool, with_blocked: bool) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
+fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), request_id: &r [byte], task_id: &k [byte], exec_dir: &p [byte], repo: &q [byte], kind: &b [byte], base: &t [byte], tree: &u [byte], log: &w [byte], code: &static [byte], message: &static [byte], ending: &static [byte], builder_exit: int, with_patch: bool, with_blocked: bool, suite: &static [byte]) -> [heap, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write] int {
     var patch_bytes = 0;
     var blocked_bytes = 0;
     var blocked_sha = buffer.empty(heap, 1);
@@ -362,7 +371,7 @@ fn finish[&h, &i, &f, &r, &k, &p, &q, &b, &t, &u, &w](heap: &!h Heap, io: &!i Io
         }
         buffer.drop(heap, data);
     }
-    let report = report_json(heap, repo, kind, base, tree, ending, builder_exit, patch_bytes, len(log));
+    let report = report_json(heap, repo, kind, base, tree, ending, builder_exit, patch_bytes, len(log), suite);
     let log_path = under(heap, exec_dir, "build.log");
     let report_path = under(heap, exec_dir, "report.json");
     let log_sha = snapshot.hex_digest(heap, log);
@@ -468,6 +477,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     var message = "";
     var ending = "not-started";
     var builder_exit = 0 - 1;
+    var suite_said = "";
     var with_blocked = false;
     var log = buffer.empty(heap, 1);
     var state1 = buffer.empty(heap, 1);
@@ -723,10 +733,50 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, aps);
         }
         let derive = json.get(src, tp, input, "derive");
+        let suite = json.get(src, tp, input, "suite");
+        if len(code) == 0 && building && suite >= 0 {
+            let ks = repo_task.suite_keep_script(heap, ev);
+            borrow ks as &ksb in {
+                let (status, out) = sh(heap, exec, clock, buffer.bytes(ksb), buffer.bytes(eb), 4096, 10000);
+                if status != 0 {
+                    code = "evidence-unwritable";
+                    message = "the build's patch could not be kept for the suite";
+                }
+                buffer.drop(heap, out);
+            }
+            buffer.drop(heap, ks);
+        }
         if len(code) == 0 && building && derive >= 0 {
             let (dc, dm) = derived(heap, fs, clock, exec, ev, src, tp, derive, buffer.bytes(eb), total - (clock_ms(clock) - start));
             code = dc;
             message = dm;
+        }
+        if len(code) == 0 && building && suite >= 0 {
+            let (sc, sm, said, more) = suited(heap, fs, clock, exec, ev, src, tp, suite, derive, tools, checker, agent, provider, model, attempts, agent_seconds, len(sdir) > 0, buffer.bytes(eb), total - (clock_ms(clock) - start));
+            code = sc;
+            message = sm;
+            suite_said = said;
+            borrow more as &mb in {
+                log = buffer.append(heap, log, buffer.bytes(mb));
+            }
+            buffer.drop(heap, more);
+            // the suite ran what a model wrote, and a second build may have run: the checkout is asked again
+            if len(code) == 0 {
+                let s3 = repo_task.state_script(heap, vcs, checkout);
+                borrow s3 as &s3b in {
+                    let (status, out) = sh(heap, exec, clock, buffer.bytes(s3b), buffer.bytes(eb), 4096, total);
+                    borrow state1 as &st1 in {
+                        borrow out as &ob in {
+                            if status != 0 || !unchanged(buffer.bytes(st1), buffer.bytes(ob)) {
+                                code = "repo-checkout-changed";
+                                message = "the checkout is not what it was when the step began";
+                            }
+                        }
+                    }
+                    buffer.drop(heap, out);
+                }
+                buffer.drop(heap, s3);
+            }
         }
         if len(code) == 0 && building {
             with_patch = true;
@@ -734,7 +784,7 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     }
     borrow state1 as &s1b in {
         borrow log as &lb in {
-            finish(heap, io, fs, request_id, task_id, ev, repo, kind, repo_task.state_head(buffer.bytes(s1b)), repo_task.state_tree(buffer.bytes(s1b)), buffer.bytes(lb), code, message, ending, builder_exit, with_patch, with_blocked);
+            finish(heap, io, fs, request_id, task_id, ev, repo, kind, repo_task.state_head(buffer.bytes(s1b)), repo_task.state_tree(buffer.bytes(s1b)), buffer.bytes(lb), code, message, ending, builder_exit, with_patch, with_blocked, suite_said);
         }
     }
     buffer.drop(heap, state1);
@@ -820,6 +870,131 @@ fn derived[&h, &f, &c, &x, &e, &s, &t, &v](heap: &!h Heap, fs: &f Fs(""), clock:
         return ("evidence-unwritable", "the regenerated files could not be added to the patch");
     }
     return ("", "");
+}
+
+// One run of the suite on the patch as it is: 0 it passed, 1 it failed, 2 it could not say.
+fn suite_run[&h, &c, &x, &e, &m, &v](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"), ev: &e [byte], command: &m [byte], n: int, again: bool, env: &v [byte], deadline_ms: int) -> [heap, exec("/bin/sh"), exec_detached, clock, poll] int {
+    if deadline_ms < 1 {
+        return 2;
+    }
+    let ss = repo_task.suite_script(heap, ev, command, n, again);
+    var answer = 2;
+    borrow ss as &ssb in {
+        let (status, out) = sh(heap, exec, clock, buffer.bytes(ssb), env, 65536, deadline_ms);
+        if status == 0 {
+            answer = 0;
+        } else if status == 4 {
+            answer = 1;
+        }
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, ss);
+    return answer;
+}
+
+// The suite on the patch as it is, a failure believed only when it is there twice: a run that fails is made once more on the same files, and the
+// second one's answer is taken. 0 it passed, 1 it failed twice, 2 it could not say, 3 it passed after a failure. `most` bounds each run, `left` both.
+fn suite_believed[&h, &c, &x, &e, &m, &v](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"), ev: &e [byte], command: &m [byte], n: int, env: &v [byte], most: int, left: int) -> [heap, exec("/bin/sh"), exec_detached, clock, poll] int {
+    let start = clock_ms(clock);
+    let once = suite_run(heap, clock, exec, ev, command, n, false, env, least(most, left));
+    if once != 1 {
+        return once;
+    }
+    let twice = suite_run(heap, clock, exec, ev, command, n, true, env, least(most, left - (clock_ms(clock) - start)));
+    if twice == 0 {
+        return 3;
+    }
+    return twice;
+}
+
+fn least(a: int, b: int) -> [] int {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// One shell text of the suite's answer: its status, what it said dropped.
+fn step[&h, &c, &x, &v](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"), script: buffer.Buffer, env: &v [byte], deadline_ms: int) -> [heap, exec("/bin/sh"), exec_detached, clock, poll] int {
+    var status = 0;
+    borrow script as &sb in {
+        let (s, out) = sh(heap, exec, clock, buffer.bytes(sb), env, 65536, deadline_ms);
+        status = s;
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, script);
+    return status;
+}
+
+// Step 5c (docs/company.md section 44): the row's `suite` (node `suite` of the request) on the patch in `<ev>/change.patch`, and when it fails
+// and the node says `"mend": true`, one more build that is shown why, its whole change regenerated (`derive`) and put to the suite again. Answers the code and the message ("" when
+// the suite passed), what `report.json` says of it (`passed`, `mended`, either with `-again` when it passed only the second time, `failed`, `unavailable`) and the second build's log.
+fn suited[&h, &f, &c, &x, &e, &s, &t, &o, &k, &a, &p, &m, &v](heap: &!h Heap, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), ev: &e [byte], src: &s [byte], tp: &t [int], suite: int, derive: int, tools: &o [byte], checker: &k [byte], agent: &a [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int, scripts: bool, env: &v [byte], remaining: int) -> [heap, fs_read(""), dir_read, file_read, exec("/bin/sh"), exec_detached, clock, poll] (&static [byte], &static [byte], &static [byte], buffer.Buffer) {
+    let start = clock_ms(clock);
+    var said = buffer.empty(heap, 1);
+    if !repo_row.suite_ok(src, tp, suite) {
+        return ("suite-unavailable", "the row's suite is not of its shape", "unavailable", said);
+    }
+    let command = member_text(src, tp, suite, "command");
+    let most = int_of_node(src, tp, json.get(src, tp, suite, "timeout_ms"));
+    let first = suite_believed(heap, clock, exec, ev, command, 1, env, most, remaining);
+    if first == 0 {
+        return ("", "", "passed", said);
+    }
+    if first == 3 {
+        return ("", "", "passed-again", said);
+    }
+    if first == 2 {
+        return ("suite-unavailable", "the repository's suite could not say whether the change passes (suite-1.log)", "unavailable", said);
+    }
+    if !repo_row.suite_mends(src, tp, suite) {
+        return ("suite-failed", "the repository's suite fails on the change, twice on the same files (suite-1.log, suite-1-again.log)", "failed", said);
+    }
+    var ok = step(heap, clock, exec, repo_task.mend_script(heap, ev), env, 60000) == 0 && step(heap, clock, exec, repo_task.prior_script(heap, ev), env, 60000) == 0;
+    if ok {
+        var bs = repo_task.mend_build_script(heap, tools, ev, checker, agent, provider, model, attempts, agent_seconds);
+        if scripts {
+            bs = repo_task.with_script_tests(heap, bs, ev);
+        }
+        var left = remaining - (clock_ms(clock) - start);
+        if left < 1 {
+            left = 1;
+        }
+        borrow bs as &bsb in {
+            let (status, out) = sh(heap, exec, clock, buffer.bytes(bsb), env, log_cap() / 2, left);
+            buffer.drop(heap, said);
+            said = out;
+            ok = status == 0;
+        }
+        buffer.drop(heap, bs);
+        // what it spent, whatever its ending
+        if step(heap, clock, exec, repo_task.usage_script(heap, ev), env, 60000) != 0 {
+            return ("evidence-unwritable", "the build's usage log could not be appended to the execution directory", "failed", said);
+        }
+    }
+    if ok {
+        ok = step(heap, clock, exec, repo_task.collect_script(heap, ev), env, 60000) == 0 && step(heap, clock, exec, repo_task.whole_script(heap, ev), env, 60000) == 0 && step(heap, clock, exec, repo_task.apply_script(heap, ev), env, 60000) == 0;
+    }
+    if !ok {
+        return ("suite-failed", "the repository's suite fails on the change (suite-1.log) and the build tool left no answer to it", "failed", said);
+    }
+    if derive >= 0 {
+        let (dc, dm) = derived(heap, fs, clock, exec, ev, src, tp, derive, env, remaining - (clock_ms(clock) - start));
+        if len(dc) > 0 {
+            return (dc, dm, "failed", said);
+        }
+    }
+    let second = suite_believed(heap, clock, exec, ev, command, 2, env, most, remaining - (clock_ms(clock) - start));
+    if second == 0 {
+        return ("", "", "mended", said);
+    }
+    if second == 3 {
+        return ("", "", "mended-again", said);
+    }
+    if second == 2 {
+        return ("suite-unavailable", "the repository's suite could not say whether the answered change passes (suite-2.log)", "unavailable", said);
+    }
+    return ("suite-failed", "the repository's suite fails on the change (suite-1.log) and on the answer to it (suite-2.log)", "failed", said);
 }
 
 fn serve[&h, &i, &f, &c, &x](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh")) -> [heap, io_read, io_write, fs_read(""), fs_write(""), dir_read, file_read, file_write, exec("/bin/sh"), exec_detached, clock, poll] int {

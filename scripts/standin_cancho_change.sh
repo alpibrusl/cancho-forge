@@ -44,7 +44,10 @@ case "$mode" in
                  *) prepare; usage 300; printf 'fixed\n' >> "$work/tree/src/a.cho"; finish ;;
                esac
              fi
-             prepare; printf 'edited\n' >> "$work/tree/src/a.cho"; finish ;;
+             # A request holding EDITTEST also edits a test that was there and adds a new one.
+             prepare; printf 'edited\n' >> "$work/tree/src/a.cho"
+             if grep -q EDITTEST "$change"; then printf 'more\n' >> "$work/tree/tests/a_test.cho"; printf 'new\n' > "$work/tree/tests/b_test.cho"; fi
+             finish ;;
   gen)       # a change that also writes a file the row's derive regenerates (generated/out.txt): derive-path-written
              prepare; printf 'edited\n' >> "$work/tree/src/a.cho"; mkdir -p "$work/tree/generated"; printf 'by the model\n' > "$work/tree/generated/out.txt"; finish ;;
   two)       # a change of two files: a line in one, and a file that was not there

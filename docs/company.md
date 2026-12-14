@@ -530,6 +530,8 @@ both documents). `unit` is `cancho test` (`tests/*_test.cho`); `run.sh` is `test
 | `repo-checkout-changed` | the checkout's HEAD, tree or cleanliness differs when the build ends (the tripwire of design 4.2 item 5, made by the worker); holds the step | 14 | `plant` |
 | `repo-pin-mismatch` | a pin file of the checkout at its base commit is not the operator's `compiler_rev`; nothing is built; holds the step | 14 | `pin` |
 | `repo-untracked-missing` | a path of the operator row's `copy_untracked` (section 42) is not a directory of the checkout, is or holds a link, or holds a tracked file; nothing is built; holds the step | 14 | `untracked-missing`, `untracked-link`, `untracked-tracked` |
+| `suite-failed` | the repository's whole suite (the operator row's `suite`, section 44) fails on the change, and on the one more build that answered it, or that build left no answer; holds the step | 14 | `suite-failed`, `suite-stuck` |
+| `suite-unavailable` | the `suite` command ended other than 0 or 1, or ran past its time, so it could not say; no build answers it; holds the step | 14 | `suite-unavailable`, `suite-slow` |
 | `patch-not-applicable` | the build's patch does not apply to a fresh copy of the base commit (and is otherwise inside the bounds); holds the step | 14 | `stale` |
 | `patch-missing` | the build said done and left no `change.patch` that is a regular file (a link included); holds the step | 14 | `nopatch`, `linkpatch` |
 | `change-refused` | what a later run prints for a step held by a repository or patch refusal (the specific tag was printed when it happened); `retry:<id>` frees it | 14 | later run of `outside` |
@@ -1719,3 +1721,190 @@ journal by hand (a backup kept) and the company ran again.
   at it. Its accepted steps stay accepted; nothing published or opened is taken back.
 - **What does not change.** A change abandoned while *proposed* derives nothing, as before. `abandon:` on an abandoned change is still
   `gate-unknown`, and `admit:` on it too. The journal gains no kind: the same `company.gate.decided` record.
+
+## 44. The repository's whole suite before a patch is accepted: `suite`
+
+**Status: built, and tested with a stand-in build tool** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). No live row has it. The suite and
+its rerun call no model and were run on 45 patches (section 44.4). The one more build that answers a failed suite is **off unless the row asks for it** (`mend`), because
+it has no passing measurement: the first one fails (section 44.2) and the second found too few changes to run on (section 44.4). Added 2026-12-12; `mend` 2026-12-14.
+
+**Why.** The build tool runs the repository's unit tests and the script tests a change itself adds (section 29), not the scripts that were
+there. In the second backlog trial (`backlog-trial-2.md`) five of sixteen pull requests were red in the repository's CI on tests that were there
+before, and in four of those five the fix itself was right: the failure was found after Forge had finished with the change.
+
+**The row.** The operator row may say how the repository's whole suite is run:
+
+    "suite": { "command": "/abs/path/suite.sh", "timeout_ms": 900000, "mend": false }
+
+`command` is held to `script_tests`' rule (1 to 512 printable bytes, no quote, no backslash), `timeout_ms` is 1,000 to 3,600,000. `mend`, true or false,
+says whether a failed suite is answered by one more build, which calls a model; left out, it is false. Anything else is
+`operator-invalid` with the reason `repos: suite is not ...`. A row without the key changes nothing.
+
+**What the worker does.** After the patch is collected, applied and regenerated (`derive`), the change worker runs the command in a copy of the
+untouched base with the patch applied, its output in `<ev>/suite-1.log`. The command's exit is its answer: **0** the suite passes, **1** it
+fails, **anything else** (or the time running out) it could not say.
+
+* It passes: the step goes on as before. `report.json` says `"suite":"passed"`.
+* It could not say: `suite-unavailable`, the step is held, no model is asked.
+* It fails: the command is run **once more on the same files** (`<ev>/suite-1-again.log`), and that run's answer is the one taken. Passing, the
+  step goes on and no model is asked; `report.json` says `"suite":"passed-again"`, so a flaky test, or a race the change itself brings, is on
+  record and not hidden. *(Added 2026-12-13, section 44.3.)*
+* It fails twice: `suite-failed`, the step is held, and no model is asked. `suite-1.log` and `suite-1-again.log` say why.
+* It fails twice and the row says `"mend": true`: **one more build** first. The build tool runs as a retry does (section 35), from the base plus its own patch, with refactor's rules, at
+  most two attempts and **at most two model calls** in them (`cancho-build --max-calls 2`). Its request is the change's, a fixed frame (make the smallest change that makes the suite pass; keep what was asked for;
+  correct the code when it is at fault; edit an existing test only when it contradicts the request or keeps a list the change has to be in; never
+  weaken one) and the last 6,000 bytes of what the suite said the second time. The whole change against the base is put together, regenerated and put to the
+  suite again (`<ev>/suite-2.log`, and `suite-2-again.log` after a failure). Passing, it is the step's patch (`"suite":"mended"`, or `"mended-again"` when
+  it passed the second time only); failing twice, or with no answer from the build,
+  `suite-failed`, and the step is held. The patch's bounds and the step's check judge what is left, as ever.
+
+The checkout is asked for its state once more at the end (`repo-checkout-changed`).
+
+**Why this may be fed back and the audit may not.** Section 8 never shows a builder the audit's result, because the audit is held out. The
+suite is the repository's own: its files are in the builder's copy, and a person mending the change would run it.
+
+**The command is the operator's because it runs what a model wrote.** As for `script_tests`, Forge adds no sandbox. It should have no network and
+no way to write outside the copy, and it should print the failing test files by their path (`tests/conformance/test_x.py`): the build tool shows
+the model a script whose name the request holds. It must also answer truly on the untouched base. A suite that fails there fails every
+change, and with `mend` every change then pays for a second build.
+
+**An edited test is named.** A builder told to make a suite pass can do it by changing the test. The frame forbids it and nothing checks the
+meaning, so the pull request has a section, "This change edits tests that were already there", with the path of each test file the patch changes
+and did not add. It is there for every change with a pull request text of its own, with or without `suite`.
+
+**What it costs.** Without `mend`, the suite's time and no tokens, whatever its answer. With it, a change whose suite fails pays for a second build inside the same
+start, and the per-change cap (section 23) is read between starts, not inside one, so such a change can end over its cap by up to that build
+(measured before the bound on calls: 0.11 to 0.24 USD for four builds, 0.83 for a fifth; section 44.2; two calls are at most about 0.34, section
+44.3). What it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the runs of the
+suite, four at most, together: a time left too short for the suite is `suite-unavailable`.
+
+### 44.1 The measurement: the trial's five red patches (the rule, fixed 2026-12-12 before any model call)
+
+**The question.** Does the one more build turn a red suite green without spoiling the fix or a test?
+
+**The set.** The five pull requests of the second backlog trial that were red in CI: cancho-tools 156 (chg-0035), 157 (chg-0037), 158 (chg-0038),
+160 (chg-0040) and 162 (chg-0028). The first build is replayed: the patch the live company's builder wrote (before regeneration), at its own base
+commit and with the request that builder was given. Only the second build calls a model, the live company's (`claude-haiku-5-5`, the same
+`cancho-build` and agent). The worker, the runner and the row's `suite` are this section's, in a scratch company; nothing is published.
+
+**The suite.** A Linux container with no network that runs the steps of cancho-tools' CI job `gate`, because cancho-tools' main fails twelve of its
+own tests on the Mac. Before the run it must pass on main and on the base commits, and fail on each of the five. The row's `script_tests` command runs
+in the same container, which the live company's does not: a script test that cannot pass on the Mac would refuse every answer that edits it.
+
+**A change counts** when its step is accepted with `"suite":"mended"`, the finder's held-out proof passes on the result, and no test that was there
+is weakened: each edit to one is read by the session and quoted here.
+
+**The rule.** At least **3 of 5** count, **none** is accepted with a weakened test, and the model spend is at most **2.00 USD** in all. A change
+accepted with a failing proof does not count. One start each, no retry; a start the machinery spoiled before its model call is run again, and said.
+
+### 44.2 The result: **fails, 2 of 5** (2026-12-12 and 13)
+
+The container passed on main and on both base commits, and failed on each of the five with the tests that were red in CI. Spend: **1.40 USD**
+(Forge's price table, the long-prompt prices; every second build was over 100,000 tokens). No test was weakened.
+
+| PR | change | suite after the answer | proof | model calls, USD | counts |
+|---|---|---|---|---|---|
+| 156 | chg-0035 | green | passes | 1, 0.11 | yes |
+| 157 | chg-0037 | green | **fails** | 2, 0.24 | no |
+| 158 | chg-0038 | **red on another test** | passes | 1, 0.11 | no |
+| 160 | chg-0040 | green | passes | 1, 0.11 | yes |
+| 162 | chg-0028 | no answer (the build was `stuck`) | passes | 6, 0.83 | no |
+
+The edits to tests that were there, each read: 156 and 160 add one fixture line for the new rule to `test_rules.py`. 157 changes `io.read-failed` to
+`path.not-regular` for a FIFO in `test_move.py` and `test_io_hints.py`, which is what its issue asks for. 158 passes `--stdin` along with
+`--max-stdin` in `test_run.py`, so the ceiling is still checked.
+
+What the three misses say:
+
+* **A green suite is not a right fix (157).** The new rule is missing from `move`'s own table, as it was in the first patch. No test of the
+  repository looks at that for this path; the held-out proof does. Only a check against the issue would have caught it, and this section does not
+  provide one.
+* **A flaky test is read as a failure (158).** The answer mended the test that was red. The second suite was then red on
+  `test_write_create.py`, a race that gives the other writer a 5 ms margin. On the same files, three more runs gave red, green, red, each time on
+  that test alone. `suite` runs the command once and believes it, so it can pay a model for a flake and refuse a good change for one.
+* **"At most two attempts" does not bound the money (162).** The two attempts made six calls: five were cut off at the output limit (16,000 or 32,000
+  tokens) and the sixth did not compile. That one build cost 0.83 USD, over a whole change's cap of 0.50, and the cap is not read inside a start.
+
+**So the key is not for a live row yet.** Before it is: a failed suite is run again before it is believed, and the second build gets a spend bound
+of its own. A new measurement needs a new set, since these five have now been used to tune it.
+
+### 44.3 The two corrections (2026-12-13, not measured on a model)
+
+**A failure is believed when it is there twice.** A red suite is run again on the same files before anything follows from it, for the first patch
+and for the answered one. This makes a flake rarer, it does not remove it. Change 158's suite was red, then red, green, red on the same files:
+at that rate two runs are both red about half the time, and a good change is still refused. The cure for such a test is to mend the test. The other side: a fault the
+change brings that shows only sometimes is now accepted more easily than by one run, which is why `report.json` keeps the word `-again`.
+
+**The second build has two model calls.** An attempt is up to three calls, since a cut-off reply is asked again with twice the output limit, so
+attempts could not bound the money. Calls can: `cancho-build --max-calls` (cancho-code pull request 157, `docs/repo-patch.md`, "A bound on the calls") counts them
+over all the attempts. At the live model's long-prompt prices (0.50 in, 2.50 out, USD per million, table of 2026-10-14) the first two of
+change 162's six calls cost 0.29 USD, not 0.83, and two calls that each fill 160,000 tokens in and 32,000 out cost 0.34. Every build that gave an
+answer in section 44.2 gave it within two calls.
+
+It is a bound on one build, not on the change: a first build near the cap of 0.50 and a second one still end over it. The build tool has to be one
+that knows `--max-calls`; an older one refuses the option (exit 2) and the change ends `suite-failed`.
+
+### 44.4 The second measurement: a new set (the draw and the rule, fixed 2026-12-14 before any suite run on it)
+
+**The question.** With the two corrections of section 44.3, does the one more build mend a red suite, within its money, without spoiling a right fix?
+
+**The pool.** Patches the live builder (`claude-haiku-5-5`) wrote for cancho-tools in earlier runs, kept on disk, none of them used to build or tune
+this step, each for an issue with a held-out proof: 45 patches over 23 issues. They are the live company's changes chg-0001 to chg-0025 that have a
+patch, the replays that tried the request writer (`m3`, issues 93 to 111) and the fourth-round replays (`r19`). The trial-2 changes are left out: five
+were the last set, and the others are known to be green. Known beforehand: pull requests 89, 125 and 126 (chg-0003, chg-0025, chg-0015) were red in
+CI, and 125 failed its proof.
+
+**The draw, with no model.** In a fixed order (the live company's by change number, then `m3` by issue and try, then `r19` by number and try) each patch is
+given to the real change worker as the first build, at its own base commit and with its own request, and the second build is a stand-in that gives
+up at once. The suite is section 44.1's container with compiler 0.1.1, the pin of those commits; each base commit must pass it first. A patch
+enters the set when the suite fails twice **and** its held-out proof passes on it. An issue enters once, with its first such patch, and its later patches are
+skipped. The draw ends at **8** changes or at the end of the pool. With fewer than **5** there is no measurement.
+
+A patch whose proof fails is listed and left out. This step cannot see that a fix is wrong (section 44.2, change 157), so such a patch measures
+something else; leaving it out makes the set easier than the first one, and the two results are not to be compared as one number.
+
+Every patch that is red and then green on the same files is listed as a flake the rerun caught, with its test.
+
+**The run.** One start each, the live builder and model for the second build, with `--max-calls 2`. Nothing is published.
+
+**A change counts** when its step is accepted with `"suite":"mended"` or `"mended-again"`, its proof still passes, and no test that was there is
+weakened: each edit to one is read by the session and quoted here.
+
+**The rule**, all of it:
+
+* at least **60%** of the set counts (3 of 5, 4 of 6, 5 of 7, 5 of 8);
+* **none** is accepted with a weakened test or with a proof that no longer passes;
+* **no second build** costs more than **0.35 USD**;
+* the model spend is at most **2.00 USD** in all. No start is made once 1.65 is spent.
+
+No retry. A start the machinery spoiled before its model call is run again, and said.
+
+**Before the draw (2026-12-14).** Two starts were lost to the session's own set-up (relative paths; the live row's pin, 0.1.2, on commits that pin 0.1.1);
+no suite ran in them. The third drew one entry, chg-0001, and it was red for a fault of this step: a file the regeneration deletes was left
+in the suite's copy as an empty one, because the Mac's `patch` does not remove it, and cancho-tools' package check refuses it. Every cancho-tools
+change under `contract/` would have gone red and paid for a build. The patches are now applied with `patch -E`, in the suite's copy and in
+a retry's two, and the draw was started again from its first entry. The proofs are run in the suite's container: the Mac's `python3` became 3.15
+on 2026-12-13 and has no `jsonschema`. All 23 fail on an unpatched base.
+
+**The result of the draw (2026-12-14): 3 in the set, so there is no measurement.** The rule asks for 5. All 45 patches were tried and no model was called.
+
+| of 45 patches | |
+|---|---|
+| green the first time | 35 |
+| red, then green on the same files | 5 (chg-0005; `m3` 94 and 100; `r19` 01 and 07) |
+| red twice, proof fails: left out | 2 (chg-0015, chg-0025) |
+| red twice, proof passes: in the set | 3 (`m3` 103 and 105; `r19` 01, second try) |
+
+* **The flake is the commonest failure.** `test_write_create.py` was red in 7 of the 45 first runs, and it is the only failure in all five
+  of the reds that went green. In `r19` 01's second try it is the only failure both times, so that entry is a right change refused for a flake, and nothing there is to be mended.
+* **Two patches are what the second build is for**, 103 and 105, with one and the same fault: a new rule without its line in `test_rules.py`. It is the fault
+  of changes 156 and 160, which the first measurement mended with one call each.
+* **The two wrong fixes are stopped by the suite**, with no model: their own proofs fail as well.
+* chg-0003, red in CI, is green here. Why was not looked into.
+
+So the part that costs no tokens, the suite and its rerun, has its evidence: of 45 patches it stopped 4 that were faulty (the two wrong fixes, and 103
+and 105) and 1 that was not (the flake, twice). The second build has no evidence beyond section 44.2, and this pool cannot give it.
+
+**What follows (decided 2026-12-14).** The second build is the row's to ask for, `"mend": true`, and is off without it. A live row may then use the suite with no model
+call, and hold a change that fails it, where today it becomes a red pull request. `mend` waits for a passing measurement, on changes that come up in use. Before
+a live row has `suite` at all, `test_write_create.py` is mended, since at the rate above it would hold right changes.
