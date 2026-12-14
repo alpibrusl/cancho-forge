@@ -4,6 +4,7 @@
 # Usage: write.sh <set 1|2> <out dir> <writer: an executable that speaks workers/repo_request.cho's contract> <key file> [issue ...]
 # Needs in $BIN: proof_prompt (this machine's), proof_run (Linux's). $IN: issues/N.md, texts-<set>/. $TOOLS: base-<set>/ (Linux's).
 # One row an issue in results.tsv. It deletes nothing: an issue that was begun and has no row stops the run, because its replies were paid for.
+# With RESUME=1 such an issue goes on from its last reply, which is judged as it is and not asked for again (a run whose container went away).
 set -u
 F=$(cd "$(dirname "$0")/../../.." && pwd); set_=$1; O=$2; W=$3; KEY=$4; shift 4
 : "${BIN:?}" "${IN:?}" "${TOOLS:?}"; IMAGE=${IMAGE:-cancho-tools-suite:0.1.2}; MODEL=${MODEL:-claude-haiku-5-5}
@@ -37,13 +38,17 @@ judge() {
 if [ $# = 0 ]; then if [ "$set_" = 1 ]; then set -- $(seq 93 111); else set -- $(seq 128 146); fi; fi
 for n in "$@"; do
   grep -q "^$n	" "$O/results.tsv" && continue
-  [ ! -e "$O/$n" ] || { echo "STOPPED: $O/$n was begun and has no row"; exit 2; }
+  [ ! -e "$O/$n" ] || [ "${RESUME:-}" = 1 ] || { echo "STOPPED: $O/$n was begun and has no row"; exit 2; }
   spent=$(usd "$O"/*/try-*/usage.jsonl)
   if awk -v s="$spent" -v c=$STOP 'BEGIN{exit !(s >= c)}'; then echo "STOPPED before #$n: \$$spent spent"; break; fi
   d=$O/$n/try-1; mkdir -p "$d"; tries=1; end=; form=0; base=0
-  "$BIN/proof_prompt" first "$F/prover" "$IN/issues/$n.md" "$IN/texts-$set_" > "$d/prompt.txt" || end=no-prompt
+  while [ -d "$O/$n/try-$((tries+1))" ]; do
+    case $(tail -1 "$O/$n/try-$tries/verdict.txt" | jq -r .verdict) in proof-unreadable|proof-line-missing) form=1 ;; *) base=1 ;; esac
+    tries=$((tries+1)); d=$O/$n/try-$tries
+  done
+  [ -s "$d/prompt.txt" ] || "$BIN/proof_prompt" first "$F/prover" "$IN/issues/$n.md" "$IN/texts-$set_" > "$d/prompt.txt" || end=no-prompt
   while [ -z "$end" ]; do
-    if ! ask "$d"; then end=request-failed; break; fi
+    if [ ! -s "$d/reply.txt" ] && ! ask "$d"; then end=request-failed; break; fi
     if judge "$d" "$n"; then end=ok; break; fi
     rule=$(tail -1 "$d/verdict.txt" | jq -r .verdict 2> /dev/null)
     # a fault of the form and one found on the base are each given back once
