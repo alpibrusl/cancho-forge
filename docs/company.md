@@ -1724,7 +1724,7 @@ journal by hand (a backup kept) and the company ran again.
 
 ## 44. The repository's whole suite before a patch is accepted: `suite`
 
-**Status: built, tested with a stand-in build tool, and measured once on a real model: the measurement fails (section 44.2), so no live row has it. The two faults it found in the machinery are corrected since, and not measured again (section 44.3)** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
+**Status: built, tested with a stand-in build tool, and measured once on a real model: the measurement fails (section 44.2), so no live row has it. The two faults it found in the machinery are corrected since (section 44.3); a second measurement found too few changes to run on (section 44.4)** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
 
 **Why.** The build tool runs the repository's unit tests and the script tests a change itself adds (section 29), not the scripts that were
 there. In the second backlog trial (`backlog-trial-2.md`) five of sixteen pull requests were red in the repository's CI on tests that were there
@@ -1881,3 +1881,22 @@ in the suite's copy as an empty one, because the Mac's `patch` does not remove i
 change under `contract/` would have gone red and paid for a build. The patches are now applied with `patch -E`, in the suite's copy and in
 a retry's two, and the draw was started again from its first entry. The proofs are run in the suite's container: the Mac's `python3` became 3.15
 on 2026-12-13 and has no `jsonschema`. All 23 fail on an unpatched base.
+
+**The result of the draw (2026-12-14): 3 in the set, so there is no measurement.** The rule asks for 5. All 45 patches were tried and no model was called.
+
+| of 45 patches | |
+|---|---|
+| green the first time | 35 |
+| red, then green on the same files | 5 (chg-0005; `m3` 94 and 100; `r19` 01 and 07) |
+| red twice, proof fails: left out | 2 (chg-0015, chg-0025) |
+| red twice, proof passes: in the set | 3 (`m3` 103 and 105; `r19` 01, second try) |
+
+* **The flake is the commonest failure.** `test_write_create.py` was red in 7 of the 45 first runs, and it is the only failure in all five
+  of the reds that went green. In `r19` 01's second try it is the only failure both times, so that entry is a right change refused for a flake, and nothing there is to be mended.
+* **Two patches are what the second build is for**, 103 and 105, with one and the same fault: a new rule without its line in `test_rules.py`. It is the fault
+  of changes 156 and 160, which the first measurement mended with one call each.
+* **The two wrong fixes are stopped by the suite**, with no model: their own proofs fail as well.
+* chg-0003, red in CI, is green here. Why was not looked into.
+
+So the part that costs no tokens, the suite and its rerun, has its evidence: of 45 patches it stopped 4 that were faulty (the two wrong fixes, and 103
+and 105) and 1 that was not (the flake, twice). The second build has no evidence beyond section 44.2, and this pool cannot give it.
