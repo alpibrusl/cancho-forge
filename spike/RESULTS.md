@@ -1250,3 +1250,6 @@ figures hide are in the design's section 6.
 
 The two tuning runs on the same set (`run-2`, `run-3`, 29 and 26 calls, 0.112 and 0.096 USD) gave 86.8% and 72.7%, and run 3 passed a wrong change (#119). They count for nothing but the lesson: the form's faults
 went, the judgement's moved about.
+
+The screen of the three-proof vote (`screen-1` to `screen-3`, the same set, frozen at `dad64cd`, 0.299 USD): 34 of 36 settled changes as the finder says, no wrong one passed, 15 of 19 issues with two usable proofs. It
+meets its rule, with none to spare on two lines, and it is not M2.

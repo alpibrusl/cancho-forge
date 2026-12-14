@@ -406,6 +406,27 @@ fresh, not read off them.
 **If the screen fails**, the likelier help is a better model, not more votes: five proofs instead of three move the 29% to 32%. One `claude-sonnet-5-5` proof an issue would be about 2 USD a set, at the tokens of runs 2
 and 3 and the prices of 2026-10-14, or 11 cents a proof, which is over M2's 10. That is a new decision.
 
+*Step 1's result (2026-12-14, the owner's yes, commit `dad64cd`, `claude-haiku-5-5`, 0.299 USD): **the screen meets its rule.*** `spike/proof/m2/screen-1` to `screen-3`. This is not M2; it earns the second set.
+
+| | result | rule | |
+|---|---|---|---|
+| issues with two usable proofs | 15 of 19 | 15 | met, with none to spare |
+| changes the vote settles | 36 of 48 | 30 | met |
+| agreement with the finder | 34 of 36, 94.4% | 90% | met |
+| wrong changes passed | 0 of 8 | none | met; no single proof passed one either |
+| wrong changes the vote fails | 4 of 8 | 4 | met, with none to spare: the other 4 (#93, #103) are unsettled |
+| incomplete fixes failed | 17 of 17 settled | 90%, 15 settled | met |
+
+Read closer:
+
+* **One of the 15 is usable only in name.** All three proofs of #102 put a program in the case's own directory, and `run` reads the one built into it: they would refuse every fix. No change of #102 is in the set, so nothing
+  in the figures shows it. With #102 left out it is 14 of 19. The sheet tells the model to say `cannot-say` there, and three times it did not. Such a proof costs a person's look and lets nothing through.
+* **The vote did help here**: alone, the three passes agree on 26 of 31, 29 of 36 and 34 of 36. Eight right changes (#100, #105, #106, #111) passed two to one.
+* The only two misses are #98's again, three proofs to none, where the proof may be the one that is right.
+* The sheet's new paragraph did what it says: #93's line on a help text is `cannot-say` in all three, so #93 is now a person's, its two wrong changes and its three right ones alike.
+
+Nothing is mended for the second set because of this, as the rule says; #102's fault can happen there too.
+
 ## 7. Who finds the work: not one of the four pieces
 
 Asked by the owner on 2026-12-14. What is automatic today and what is not:
