@@ -1839,3 +1839,38 @@ answer in section 44.2 gave it within two calls.
 
 It is a bound on one build, not on the change: a first build near the cap of 0.50 and a second one still end over it. The build tool has to be one
 that knows `--max-calls`; an older one refuses the option (exit 2) and the change ends `suite-failed`.
+
+### 44.4 The second measurement: a new set (the draw and the rule, fixed 2026-12-14 before any suite run on it)
+
+**The question.** With the two corrections of section 44.3, does the one more build mend a red suite, within its money, without spoiling a right fix?
+
+**The pool.** Patches the live builder (`claude-haiku-5-5`) wrote for cancho-tools in earlier runs, kept on disk, none of them used to build or tune
+this step, each for an issue with a held-out proof: 45 patches over 23 issues. They are the live company's changes chg-0001 to chg-0025 that have a
+patch, the replays that tried the request writer (`m3`, issues 93 to 111) and the fourth-round replays (`r19`). The trial-2 changes are left out: five
+were the last set, and the others are known to be green. Known beforehand: pull requests 89, 125 and 126 (chg-0003, chg-0025, chg-0015) were red in
+CI, and 125 failed its proof.
+
+**The draw, with no model.** In a fixed order (the live company's by change number, then `m3` by issue and try, then `r19` by number and try) each patch is
+given to the real change worker as the first build, at its own base commit and with its own request, and the second build is a stand-in that gives
+up at once. The suite is section 44.1's container with compiler 0.1.1, the pin of those commits; each base commit must pass it first. A patch
+enters the set when the suite fails twice **and** its held-out proof passes on it. An issue enters once, with its first such patch, and its later patches are
+skipped. The draw ends at **8** changes or at the end of the pool. With fewer than **5** there is no measurement.
+
+A patch whose proof fails is listed and left out. This step cannot see that a fix is wrong (section 44.2, change 157), so such a patch measures
+something else; leaving it out makes the set easier than the first one, and the two results are not to be compared as one number.
+
+Every patch that is red and then green on the same files is listed as a flake the rerun caught, with its test.
+
+**The run.** One start each, the live builder and model for the second build, with `--max-calls 2`. Nothing is published.
+
+**A change counts** when its step is accepted with `"suite":"mended"` or `"mended-again"`, its proof still passes, and no test that was there is
+weakened: each edit to one is read by the session and quoted here.
+
+**The rule**, all of it:
+
+* at least **60%** of the set counts (3 of 5, 4 of 6, 5 of 7, 5 of 8);
+* **none** is accepted with a weakened test or with a proof that no longer passes;
+* **no second build** costs more than **0.35 USD**;
+* the model spend is at most **2.00 USD** in all. No start is made once 1.65 is spent.
+
+No retry. A start the machinery spoiled before its model call is run again, and said.
