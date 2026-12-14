@@ -44,10 +44,10 @@ import forge.verbs;
 //      what the command changed to the patch, refusing a command that failed (`derive-failed`), a change it made that is not a text diff
 //      (`derive-patch-invalid`) or one outside `writes` (`derive-wrote-outside`);
 //   5c. when the row declares `suite` (docs/company.md section 44): runs the operator's command, the repository's whole test suite, on a copy of
-//      `<ev>/fresh` with the patch applied. One that fails is run once more, and one that fails twice is answered once: the build tool runs again as a retry does, from the base plus its
-//      own patch, with the end of what the suite said in the request, and the whole change it leaves (regenerated files included) is put to the
-//      suite again. A suite that still fails is `suite-failed`, one that could not say `suite-unavailable`; the checkout is asked for its
-//      state once more at the end (`repo-checkout-changed`);
+//      `<ev>/fresh` with the patch applied. One that fails is run once more, and one that fails twice is `suite-failed`. Only when the
+//      row says `"mend": true` is it answered once first: the build tool runs again as a retry does, from the base plus its own patch, with
+//      the end of what the suite said in the request, and the whole change it leaves (regenerated files included) is put to the suite again.
+//      One that could not say is `suite-unavailable`; the checkout is asked for its state once more at the end (`repo-checkout-changed`);
 //   For the request writer's selection check (`kind` `select-<kind>`, docs/request-step.md section 8): one copy, `base`, step 4 with
 //   `--select-only yes` (the build tool calls no model and writes no patch) and nothing of step 5. It succeeds with the ending `selected` (the
 //   tool selected) or `unfit` (it refused `bundle-too-large`); any other refusal is the build's code. The tool's lines are in `build.log`.
@@ -927,7 +927,7 @@ fn step[&h, &c, &x, &v](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"
 }
 
 // Step 5c (docs/company.md section 44): the row's `suite` (node `suite` of the request) on the patch in `<ev>/change.patch`, and when it fails
-// one more build that is shown why, its whole change regenerated (`derive`) and put to the suite again. Answers the code and the message ("" when
+// and the node says `"mend": true`, one more build that is shown why, its whole change regenerated (`derive`) and put to the suite again. Answers the code and the message ("" when
 // the suite passed), what `report.json` says of it (`passed`, `mended`, either with `-again` when it passed only the second time, `failed`, `unavailable`) and the second build's log.
 fn suited[&h, &f, &c, &x, &e, &s, &t, &o, &k, &a, &p, &m, &v](heap: &!h Heap, fs: &f Fs(""), clock: &c Clock, exec: &x Exec("/bin/sh"), ev: &e [byte], src: &s [byte], tp: &t [int], suite: int, derive: int, tools: &o [byte], checker: &k [byte], agent: &a [byte], provider: &p [byte], model: &m [byte], attempts: int, agent_seconds: int, scripts: bool, env: &v [byte], remaining: int) -> [heap, fs_read(""), dir_read, file_read, exec("/bin/sh"), exec_detached, clock, poll] (&static [byte], &static [byte], &static [byte], buffer.Buffer) {
     let start = clock_ms(clock);
@@ -946,6 +946,9 @@ fn suited[&h, &f, &c, &x, &e, &s, &t, &o, &k, &a, &p, &m, &v](heap: &!h Heap, fs
     }
     if first == 2 {
         return ("suite-unavailable", "the repository's suite could not say whether the change passes (suite-1.log)", "unavailable", said);
+    }
+    if !repo_row.suite_mends(src, tp, suite) {
+        return ("suite-failed", "the repository's suite fails on the change, twice on the same files (suite-1.log, suite-1-again.log)", "failed", said);
     }
     var ok = step(heap, clock, exec, repo_task.mend_script(heap, ev), env, 60000) == 0 && step(heap, clock, exec, repo_task.prior_script(heap, ev), env, 60000) == 0;
     if ok {

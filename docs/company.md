@@ -1724,7 +1724,9 @@ journal by hand (a backup kept) and the company ran again.
 
 ## 44. The repository's whole suite before a patch is accepted: `suite`
 
-**Status: built, tested with a stand-in build tool, and measured once on a real model: the measurement fails (section 44.2), so no live row has it. The two faults it found in the machinery are corrected since (section 44.3); a second measurement found too few changes to run on (section 44.4)** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). Added 2026-12-12.
+**Status: built, and tested with a stand-in build tool** (`tests/conformance/company_change.sh`, the `suite` cases; unit tests). No live row has it. The suite and
+its rerun call no model and were run on 45 patches (section 44.4). The one more build that answers a failed suite is **off unless the row asks for it** (`mend`), because
+it has no passing measurement: the first one fails (section 44.2) and the second found too few changes to run on (section 44.4). Added 2026-12-12; `mend` 2026-12-14.
 
 **Why.** The build tool runs the repository's unit tests and the script tests a change itself adds (section 29), not the scripts that were
 there. In the second backlog trial (`backlog-trial-2.md`) five of sixteen pull requests were red in the repository's CI on tests that were there
@@ -1732,9 +1734,10 @@ before, and in four of those five the fix itself was right: the failure was foun
 
 **The row.** The operator row may say how the repository's whole suite is run:
 
-    "suite": { "command": "/abs/path/suite.sh", "timeout_ms": 900000 }
+    "suite": { "command": "/abs/path/suite.sh", "timeout_ms": 900000, "mend": false }
 
-`command` is held to `script_tests`' rule (1 to 512 printable bytes, no quote, no backslash), `timeout_ms` is 1,000 to 3,600,000. Anything else is
+`command` is held to `script_tests`' rule (1 to 512 printable bytes, no quote, no backslash), `timeout_ms` is 1,000 to 3,600,000. `mend`, true or false,
+says whether a failed suite is answered by one more build, which calls a model; left out, it is false. Anything else is
 `operator-invalid` with the reason `repos: suite is not ...`. A row without the key changes nothing.
 
 **What the worker does.** After the patch is collected, applied and regenerated (`derive`), the change worker runs the command in a copy of the
@@ -1746,7 +1749,8 @@ fails, **anything else** (or the time running out) it could not say.
 * It fails: the command is run **once more on the same files** (`<ev>/suite-1-again.log`), and that run's answer is the one taken. Passing, the
   step goes on and no model is asked; `report.json` says `"suite":"passed-again"`, so a flaky test, or a race the change itself brings, is on
   record and not hidden. *(Added 2026-12-13, section 44.3.)*
-* It fails twice: **one more build**. The build tool runs as a retry does (section 35), from the base plus its own patch, with refactor's rules, at
+* It fails twice: `suite-failed`, the step is held, and no model is asked. `suite-1.log` and `suite-1-again.log` say why.
+* It fails twice and the row says `"mend": true`: **one more build** first. The build tool runs as a retry does (section 35), from the base plus its own patch, with refactor's rules, at
   most two attempts and **at most two model calls** in them (`cancho-build --max-calls 2`). Its request is the change's, a fixed frame (make the smallest change that makes the suite pass; keep what was asked for;
   correct the code when it is at fault; edit an existing test only when it contradicts the request or keeps a list the change has to be in; never
   weaken one) and the last 6,000 bytes of what the suite said the second time. The whole change against the base is put together, regenerated and put to the
@@ -1762,13 +1766,13 @@ suite is the repository's own: its files are in the builder's copy, and a person
 **The command is the operator's because it runs what a model wrote.** As for `script_tests`, Forge adds no sandbox. It should have no network and
 no way to write outside the copy, and it should print the failing test files by their path (`tests/conformance/test_x.py`): the build tool shows
 the model a script whose name the request holds. It must also answer truly on the untouched base. A suite that fails there fails every
-change, and every change then pays for a second build.
+change, and with `mend` every change then pays for a second build.
 
 **An edited test is named.** A builder told to make a suite pass can do it by changing the test. The frame forbids it and nothing checks the
 meaning, so the pull request has a section, "This change edits tests that were already there", with the path of each test file the patch changes
 and did not add. It is there for every change with a pull request text of its own, with or without `suite`.
 
-**What it costs.** A change whose suite passes pays the suite's time and no tokens. One whose suite fails pays for a second build inside the same
+**What it costs.** Without `mend`, the suite's time and no tokens, whatever its answer. With it, a change whose suite fails pays for a second build inside the same
 start, and the per-change cap (section 23) is read between starts, not inside one, so such a change can end over its cap by up to that build
 (measured before the bound on calls: 0.11 to 0.24 USD for four builds, 0.83 for a fifth; section 44.2; two calls are at most about 0.34, section
 44.3). What it spent is recorded, whatever its ending. The whole step is still bounded by `build_timeout_ms`, the two builds and the runs of the
@@ -1900,3 +1904,7 @@ on 2026-12-13 and has no `jsonschema`. All 23 fail on an unpatched base.
 
 So the part that costs no tokens, the suite and its rerun, has its evidence: of 45 patches it stopped 4 that were faulty (the two wrong fixes, and 103
 and 105) and 1 that was not (the flake, twice). The second build has no evidence beyond section 44.2, and this pool cannot give it.
+
+**What follows (decided 2026-12-14).** The second build is the row's to ask for, `"mend": true`, and is off without it. A live row may then use the suite with no model
+call, and hold a change that fails it, where today it becomes a red pull request. `mend` waits for a passing measurement, on changes that come up in use. Before
+a live row has `suite` at all, `test_write_create.py` is mended, since at the rate above it would hold right changes.

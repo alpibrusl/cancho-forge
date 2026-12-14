@@ -558,8 +558,8 @@ refused untracked-invalid operator-invalid good op-uti "" 1
 check "untracked-invalid: the reason names copy_untracked" sh -c "grep -q 'repos: copy_untracked is not' '$w/out'"
 UNTRACKED=
 
-# ---- the repository's whole suite (docs/company.md section 44): run on the finished patch, answered once when it fails
-suite_row() { mkrepo "ck-$1"; SUITE="{\"command\":\"$2\",\"timeout_ms\":${3:-20000}}" operator "op-$1" "$w/ck-$1"; }
+# ---- the repository's whole suite (docs/company.md section 44): run on the finished patch; answered once when it fails only where the row says `mend`
+suite_row() { mkrepo "ck-$1"; SUITE="{\"command\":\"$2\",\"timeout_ms\":${3:-20000}${MEND-,\"mend\":true}}" operator "op-$1" "$w/ck-$1"; }
 suite_row su-ok "grep -q edited src/a.cho"; mkco co-su-ok good
 run "$w/co-su-ok" "$w/op-su-ok.json"
 check "suite: one that passes on the patched copy changes nothing: accepted, report.json says passed, one build" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep -q '\"suite\":\"passed\"' '$w/co-su-ok/steps/chg/ev/report.json' && [ ! -e '$w/co-su-ok/steps/chg/ev/suite-change.txt' ] && [ ! -e '$w/co-su-ok/steps/chg/ev/suite' ]"
@@ -572,6 +572,13 @@ check "suite: the accepted patch is the whole change against the base, the first
 check "suite: the second build is a retry's (refactor), at most two attempts and two model calls, given the request and the end of what the suite said" sh -c "grep -qx 'A:refactor' '$sue/work/args.txt' && grep -qx 'A:--attempts' '$sue/work/args.txt' && [ \$(grep -cx 'A:2' '$sue/work/args.txt') = 2 ] && grep -qx 'A:--max-calls' '$sue/work/args.txt' && [ \"\$(head -1 '$sue/suite-change.txt')\" = good ] && grep -qx 'tests/a_test.cho wants the fix' '$sue/suite-change.txt'"
 check "suite: what the second build spent is recorded" sh -c "grep 'company.spend.recorded' '$w/co-su-mend/company.journal' | grep -q '\"input\":300'"
 check "suite: the step's own request is untouched, and so is the checkout" sh -c "[ \"\$(cat '$sue/change.txt')\" = good ] && [ -z \"\$(git -C '$w/ck-su-mend' status --porcelain --untracked-files=all)\" ]"
+for mv in '' ',"mend":false'; do
+  n=held; [ -z "$mv" ] || n=held-off; MEND="$mv"; suite_row "su-$n" "echo run >> $w/runs-$n; echo never; exit 1"
+  refused "suite-$n" suite-failed good "op-su-$n" "$w/ck-su-$n"
+  che="$w/co-suite-$n/steps/chg/ev"
+  check "suite-$n: without \"mend\": true one that fails twice is refused, no build is asked and no more is spent" sh -c "[ \$(wc -l < '$w/runs-$n') = 2 ] && [ ! -e '$che/suite-change.txt' ] && [ ! -e '$che/suite-2.log' ] && grep -q '\"suite\":\"failed\"' '$che/report.json' && ! grep 'company.spend.recorded' '$w/co-suite-$n/company.journal' | grep -q '\"input\":300'"
+done
+unset MEND
 suite_row su-no "{ echo never; exit 1; }"
 refused suite-failed suite-failed good op-su-no "$w/ck-su-no"
 check "suite-failed: each of the two patches failed twice, and report.json says failed" sh -c "for l in 1 1-again 2 2-again; do [ -s '$w/co-suite-failed/steps/chg/ev/suite-'\$l.log ] || exit 1; done; grep -q '\"suite\":\"failed\"' '$w/co-suite-failed/steps/chg/ev/report.json'"
@@ -598,11 +605,11 @@ suite_row su-plant "true"; sed "s|\"command\":\"true\"|\"command\":\"echo x > $w
 refused suite-plant repo-checkout-changed good op-su-plant2 ""
 mkderive ck-su-dv
 printf 'old\n' > "$w/ck-su-dv/generated/old.txt"; git_in "$w/ck-su-dv" add -A && git_in "$w/ck-su-dv" commit -q -m old || exit 1
-DERIVE='{"when":["src/**"],"command":"rm -f generated/old.txt && sh scripts/derive.sh","writes":["generated/**"]}' SUITE='{"command":"test -f generated/out.txt && ! test -e generated/old.txt && grep -q fixed src/a.cho || exit 1","timeout_ms":20000}' operator op-su-dv "$w/ck-su-dv"
+DERIVE='{"when":["src/**"],"command":"rm -f generated/old.txt && sh scripts/derive.sh","writes":["generated/**"]}' SUITE='{"command":"test -f generated/out.txt && ! test -e generated/old.txt && grep -q fixed src/a.cho || exit 1","timeout_ms":20000,"mend":true}' operator op-su-dv "$w/ck-su-dv"
 mkco co-su-dv good
 run "$w/co-su-dv" "$w/op-su-dv.json"
 check "suite: the regenerated files are in what it is run on, one the regeneration deletes is not there, not even empty, and once in the answered change" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -q '\"suite\":\"mended\"' '$w/co-su-dv/steps/chg/ev/report.json' && [ \$(grep -c '^+++ tree/generated/out.txt' '$w/co-su-dv/steps/chg/ev/change.patch') = 1 ]"
-for sv in '{"command":"true"}' '{"command":"true","timeout_ms":999}' '{"command":"true","timeout_ms":1000,"x":1}' '"true"'; do
+for sv in '{"command":"true"}' '{"command":"true","timeout_ms":999}' '{"command":"true","timeout_ms":1000,"x":1}' '{"command":"true","timeout_ms":1000,"mend":"yes"}' '"true"'; do
   SUITE="$sv" operator op-su-bad "$w/ck-su-no"
   rm -rf "$w/co-suite-invalid"
   refused suite-invalid operator-invalid good op-su-bad "" 1
