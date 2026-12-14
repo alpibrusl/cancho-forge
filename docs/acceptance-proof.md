@@ -2,7 +2,7 @@
 
 *Designed 2026-12-10, during the first backlog trial ([`backlog-trial.md`](backlog-trial.md)). Revised 2026-12-14, after the second one and before any
 code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **The form
-and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2, the model's proofs, did not pass on its first set (section 6), nor come near it when tuned on that set; nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
+and its runner are built (`workers/proof_run.cho`) and M0 passed, 32 of 38 (section 6); the proof step's text is built (section 3.2) and M2, the model's proofs, failed on its first set and passes on the second as a vote of three (section 6.1); nothing starts any of it yet.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
 evidence (section 3.3); 4, watching `main` and undoing a merge. Section 7 says what none of the four does.*
 
 ## 1. The question
@@ -358,7 +358,7 @@ texts refused right fixes, so it was changed, and each flag is now shown with it
 *A lead, not a result:* counted as a vote, the three runs settle 44 of the 48 changes and judge 40 of them as the finder does, 90.9%, and pass no wrong one; all three together pass 10 of the 37 right ones. (This said 40 of
 45 at first: it took #104's one usable proof for a majority.) The sheets were different and the count was made afterwards. Three proofs of one issue cost under 2 cents.
 
-### 6.1 The vote and its rule *(proposed 2026-12-14; the owner decides before anything is run)*
+### 6.1 The vote and its rule *(proposed and approved by the owner on 2026-12-14, before either step; M2 passes, below)*
 
 **The vote is weaker than it looks.** A vote mends faults that fall on one proof by chance. Some of ours do not: #93 and #98 were refused in two of the runs, and every time a proof of #98 was usable. Drawing each
 issue's answer from what the three runs said of it, 14 right changes at a time and with the two wrong ones caught, 90% agreement is reached
@@ -426,6 +426,30 @@ Read closer:
 * The sheet's new paragraph did what it says: #93's line on a help text is `cannot-say` in all three, so #93 is now a person's, its two wrong changes and its three right ones alike.
 
 Nothing is mended for the second set because of this, as the rule says; #102's fault can happen there too.
+
+*Step 2's result (2026-12-14, the owner's yes, the second set, once, `claude-haiku-5-5`, 0.380 USD): **M2 passes.*** `spike/proof/m2/final-1` to `final-3`.
+
+| | result | rule | |
+|---|---|---|---|
+| issues with two usable proofs | 15 of 19 | 12 | met |
+| changes the vote settles | 14 of 16 | 10 | met |
+| agreement with the finder | 13 of 14, 92.9% | 90% | met: one miss, the most there can be |
+| wrong changes passed | 0 of 2 | none | met |
+| wrong changes the vote fails | 2 of 2 (#157, #161) | 1 | met |
+| incomplete fixes failed | 10 of 10 settled, 12 in the set | 90%, 8 settled | met |
+
+* **No single proof passed a wrong change or an incomplete one**, and alone the passes agree on 13 of 14, 13 of 14 and 13 of 13. On this set the vote changed no verdict for the better; what it settled, each pass had.
+* **The miss is #129**, two to one. Both proofs that fail pull request 163 ask that an absolute path *outside* a relative root stay `path.outside-root`, exit 4, as today; the change answers `path.absolute`, exit 2, for every
+  absolute path under a relative root. The tool's own table still says `path.outside-root` for that case, and with an absolute root it answers so: the two proofs may be right and the finder's script did not look. It is counted as a miss.
+* **Unsettled**: #142 (two of three proofs not usable) and #144 (one usable).
+* 12 changes that must not pass were settled and none did: as many as 22% of such changes could still pass (95% bound). That is what the shadow is for.
+
+**The run was interrupted, and how it went on.** At about 23:16, in pass 2, the container image the proofs run in (`cancho-tools-suite:0.1.2`) was gone from the machine; what removed it is not known. 20 issues in passes 2 and 3 had a
+reply and no check, and none of the 28 changes had been judged, so nothing was known of the result. As the rule says for a reason outside the run, it went on: the saved replies were checked as they were, with the usual
+returns where one was due (`write.sh` with `RESUME=1`, the only frozen file that changed; `results.before-resume.tsv` are the tables before it). The image was not rebuilt. Plain `ubuntu:24.04`, its base, was used
+after it was shown to judge alike: 238 recorded verdicts the same, and 120 recorded base runs the same byte for byte.
+
+**What it earns**: the proof step can be built as a step of a company, with the shadow of 20 settled pull requests that a person merges. Forge merges nothing by itself on this.
 
 ## 7. Who finds the work: not one of the four pieces
 

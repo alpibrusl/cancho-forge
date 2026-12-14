@@ -1253,3 +1253,6 @@ went, the judgement's moved about.
 
 The screen of the three-proof vote (`screen-1` to `screen-3`, the same set, frozen at `dad64cd`, 0.299 USD): 34 of 36 settled changes as the finder says, no wrong one passed, 15 of 19 issues with two usable proofs. It
 meets its rule, with none to spare on two lines, and it is not M2.
+
+**M2 passes on the second set, its one run** (`final-1` to `final-3`, three proofs an issue, 0.380 USD): 13 of 14 settled changes as the finder says, both wrong ones and all 10 settled incomplete fixes refused. The run
+was interrupted when its container image was removed and went on from the saved replies; `docs/acceptance-proof.md` section 6.1 says how.
