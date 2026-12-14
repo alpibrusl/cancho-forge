@@ -1,8 +1,9 @@
 # The acceptance proof: what lets Forge merge its own pull request
 
-*Designed 2026-12-10, during the backlog trial ([`backlog-trial.md`](backlog-trial.md)). Nothing here is built, and nothing is
-built until that trial has ended (2026-12-23 at the latest): the trial forbids changing Forge while it runs. Section 6's pass rule is
-fixed here, before any code.*
+*Designed 2026-12-10, during the first backlog trial ([`backlog-trial.md`](backlog-trial.md)). Revised 2026-12-14, after the second one and before any
+code: the proof is data and not a test script (section 3.0), it answers for each "done when" line (section 3.1), and section 6 names its sets. **Nothing here is
+built.** It is piece 2 of the autonomous round: 1, the whole suite before a pull request (`company.md` section 44, built); 2, this; 3, the merge on
+evidence (section 3.3); 4, watching `main` and undoing a merge. Section 7 says what none of the four does.*
 
 ## 1. The question
 
@@ -38,30 +39,86 @@ Of the 13 pull requests Forge had opened by 2026-12-10 22:25Z (#113 to #125; #11
 So `acceptance` is the item that carries the decision. The others stay, because each catches what the proof does not (#121's mutant
 and #125's schema were caught by CI).
 
+### 2.1 The second trial says the same (2026-12-12)
+
+16 pull requests on 19 new issues, each with a finder's proof Forge never saw:
+
+| | pull requests |
+|---|---|
+| proof passes, CI green | 10 (9 merged; #163 open) |
+| proof passes, CI red on a test that was there | 4 (#156, #158, #160, #162) |
+| **proof fails, CI green** | **1** (#161: the request writer cut the issue in two, and half of it was dropped) |
+| proof fails, CI red | 1 (#157: the new rule is missing from the tool's own table) |
+
+The whole suite (piece 1) stops the CI reds. It cannot stop #161, and once #157's suite was made green it was still wrong (`company.md` section 44.2). The
+review said `concerns` on all 16.
+
+### 2.2 What a model wrote so far when asked for a held-out test
+
+The judge of the feature pipeline (its sections 65 to 68, pull request 176) was asked for a test program in cancho. Of fifteen tests by the live model, seven **did not
+compile** against the code they were to judge, and nothing noticed, because only their asserts were counted. Two lessons are used below: ask for something that
+has no compile step, and run it before believing it.
+
 ## 3. The design
+
+### 3.0 The proof is data: cases, not a test script *(2026-12-14)*
+
+The finders' proofs are Python scripts for the repository's harness. Forge's are not: the owner asked to do without Python where it is not strictly needed, and a
+script a model wrote is a program that has to be contained. A proof is a file of **cases**, and one cancho program runs it:
+
+```json
+{"cases": [
+  {"name": "count-lines with bytes is refused", "covers": [1],
+   "files": [{"path": "notes.txt", "text": "one\ntwo\nthree\n"}],
+   "run": [{"argv": ["peek", "--bytes", "0:3", "--count-lines", "notes.txt"], "stdin": "",
+            "expect": {"exit": 2, "json": [["/error/rule", "is", "args.conflict"]]}}],
+   "after": [{"path": "notes.txt", "text": "one\ntwo\nthree\n"}]},
+  {"name": "count-lines with lines still counts", "covers": [2], "holds_today": true, "...": "..."}
+ ], "not_covered": [{"line": 4, "why": "a-test"}]}
+```
+
+* **`files`**: what is there before: a path, a mode, a kind (`file`, `directory`, `fifo`, `link`) and, for a file, its content as a list of parts: `text`,
+  `hex`, or either of them with a `times` (a long name, the zeros of an archive). An argument is written the same way, since some defects are in bytes that are not text. **`run`**: one or more commands in order. **`after`**: what must be there at the end: a file's content, mode, or absence.
+* **`expect`**: the exit code (`is` or `is-not`), and on standard output's JSON records a pointer with `is`, `is-not`, `has`, `has-not`, `absent`, or
+  `declared` (the rule is in the tool's own `introspect` table with this exit code, which #157 was not). `any_of` holds two or more
+  such answers, for an issue that allows either ("replaced, or refused by a rule").
+* **Nothing in it is a program.** `argv[0]` is the name of a tool the repository builds, never a path and never a shell; a path in `files` and `after` is relative, with no `..`; the
+  runner makes a new directory for each case. What the model can make Forge do is run the tool under test on files of the model's choice.
+* **What it cannot say**, from reading what the finders' 38 proofs of the two trials do, not from converting them. Two hold a file lock while the tool runs, and three
+  build the tool `run` again with programs of their own: the form says neither. Six write an archive header byte by byte: the form can hold the bytes, but a model has to get a
+  checksum right to write them. The other 27 place files, run a tool and read its answer. A line the form cannot say is `cannot-say`, and its pull request
+  waits for a person.
+
+The runner is started by the operator's command, as `suite` is, so that it runs where the repository's tests do (for cancho-tools, a Linux container with no network).
 
 ### 3.1 The item
 
-`acceptance`: the pull request's head, merged onto the current base, passes the change's **acceptance proof**. The proof is a test
-that:
+`acceptance`: the pull request's head, merged onto the current base, passes the change's **acceptance proof**. The proof is a file
+of cases that:
 
 1. **was fixed before the change began.** Its sha256 is in the company journal before the change step is admitted (a new record,
    `company.change.proof`), so it cannot be adjusted to fit a patch.
-2. **fails on the base commit.** Forge runs it there and records the failure. A proof that passes on the base is refused
-   (`proof-passes-on-base`): it tests nothing.
+2. **fails on the base commit, and for its reason.** Forge runs it there twice and records both. Every case must fail on the base
+   (`proof-passes-on-base`: it tests nothing), except those marked `holds_today`, which must pass (`proof-wrong-about-today`: the writer misread the
+   tool). There must be one of each, so a proof that fails at everything is not taken for one that found the defect. Two runs that differ are `proof-unsteady`.
 3. **was never shown to the worker.** It is stored in the company directory under `proofs/<change>/`, outside every work tree. It is
    not in the brief, the request, the repository or any file the worker's step can read (the step's `Fs` root does not reach it).
-   This is the property that makes it independent. The worker can still read the issue's "done when", which the proof checks.
+   This is the property that makes it independent. The worker can still read the issue's "done when", which the proof checks. The request writer
+   does not see it either, and it is written from the **issue**, not from the writer's request: #161 was lost between the two.
+4. **answers for every "done when" line of the issue.** Forge numbers the lines, each case names the ones it covers, and a line no case covers must be in
+   `not_covered` (`proof-line-missing` otherwise) with one of two words. `a-test`: the line asks that a test be there ("A test holds it", which most of our issues end
+   with); Forge takes it as met when the change adds or edits a test. `cannot-say`: the form cannot say it; the change can be good, but its merge is a person's.
+   The pull request shows both kinds, so a line wrongly called `a-test` can be seen. An issue without such a list has one line, the issue.
 
 ### 3.2 Where the proof comes from
 
 | source | when | who writes it |
 |---|---|---|
 | the filer | an issue filed by an agent (the trial's finders, a future `audit` agent) | the agent that found the defect, as in the trial. Its issue and its proof are filed together; the proof goes to `proofs/`, the issue to GitHub |
-| the proof step | any other issue (a person's) | a new step, `repo.proof`, before `repo.change`. A model gets the issue and the base, **not** a patch or any later context, and writes a test that must fail on the base. Its own context, as the review's. |
+| the proof step | any other issue (a person's) | a new step, `repo.proof`, before `repo.change`. A model gets the issue and the tool's own `introspect` and reference text from the base, **not** a patch or any later context, and writes the cases. A file that is not of the form, or that fails point 2 or 4, goes back once with the refusal; a second one is refused. Its own context, as the review's. |
 | none | the proof step fails or is refused | the pull request is opened as today and waits for a person (`merge-evidence-missing`, item `acceptance`). Nothing is lost; the trial's flow is the fallback |
 
-The proof step runs once per change, before the builder. Running it on the base is how it shows it tests the defect.
+The proof step runs once per change, before the request writer and the builder. Running it on the base is how it shows it tests the defect.
 
 ### 3.3 The merge
 
@@ -73,14 +130,14 @@ With `acceptance` in the policy's `require`, a pull request is mergeable by poli
   head).
 
 A base that moved since the change was made is not a refusal here, as it was for chg-0012's pull request (`pr-base-moved`): the
-proof and the gate are run on the head merged onto the new base. If that merge has conflicts, the pull request waits for a person
+proof and the gate are run on the head merged onto the new base, and so is the suite (piece 1). If that merge has conflicts, the pull request waits for a person
 (`merge-conflict`).
 
 How the merge happens is unchanged from [`autonomy.md`](autonomy.md): Forge writes the status `forge/evidence` and GitHub merges.
 Forge never holds a token that can push to `main`.
 
-After the merge, the proof is committed to the repository's tests in a follow-up commit by Forge, so the defect stays fixed. Once a
-change is merged, its proof has nothing left to hide.
+After the merge, the proof can join the repository's tests, so the defect stays fixed: once a change is merged, its proof has nothing left to hide. That
+needs the repository to run case files in its gate, which none does, and is not part of this piece.
 
 ### 3.4 What stays with a person
 
@@ -95,7 +152,11 @@ change is merged, its proof has nothing left to hide.
 | `proof-missing` | the step needs a proof and the change has none recorded |
 | `proof-passes-on-base` | the proof passes on the base commit, so it does not test the defect |
 | `proof-changed` | the proof's bytes are not those whose sha256 the journal recorded |
-| `proof-unreadable` | the proof's file is not a test the repository's harness can run |
+| `proof-unreadable` | the proof's file is not of section 3.0's form (an unknown tool, a path that leaves the directory, an unknown key) |
+| `proof-wrong-about-today` | a case marked `holds_today` fails on the base commit |
+| `proof-unsteady` | two runs on the same files do not say the same |
+| `proof-line-missing` | a "done when" line is neither covered by a case nor listed as not covered |
+| `proof-unavailable` | the operator's command could not say (it ended other than 0 or 1, or ran out of time) |
 | `proof-failed` | the proof fails on the head merged onto the base (the change does not do what the issue asked) |
 | `merge-conflict` | the head does not merge cleanly onto the current base |
 
@@ -110,17 +171,27 @@ Each gets a test that reaches it when it is built, as every refusal does.
   only; a person's issue with a vague "done when" gives it little to go on. Measured in section 6, not assumed.
 * **The proof leaks.** If a builder could read it, it could fit the patch to the test and not to the issue. Section 3.1 (3) puts it
   outside the step's file root; a test checks that the builder's step cannot open it.
+* **The proof and the builder share a misreading.** Both may be the same model reading the same issue. Separate contexts do not cure that, and no check here sees
+  it. M2 counts it: a proof that passes on a change whose finder's proof fails.
 * **Cost.** One more model step per change (the proof step), and one more test run per pull request. Section 6 measures it.
 
-## 5. Build order (after the trial)
+## 5. Build order
 
-1. `company.change.proof`, the `proofs/` directory, and the base run (`proof-passes-on-base`): proofs from the filer only.
-2. The `acceptance` item in the merge policy and the `forge/evidence` status ([`autonomy.md`](autonomy.md) section 4 builds the rest).
-3. `repo.proof`, the proof step, for issues that come without one.
+1. The form and its runner (a cancho program; no model), and M0.
+2. The proof step, `repo.proof`, and **M2 before anything else is built on it**: if the model cannot write proofs, the rest has no use. *(Until 2026-12-14 this was last.)*
+3. `company.change.proof`, the `proofs/` directory, the runs on the base and on the head, the section in the pull request, the item `acceptance` in
+   `src/merge_policy.cho`, in shadow: the verdict that says `merge-evidence-missing: gate` on every pull request today gets its first facts, and D4's count of
+   agreements can start. M1.
+4. Piece 3, the merge ([`autonomy.md`](autonomy.md) section 4), and piece 4 before it is turned on. M3.
 
 ## 6. How it is measured, and the pass rule
 
-Fixed now, before any code.
+Fixed on 2026-12-10, before any code. Completed on 2026-12-14, still before any code or run: M0, and for M2 the patches, the order of the sets and the money. No bound
+of 2026-12-10 was changed; M2 got one more to meet.
+
+**M0, the form** (no model). The session writes the finders' proofs of both trials, 38, as cases. Pass: at least **30 of 38** can be said, and each of those
+agrees with the finder's script on the base commit and on every patch and pull request of the same issue. One disagreement that is the runner's fault is mended and all are run
+again. Fewer than 30: the form is wrong and is designed again before a model is asked for anything.
 
 **M1, replay.** The trial's proofs and pull requests, as recorded in `cancho-company/trial/`, run through the built gate. Pass: the gate
 would merge exactly the pull requests the trial merged and refuse exactly the ones it did not, for the same reason.
@@ -134,4 +205,35 @@ proof fails.
 no merge is reverted or found wrong within 14 days; at least half the merged pull requests merged with no person's act; the proof
 step costs at most 10 cents per change on average.
 
-A failure of any of the three is recorded here, in place, and the item stays a person's until it passes.
+*M2 as it will be run (2026-12-14).*
+
+* **Two sets, in this order.** First the first trial's 19 issues (#93 to #111). If that fails and something is mended because of it, the second trial's 19 (#128 to #146) are the
+  test, once. The five older issues (#83 to #87) are for tuning and count for nothing.
+* **Judged on** every pull request of the issue and every kept patch of the live builder (the pool of `company.md` section 44.4). The pool's 45 patches were run against the
+  finders' proofs on 2026-12-14, with no model: 41 pass and 4 fail (chg-0008, chg-0015, chg-0018, chg-0025, all on the first trial's issues). The second trial's pull requests have
+  2 wrong ones (#157, #161).
+* **Made-wrong changes, because the real ones are few.** A proof that misses none of 4 could still miss every second one. So, before M2 and with no model, a script takes each
+  right patch, leaves out one hunk of product code at a time, and keeps each result that still builds and that the finder's proof fails. These are incomplete fixes, the kind #161 was.
+  Added to the rule: the written proofs fail at least **90%** of them, counted over the set, and the number of them is given with the result. With fewer than
+  20 in a set, the result says that this point was not measured, and M2 does not pass.
+* **The model** is the live one (`claude-haiku-5-5`). One proof per issue, with the one return of section 3.2. No retry.
+* **The money**: at most 2.00 USD a set, no start once 1.85 is spent, and 0.10 on average a proof.
+* A proof that was refused, or has a `cannot-say` line, gives no verdict: it counts against the 15 of 19, never as an agreement.
+
+A failure of any of them is recorded here, in place, and the item stays a person's until it passes.
+
+## 7. Who finds the work: not one of the four pieces
+
+Asked by the owner on 2026-12-14. What is automatic today and what is not:
+
+| | today |
+|---|---|
+| an issue that was filed becomes a change (read every 30 minutes, authors checked, rate limited, queued under the budget) | yes, `company.md` sections 24, 30 and 36 |
+| **finding a defect and filing the issue** | **no.** Both trials' 38 issues, and their hidden proofs, were found and filed by the session's agents |
+| merging on evidence | no: piece 3. The verdict is computed and always says no (`company.md` section 37) |
+
+So after the four pieces a round runs alone **from an issue to a merge that is watched**, and the issues are still somebody's. A fifth piece, the finder, closes that: when the
+queue is empty and there is budget left, one model step uses a tool as its documentation describes, and files what does not hold, as `always-on.md` (pull request 175) section 2
+asks for. It comes after this piece because it needs its form: a finding is an issue **and** a case that fails on the base, so a finding that cannot be shown is never filed,
+and a change that answers it has its proof from the filer, the kind that was right in both trials. Filing an issue is visible to others; whether Forge may do it
+without being asked is the owner's decision, and is not taken. It is not designed further here.
