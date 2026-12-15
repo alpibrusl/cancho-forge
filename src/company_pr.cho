@@ -9,6 +9,7 @@ import std.json;
 import std.process;
 import forge.company_cmd;
 import forge.company_derive;
+import forge.company_files;
 import forge.company_graph;
 import forge.company_manifest;
 import forge.company_owners_io;
@@ -18,6 +19,8 @@ import forge.journal_io;
 import forge.lock;
 import forge.merge_policy;
 import forge.pr_plan;
+import forge.proof_step;
+import forge.proof_vote;
 import forge.publish_plan;
 import forge.repo_row;
 import forge.repo_vcs;
@@ -184,7 +187,11 @@ fn with_journal[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s](heap: &!h Heap, fs: &f F
                                     company_cmd.refuse(io, pr_plan.rule_not_published());
                                     company_cmd.line(io, "reason: ", "the journal holds no publish of this step (forge company publish, or a repo.publish step)");
                                 } else {
-                                    code = with_operator(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, opath, step, buffer.bytes(cb), buffer.bytes(bb));
+                                    let (proof, word) = acceptance(heap, fs, hm, st, dir, at);
+                                    borrow proof as &rb in {
+                                        code = with_operator(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, opath, step, buffer.bytes(cb), buffer.bytes(bb), buffer.bytes(rb), word);
+                                    }
+                                    buffer.drop(heap, proof);
                                 }
                             }
                         }
@@ -202,7 +209,7 @@ fn with_journal[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s](heap: &!h Heap, fs: &f F
 }
 
 // The operator file: its shape, its `github`, the repository's row.
-fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, records: int, at: int, dir: &d [byte], jpath: &j [byte], opath: &o [byte], step: &s [byte], commit: &k [byte], branch: &b [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b, &p](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, records: int, at: int, dir: &d [byte], jpath: &j [byte], opath: &o [byte], step: &s [byte], commit: &k [byte], branch: &b [byte], proof: &p [byte], word: &static [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
     let (text, errno) = company_cmd.read_limited(heap, fs, opath, 65536);
     var code = company_step.exit_refused();
     if errno != 0 {
@@ -226,7 +233,7 @@ fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b](heap: &!h Heap,
                         }
                     }
                 } else if !company_owners_io.refused(heap, fs, io, src, tp, hm) {
-                    code = with_row(heap, fs, exec, clock, io, hm, records, at, dir, jpath, src, tp, step, commit, branch);
+                    code = with_row(heap, fs, exec, clock, io, hm, records, at, dir, jpath, src, tp, step, commit, branch, proof, word);
                 }
             }
             unbox_slice(heap, tape);
@@ -236,8 +243,51 @@ fn with_operator[&h, &f, &x, &c, &i, &m, &d, &j, &o, &s, &k, &b](heap: &!h Heap,
     return code;
 }
 
+// What the acceptance proofs said of the change of step `at` (docs/company.md section 45): the section's lines and the verdict's word. No lines and
+// `none` when no `repo.prove` step of the manifest judges it; `unsettled` when one does and its accepted `acceptance.json` is not there to read, or
+// is not the file the journal recorded.
+fn acceptance[&h, &f, &m, &s, &d](heap: &!h Heap, fs: &f Fs(""), hm: &m company_manifest.Manifest, st: &s company_state.CompanyState, dir: &d [byte], at: int) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, &static [byte]) {
+    let k = proof_step.prove_of(hm, at);
+    if k < 0 {
+        return (buffer.empty(heap, 1), proof_vote.none());
+    }
+    var out = buffer.empty(heap, 1);
+    var word = proof_vote.unsettled();
+    if !company_state.accepted_at(st, k) || company_state.passed_at(st, k) {
+        return (buffer.append(heap, out, "acceptance proof: unsettled (the change was not judged)\n"), word);
+    }
+    var ev = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/");
+    ev = buffer.append(heap, buffer.append(heap, ev, company_manifest.step_id(hm, company_manifest.step_at(hm, k))), "/ev");
+    borrow ev as &eb in {
+        let (text, why) = company_files.read_artifact(heap, fs, buffer.bytes(eb), "acceptance.json");
+        borrow text as &tb in {
+            let src = buffer.bytes(tb);
+            let sha = company_files.hex_of(heap, src);
+            let (path, want) = company_state.artifact_of(st, k);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            borrow mut tape as &!tw in {
+                let tp = contents(tw);
+                borrow sha as &hb in {
+                    if why == 0 && bytes.equal(buffer.bytes(hb), want) && json.parse(src, tp) > 0 && json.is_object(tp, 0) && json.string_plain(tp, json.get(src, tp, 0, "verdict")) {
+                        word = proof_vote.word(json.string_view(src, tp, json.get(src, tp, 0, "verdict")));
+                        buffer.drop(heap, out);
+                        out = proof_vote.section(heap, src, tp);
+                    } else {
+                        out = buffer.append(heap, out, "acceptance proof: unsettled (the verdict is not the file the journal recorded)\n");
+                    }
+                }
+            }
+            unbox_slice(heap, tape);
+            buffer.drop(heap, sha);
+        }
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, ev);
+    return (out, word);
+}
+
 // The operator file's `github` and the repository's row, from a file `company_step.operator_ok` took (`src`, its tape `tp`).
-fn with_row[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s, &k, &b](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, records: int, at: int, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte], commit: &k [byte], branch: &b [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+fn with_row[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s, &k, &b, &p](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, records: int, at: int, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte], commit: &k [byte], branch: &b [byte], proof: &p [byte], word: &static [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
     var code = company_step.exit_refused();
     let repo_id = company_manifest.step_repo(hm, company_manifest.step_at(hm, at));
     let row = repo_row.row_of(src, tp, repo_id);
@@ -259,7 +309,7 @@ fn with_row[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s, &k, &b](heap: &!h Heap, 
         company_cmd.refuse(io, pr_plan.rule_not_configured());
         company_cmd.line(io, "reason: ", "the checkout is not an absolute path Forge takes");
     } else {
-        code = with_text(heap, fs, exec, clock, io, records, dir, jpath, src, tp, step, commit, branch, slug, checkout);
+        code = with_text(heap, fs, exec, clock, io, records, dir, jpath, src, tp, step, commit, branch, slug, checkout, proof, word);
     }
     return code;
 }
@@ -293,7 +343,11 @@ pub fn for_step[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s](heap: &!h Heap, fs: 
                                 company_cmd.refuse(io, pr_plan.rule_not_published());
                                 code = company_step.exit_refused();
                             } else {
-                                code = with_row(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, src, tp, step, buffer.bytes(cb), buffer.bytes(bb));
+                                let (proof, word) = acceptance(heap, fs, hm, st, dir, at);
+                                borrow proof as &rb in {
+                                    code = with_row(heap, fs, exec, clock, io, hm, report.records, at, dir, jpath, src, tp, step, buffer.bytes(cb), buffer.bytes(bb), buffer.bytes(rb), word);
+                                }
+                                buffer.drop(heap, proof);
                                 if code == 0 {
                                     appended = records_per_open();
                                 }
@@ -313,7 +367,7 @@ pub fn for_step[&h, &f, &x, &c, &i, &m, &d, &j, &o, &t, &s](heap: &!h Heap, fs: 
 }
 
 // `steps/<id>/pr.md`: the title and the body of the pull request.
-fn with_text[&h, &f, &x, &c, &i, &d, &j, &o, &t, &s, &k, &b, &g, &u](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, records: int, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte], commit: &k [byte], branch: &b [byte], slug: &g [byte], checkout: &u [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+fn with_text[&h, &f, &x, &c, &i, &d, &j, &o, &t, &s, &k, &b, &g, &u, &p](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, records: int, dir: &d [byte], jpath: &j [byte], src: &o [byte], tp: &t [int], step: &s [byte], commit: &k [byte], branch: &b [byte], slug: &g [byte], checkout: &u [byte], proof: &p [byte], word: &static [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
     let rel = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), "steps/"), step), "/pr.md");
     var path = buffer.empty(heap, 1);
     borrow rel as &rb in {
@@ -337,10 +391,10 @@ fn with_text[&h, &f, &x, &c, &i, &d, &j, &o, &t, &s, &k, &b, &g, &u](heap: &!h H
                 company_cmd.refuse(io, pr_plan.rule_text_missing());
                 company_cmd.line(io, "reason: ", "steps/<id>/pr.md is not a title line, an empty line and a body");
             } else {
-                let body = shadow_section(heap, pr_plan.body_of_text(heap, md));
+                let body = shadow_section(heap, pr_plan.body_of_text(heap, md), proof, word);
                 let req = request(heap, src, tp, slug, checkout, branch, commit, pr_plan.title_of(md), body);
                 borrow req as &qb in {
-                    code = ask(heap, fs, exec, clock, io, records, jpath, company_step.op_text(src, tp, "workers"), step, buffer.bytes(qb));
+                    code = ask(heap, fs, exec, clock, io, records, jpath, company_step.op_text(src, tp, "workers"), step, buffer.bytes(qb), word);
                 }
                 buffer.drop(heap, req);
             }
@@ -381,7 +435,7 @@ pub fn request[&h, &o, &t, &g, &u, &b, &k, &n](heap: &!h Heap, src: &o [byte], t
     return json.finish(w);
 }
 
-fn ask[&h, &f, &x, &c, &i, &j, &w, &s, &q](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, records: int, jpath: &j [byte], workers: &w [byte], step: &s [byte], request: &q [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+fn ask[&h, &f, &x, &c, &i, &j, &w, &s, &q](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, records: int, jpath: &j [byte], workers: &w [byte], step: &s [byte], request: &q [byte], word: &static [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
     var code = company_step.exit_refused();
     if journal_io.path_ok(fs, workers) == false {
         company_cmd.refuse(io, pr_plan.rule_worker_failed());
@@ -397,7 +451,7 @@ fn ask[&h, &f, &x, &c, &i, &j, &w, &s, &q](heap: &!h Heap, fs: &f Fs(""), exec: 
             borrow wdir as &wd in {
                 let (out, ran) = worker.run(heap, exec, wd, clock, worker_name(), request, 1048576, deadline_ms());
                 borrow out as &ob in {
-                    code = settle(heap, fs, io, records, jpath, step, ran, buffer.bytes(ob));
+                    code = settle(heap, fs, io, records, jpath, step, ran, buffer.bytes(ob), word);
                 }
                 buffer.drop(heap, out);
             }
@@ -428,7 +482,7 @@ fn ended(ran: process.Ran) -> [] bool {
 }
 
 // The worker's reply: a pull request (recorded, printed), a refusal of its own, or nothing usable.
-fn settle[&h, &f, &i, &j, &s, &o](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], ran: process.Ran, out: &o [byte]) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
+fn settle[&h, &f, &i, &j, &s, &o](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], ran: process.Ran, out: &o [byte], word: &static [byte]) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
     var code = company_step.exit_refused();
     if ended(ran) == false {
         company_cmd.refuse(io, pr_plan.rule_worker_failed());
@@ -457,7 +511,7 @@ fn settle[&h, &f, &i, &j, &s, &o](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, rec
                 company_cmd.refuse(io, pr_plan.rule_worker_failed());
                 company_cmd.line(io, "reason: ", "the worker's reply names no pull request");
             } else {
-                code = recorded(heap, fs, io, records, jpath, step, number, json.string_view(out, tp, url), json.string_view(out, tp, commit), json.to_bool(tp, json.get(out, tp, 0, "found")));
+                code = recorded(heap, fs, io, records, jpath, step, number, json.string_view(out, tp, url), json.string_view(out, tp, commit), json.to_bool(tp, json.get(out, tp, 0, "found")), word);
             }
         } else {
             let rule = json.get(out, tp, 0, "rule");
@@ -495,8 +549,8 @@ pub fn records_per_open() -> [] int {
 
 // The body with the shadow verdict as its last section (docs/company.md section 37): what `autonomy.md` section 4's policy would do with this
 // pull request, written before it is opened. The board merges, whatever it says.
-fn shadow_section[&h](heap: &!h Heap, body: buffer.Buffer) -> [heap] buffer.Buffer {
-    let facts = merge_policy.shadow_facts();
+fn shadow_section[&h, &p](heap: &!h Heap, body: buffer.Buffer, proof: &p [byte], word: &static [byte]) -> [heap] buffer.Buffer {
+    let facts = merge_policy.shadow_facts(bytes.equal(word, proof_vote.holds()));
     var ends = false;
     borrow body as &bb in {
         let b = buffer.bytes(bb);
@@ -507,6 +561,9 @@ fn shadow_section[&h](heap: &!h Heap, body: buffer.Buffer) -> [heap] buffer.Buff
         out = buffer.append(heap, out, "\n");
     }
     out = buffer.append(heap, out, "\n## Shadow verdict\n\n");
+    if len(proof) > 0 {
+        out = buffer.append(heap, buffer.append(heap, out, proof), "\n");
+    }
     if merge_policy.would_merge(facts) {
         out = buffer.append(heap, out, "would merge: yes");
     } else {
@@ -521,12 +578,12 @@ fn shadow_section[&h](heap: &!h Heap, body: buffer.Buffer) -> [heap] buffer.Buff
     return buffer.append(heap, out, "\n\nForge does not merge: the board does, and its merge or close is recorded against this line.\n");
 }
 
-fn recorded[&h, &f, &i, &j, &s, &u, &c](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], number: int, url: &u [byte], commit: &c [byte], found: bool) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
-    let facts = merge_policy.shadow_facts();
+fn recorded[&h, &f, &i, &j, &s, &u, &c](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, records: int, jpath: &j [byte], step: &s [byte], number: int, url: &u [byte], commit: &c [byte], found: bool, word: &static [byte]) -> [heap, fs_read(""), fs_write(""), file_write, io_write] int {
+    let facts = merge_policy.shadow_facts(bytes.equal(word, proof_vote.holds()));
     let held = merge_policy.held_text(heap, facts);
     var ev = company_state.pr_opened_record(heap, records + 1, step, number, url, commit);
     borrow held as &hb in {
-        let verdict = company_state.pr_verdict_record(heap, records + 2, step, url, merge_policy.would_merge(facts), buffer.bytes(hb));
+        let verdict = company_state.pr_verdict_record(heap, records + 2, step, url, merge_policy.would_merge(facts), buffer.bytes(hb), word);
         borrow verdict as &vb in {
             ev = buffer.append(heap, ev, buffer.bytes(vb));
         }

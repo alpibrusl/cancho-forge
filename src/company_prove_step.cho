@@ -1,0 +1,341 @@
+edition 12;
+module forge.company_prove_step;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.company_cmd;
+import forge.company_files;
+import forge.company_graph;
+import forge.company_manifest;
+import forge.company_needs;
+import forge.company_proof_step;
+import forge.company_run_io;
+import forge.company_state;
+import forge.company_step;
+import forge.proof_prompt;
+import forge.proof_step;
+import forge.proof_vote;
+
+// A `repo.prove` step (docs/company.md section 45): the proofs a `repo.proof` step wrote before the change, run on the change. The change worker applies
+// the accepted patch to a copy and has the operator's command build its tools (kind `proof-build-change`), then run each usable proof (kind
+// `proof-change`); `proof_vote` decides from what they answered. No model is called.
+//
+// The step is ACCEPTED whatever the verdict: its artifact `acceptance.json` is what the pull request and the merge policy read, and what could not be
+// built or run is a proof that did not answer, never one that passed.
+
+// Step `k`. Refused before admission (exit 1, nothing written): `prove-step-invalid`, `proof-not-granted`, `step-dir-missing`, a need that changed.
+pub fn prove_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], k: int, seq: int, existed: bool, needs: &n [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, company_manifest.step_at(hm, k));
+    let pre = proof_step.prove_preflight(hm, op, tp, k);
+    if pre != 0 {
+        if pre == 1 {
+            company_run_io.refuse(io, proof_step.rule_prove_invalid());
+        } else {
+            company_run_io.refuse(io, proof_step.rule_not_granted());
+        }
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    let rel = company_run_io.glue(heap, "steps/", id);
+    var code = 0;
+    borrow rel as &rb in {
+        let stepdir = company_cmd.under(heap, dir, buffer.bytes(rb));
+        borrow stepdir as &sb in {
+            let evdir = company_run_io.glue(heap, buffer.bytes(sb), "/ev");
+            borrow evdir as &eb in {
+                if !company_run_io.ev_ready(heap, fs, dir, id, k >= company_manifest.own_step_count(hm), buffer.bytes(eb)) {
+                    company_run_io.refuse(io, company_run_io.rule_step_dir_missing());
+                    company_run_io.say(io, "step: ", id);
+                    code = company_step.exit_refused();
+                } else {
+                    code = company_needs.take_needs(heap, fs, io, hm, dir, id, needs, false, buffer.bytes(eb));
+                    if code == 0 {
+                        code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.admitted(heap, seq, id, buffer.bytes(rb)), !existed);
+                    }
+                    if code == 0 {
+                        let (change, proof) = proof_step.pair(hm, k);
+                        let pid = company_manifest.step_id(hm, company_manifest.step_at(hm, proof));
+                        let had = listed(heap, needs, pid);
+                        let doc = judged(heap, fs, exec, clock, io, hm, op, tp, dir, change, pid, had, buffer.bytes(sb), buffer.bytes(eb));
+                        borrow doc as &db in {
+                            code = company_proof_step.accept_with(heap, fs, io, jpath, id, company_step.Runner::Prove, buffer.bytes(eb), buffer.bytes(db), seq + 1);
+                        }
+                        buffer.drop(heap, doc);
+                    }
+                }
+            }
+            buffer.drop(heap, evdir);
+        }
+        buffer.drop(heap, stepdir);
+    }
+    buffer.drop(heap, rel);
+    return code;
+}
+
+// Is step `id` among the needs that Forge checked (`company_step.needs_text`)? One that a change passed over (docs/company.md section 41) is not.
+fn listed[&h, &n, &i](heap: &!h Heap, needs: &n [byte], id: &i [byte]) -> [heap] bool {
+    var found = false;
+    let tape = box_slice(heap, json.tape_len(needs), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(needs, tp) > 0 && json.is_array(tp, 0) {
+            var k = 0;
+            while k < json.count(tp, 0) {
+                found = found || json.string_equals(needs, tp, json.get(needs, tp, json.at(tp, 0, k), "step"), id);
+                k = k + 1;
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return found;
+}
+
+// `<dir>/steps/<id>/ev`.
+fn ev_of[&h, &d, &i](heap: &!h Heap, dir: &d [byte], id: &i [byte]) -> [heap] buffer.Buffer {
+    let b = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 64), dir), "/steps/"), id);
+    return buffer.append(heap, b, "/ev");
+}
+
+// Proof `n` of the proof step, as its list recorded it: its text, or why it is not used.
+fn proof_of[&h, &f, &v, &s, &t](heap: &!h Heap, fs: &f Fs(""), proofev: &v [byte], src: &s [byte], tp: &t [int], node: int, n: int) -> [heap, fs_read(""), dir_read, file_read] (buffer.Buffer, &static [byte]) {
+    let ending = proof_vote.rule(json.string_view(src, tp, json.get(src, tp, node, "ending")));
+    if !bytes.equal(ending, "ok") {
+        return (buffer.empty(heap, 1), ending);
+    }
+    if json.count(tp, json.get(src, tp, node, "cannot_say")) > 0 {
+        return (buffer.empty(heap, 1), "it cannot say whether every line is done");
+    }
+    var name = buffer.append(heap, buffer.push_nat(heap, buffer.append(heap, buffer.empty(heap, 16), "proof-"), n), ".json");
+    var text = buffer.empty(heap, 1);
+    var same = false;
+    borrow name as &nb in {
+        let (data, why) = company_files.read_artifact(heap, fs, proofev, buffer.bytes(nb));
+        buffer.drop(heap, text);
+        text = data;
+        if why == 0 {
+            borrow text as &tb in {
+                let sha = company_files.hex_of(heap, buffer.bytes(tb));
+                borrow sha as &hb in {
+                    same = json.string_equals(src, tp, json.get(src, tp, node, "sha256"), buffer.bytes(hb));
+                }
+                buffer.drop(heap, sha);
+            }
+        }
+    }
+    buffer.drop(heap, name);
+    if !same {
+        return (text, "proof-changed");
+    }
+    return (text, "");
+}
+
+// `acceptance.json` of a step with nothing to judge: no proof in it, and why.
+fn nothing[&h](heap: &!h Heap, why: &static [byte]) -> [heap] buffer.Buffer {
+    return document(heap, "", 0, 0, why);
+}
+
+// The whole file: the verdict of the counts, or `unsettled` with `why`, and the entries `proofs` (JSON objects with commas between).
+fn document[&h, &p](heap: &!h Heap, proofs: &p [byte], passed: int, failed: int, why: &static [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, len(proofs) + 256), "{\"schema\":\"forge-acceptance/1\",\"verdict\":\"");
+    b = buffer.append(heap, buffer.append(heap, b, proof_vote.verdict(passed, failed)), "\",\"why\":\"");
+    b = buffer.append(heap, buffer.append(heap, b, why), "\",\"passed\":");
+    b = buffer.append(heap, buffer.push_nat(heap, b, passed), ",\"failed\":");
+    b = buffer.append(heap, buffer.push_nat(heap, b, failed), ",\"proofs\":[");
+    return buffer.append(heap, buffer.append(heap, b, proofs), "]}\n");
+}
+
+// Admitted: the proofs as they were written, the change built, each usable proof run on it, the vote.
+fn judged[&h, &f, &x, &c, &i, &m, &s, &t, &d, &p, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], dir: &d [byte], change: int, pid: &p [byte], had: bool, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] buffer.Buffer {
+    if !had {
+        return nothing(heap, "the change began before its flow had proofs");
+    }
+    let proofev = ev_of(heap, dir, pid);
+    var doc = buffer.empty(heap, 1);
+    borrow proofev as &vb in {
+        let (list, why) = company_files.read_artifact(heap, fs, buffer.bytes(vb), "proofs.json");
+        borrow list as &lb in {
+            let src = buffer.bytes(lb);
+            let tape = box_slice(heap, json.tape_len(src), 0);
+            borrow mut tape as &!tw in {
+                let lp = contents(tw);
+                buffer.drop(heap, doc);
+                if why != 0 || json.parse(src, lp) <= 0 || json.count(lp, json.get(src, lp, 0, "proofs")) != proof_vote.proofs() {
+                    doc = nothing(heap, "the list of proofs could not be read");
+                } else {
+                    doc = voted(heap, fs, exec, clock, io, hm, op, tp, dir, change, buffer.bytes(vb), src, lp, stepdir, evdir);
+                }
+            }
+            unbox_slice(heap, tape);
+        }
+        buffer.drop(heap, list);
+    }
+    buffer.drop(heap, proofev);
+    return doc;
+}
+
+fn voted[&h, &f, &x, &c, &i, &m, &s, &t, &d, &v, &l, &p, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], dir: &d [byte], change: int, proofev: &v [byte], src: &l [byte], lp: &p [int], stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] buffer.Buffer {
+    let list = json.get(src, lp, 0, "proofs");
+    let cstep = company_manifest.step_at(hm, change);
+    let repo = company_manifest.step_repo(hm, cstep);
+    var usable = 0;
+    var n = 1;
+    while n <= proof_vote.proofs() {
+        let (text, why) = proof_of(heap, fs, proofev, src, lp, json.at(lp, list, n - 1), n);
+        buffer.drop(heap, text);
+        if len(why) == 0 {
+            usable = usable + 1;
+        }
+        n = n + 1;
+    }
+    // why a usable proof was not run, "" when it is to be
+    var idle = "";
+    if usable < 2 {
+        idle = "fewer than two proofs could be used";
+    } else {
+        idle = built(heap, fs, exec, clock, io, hm, op, tp, dir, company_manifest.step_id(hm, cstep), repo, stepdir, evdir);
+    }
+    var entries = buffer.empty(heap, 1024);
+    var passed = 0;
+    var failed = 0;
+    n = 1;
+    while n <= proof_vote.proofs() {
+        let node = json.at(lp, list, n - 1);
+        let (text, unfit) = proof_of(heap, fs, proofev, src, lp, node, n);
+        var lines = buffer.empty(heap, 1);
+        var why = unfit;
+        var answer = "not-used";
+        if len(why) == 0 {
+            why = idle;
+        }
+        if len(why) == 0 {
+            borrow text as &tb in {
+                let (said, rule) = company_proof_step.run(heap, fs, exec, clock, io, hm, op, tp, repo, "proof-change", buffer.bytes(tb), stepdir, evdir);
+                buffer.drop(heap, lines);
+                lines = said;
+                if bytes.equal(rule, "ok") {
+                    answer = "passes";
+                    passed = passed + 1;
+                } else if bytes.equal(rule, "proof-unavailable") || proof_vote.form_fault(rule) {
+                    why = rule;
+                } else {
+                    answer = "fails";
+                    failed = failed + 1;
+                }
+            }
+        }
+        buffer.drop(heap, text);
+        if n > 1 {
+            entries = buffer.append(heap, entries, ",");
+        }
+        borrow lines as &sb in {
+            entries = entry(heap, entries, n, answer, why, buffer.bytes(sb), src, lp, node);
+        }
+        buffer.drop(heap, lines);
+        company_run_io.say(io, "proof: ", answer);
+        n = n + 1;
+    }
+    var doc = buffer.empty(heap, 1);
+    borrow entries as &eb in {
+        buffer.drop(heap, doc);
+        doc = document(heap, buffer.bytes(eb), passed, failed, idle);
+    }
+    buffer.drop(heap, entries);
+    company_run_io.say(io, "acceptance: ", proof_vote.verdict(passed, failed));
+    return doc;
+}
+
+// The accepted patch (its bytes were checked against the journal as this step's need) applied to a copy, and the copy's tools built: "", or why not.
+fn built[&h, &f, &x, &c, &i, &m, &s, &t, &d, &n, &r, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], dir: &d [byte], change: &n [byte], repo: &r [byte], stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] &static [byte] {
+    let from = ev_of(heap, dir, change);
+    var ok = false;
+    borrow from as &fb in {
+        let (patch, why) = company_files.read_artifact(heap, fs, buffer.bytes(fb), "change.patch");
+        if why == 0 {
+            borrow patch as &pb in {
+                ok = company_proof_step.keep(heap, fs, evdir, "/change.patch", buffer.bytes(pb));
+            }
+        }
+        buffer.drop(heap, patch);
+    }
+    buffer.drop(heap, from);
+    if !ok {
+        return "the change could not be copied";
+    }
+    let (ran, code) = company_proof_step.worker(heap, fs, exec, clock, io, hm, op, tp, repo, "proof-build-change", stepdir, evdir);
+    if ran != 0 {
+        company_run_io.say(io, "proof: the tools of the change were not built: ", code);
+        return "the tools of the change were not built";
+    }
+    return "";
+}
+
+// One proof's entry: what it answered, why not when it did not, and, for one that fails, the case: the runner's lines `said` name it in the last one.
+fn entry[&h, &r, &s, &t](heap: &!h Heap, out: buffer.Buffer, n: int, answer: &static [byte], why: &static [byte], said: &r [byte], src: &s [byte], lp: &t [int], node: int) -> [heap] buffer.Buffer {
+    var w = json.begin_object(heap, json.writer(heap, 512));
+    w = json.put_int(heap, json.put_key(heap, w, "n"), n);
+    w = json.put_string(heap, json.put_key(heap, w, "answer"), answer);
+    if bytes.equal(answer, "fails") {
+        w = failed_case(heap, w, said);
+    } else {
+        w = json.put_string(heap, json.put_key(heap, w, "why"), why);
+    }
+    w = numbers(heap, json.put_key(heap, w, "a_test"), src, lp, json.get(src, lp, node, "a_test"));
+    w = numbers(heap, json.put_key(heap, w, "cannot_say"), src, lp, json.get(src, lp, node, "cannot_say"));
+    let doc = json.finish(json.end_object(heap, w));
+    var b = out;
+    borrow doc as &db in {
+        b = buffer.append(heap, b, buffer.bytes(db));
+    }
+    buffer.drop(heap, doc);
+    return b;
+}
+
+fn numbers[&h, &s, &t](heap: &!h Heap, out: json.Writer, src: &s [byte], lp: &t [int], list: int) -> [heap] json.Writer {
+    var w = json.begin_array(heap, out);
+    var k = 0;
+    while list >= 0 && k < json.count(lp, list) {
+        w = json.put_int(heap, w, json.to_int(src, lp, json.at(lp, list, k)));
+        k = k + 1;
+    }
+    return json.end_array(heap, w);
+}
+
+// The first case of the runner's lines that did not pass: its name, why, the command and its exit status.
+fn failed_case[&h, &r](heap: &!h Heap, out: json.Writer, said: &r [byte]) -> [heap] json.Writer {
+    var w = out;
+    var at = 0;
+    var found = false;
+    while at < len(said) && !found {
+        let e = proof_prompt.line_end(said, at);
+        let line = said[at..e];
+        let tape = box_slice(heap, json.tape_len(line), 0);
+        borrow mut tape as &!tw in {
+            let tp = contents(tw);
+            if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+                let ok = json.get(line, tp, 0, "passed");
+                let name = json.get(line, tp, 0, "name");
+                let why = json.get(line, tp, 0, "why");
+                let run = json.get(line, tp, 0, "run");
+                let exit = json.get(line, tp, 0, "exit");
+                if ok >= 0 && json.is_bool(tp, ok) && !json.to_bool(tp, ok) && name >= 0 && json.is_string(tp, name) && json.string_plain(tp, why) && json.is_int(tp, run) && json.fits_int(line, tp, run) && json.is_int(tp, exit) && json.fits_int(line, tp, exit) {
+                    found = true;
+                    let decoded = box_slice(heap, json.string_length(line, tp, name) + 1, byte_of(0));
+                    borrow mut decoded as &!dw in {
+                        json.string_into(line, tp, name, contents(dw));
+                    }
+                    borrow decoded as &dr in {
+                        w = json.put_string(heap, json.put_key(heap, w, "case"), contents(dr)[0..json.string_length(line, tp, name)]);
+                    }
+                    unbox_slice(heap, decoded);
+                    w = json.put_string(heap, json.put_key(heap, w, "why"), json.string_view(line, tp, why));
+                    w = json.put_int(heap, json.put_key(heap, w, "run"), json.to_int(line, tp, run));
+                    w = json.put_int(heap, json.put_key(heap, w, "exit"), json.to_int(line, tp, exit));
+                }
+            }
+        }
+        unbox_slice(heap, tape);
+        at = e + 1;
+    }
+    return w;
+}

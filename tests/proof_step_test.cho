@@ -1,0 +1,127 @@
+edition 12;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.company_manifest;
+import forge.operator_proof;
+import forge.proof_step;
+
+// Unit tests for src/proof_step.cho and src/operator_proof.cho (docs/company.md section 45): what is decided before a `repo.proof` or a
+// `repo.prove` step runs, and the operator's two grants. Run with `cancho test`.
+
+fn granted() -> [] &static [byte] {
+    return "{\"workers\":\"/w\",\"proof\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"haiku\",\"key_file\":\"/k\",\"host\":\"api.anthropic.com\",\"max_tokens\":16000,\"sheets\":\"/s\"},\"repos\":{\"diff\":{\"proof\":{\"command\":\"sh /op/proof.sh\",\"timeout_ms\":1000}}}}";
+}
+
+fn proof() -> [] &static [byte] {
+    return "{\"id\":\"p\",\"role\":\"writer\",\"task_type\":\"repo.proof\",\"needs\":[],\"input\":\"x\",\"repo\":\"diff\"}";
+}
+
+// Asks about step `at` of the manifest of steps `steps`: the preflight of its type (`prove` or not), and the prove step of step 1.
+fn asked[&h, &s](heap: &!h Heap, steps: &s [byte], op: &static [byte], at: int, prove: bool) -> [heap] (int, int) {
+    var text = buffer.append(heap, buffer.empty(heap, 512), "{\"id\":\"co\",\"mission\":\"m\",\"model\":{\"provider\":\"anthropic\",\"name\":\"haiku\"},");
+    text = buffer.append(heap, text, "\"budget\":{\"input\":1000,\"output\":500,\"cache_write\":10,\"cache_read\":20,\"max_cost\":900,\"price_table\":\"prices.json\"},");
+    text = buffer.append(heap, text, "\"human_gates\":[],\"roles\":[\"writer\",\"builder\",\"reviewer\"],\"repos\":[{\"id\":\"diff\",\"kind\":\"library\"}],\"steps\":[");
+    text = buffer.append(heap, buffer.append(heap, text, steps), "]}");
+    var code = 0 - 1;
+    var judge = 0 - 1;
+    borrow text as &tb in {
+        match company_manifest.parse(heap, buffer.bytes(tb)) {
+            company_manifest.ManifestResult::Held(m) => {
+                borrow m as &mr in {
+                    let tape = box_slice(heap, json.tape_len(op), 0);
+                    borrow mut tape as &!tw in {
+                        let tp = contents(tw);
+                        if json.parse(op, tp) > 0 {
+                            if prove {
+                                code = proof_step.prove_preflight(mr, op, tp, at);
+                            } else {
+                                code = proof_step.proof_preflight(mr, op, tp, at);
+                            }
+                        }
+                    }
+                    unbox_slice(heap, tape);
+                    judge = proof_step.prove_of(mr, 1);
+                }
+                company_manifest.drop(heap, m);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, text);
+    return (code, judge);
+}
+
+// `repo.proof` p, `repo.change` c with the needs `cneeds`, and `repo.prove` v with the needs `vneeds`.
+fn flow[&h](heap: &!h Heap, cneeds: &static [byte], vneeds: &static [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 512), proof()), ",{\"id\":\"c\",\"role\":\"builder\",\"task_type\":\"repo.change\",\"needs\":[");
+    b = buffer.append(heap, buffer.append(heap, b, cneeds), "],\"input\":\"x\",\"check\":\"a.sh\",\"repo\":\"diff\"},{\"id\":\"v\",\"role\":\"reviewer\",\"task_type\":\"repo.prove\",\"needs\":[");
+    return buffer.append(heap, buffer.append(heap, b, vneeds), "],\"input\":\"x\"},{\"id\":\"q\",\"role\":\"writer\",\"task_type\":\"repo.request\",\"needs\":[\"p\"],\"input\":\"x\",\"repo\":\"diff\"}");
+}
+
+fn both_are[&h](heap: &!h Heap, cneeds: &static [byte], vneeds: &static [byte], op: &static [byte], proof_want: int, prove_want: int, judge_want: int) -> [heap] bool {
+    let steps = flow(heap, cneeds, vneeds);
+    var same = false;
+    borrow steps as &sb in {
+        let (a, j) = asked(heap, buffer.bytes(sb), op, 0, false);
+        let (b, i) = asked(heap, buffer.bytes(sb), op, 2, true);
+        same = a == proof_want && b == prove_want && j == judge_want;
+    }
+    buffer.drop(heap, steps);
+    return same;
+}
+
+fn test_the_change_waits_for_the_proofs_or_the_steps_do_not_run[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(both_are(heap, "\"p\"", "\"c\",\"p\"", granted(), 0, 0, 2));
+    test.assert(both_are(heap, "\"p\"", "\"p\",\"c\"", granted(), 0, 0, 2));
+    // through the step that writes the request
+    test.assert(both_are(heap, "\"q\"", "\"c\",\"p\"", granted(), 0, 0, 2));
+    // a change that did not wait for them, a prove step without one of the two, or with more
+    test.assert(both_are(heap, "", "\"c\",\"p\"", granted(), 1, 1, 0 - 1));
+    test.assert(both_are(heap, "\"p\"", "\"c\"", granted(), 1, 1, 0 - 1));
+    test.assert(both_are(heap, "\"p\"", "\"p\"", granted(), 1, 1, 0 - 1));
+    test.assert(both_are(heap, "\"p\"", "\"c\",\"q\"", granted(), 1, 1, 0 - 1));
+    test.assert(both_are(heap, "\"p\"", "\"c\",\"p\",\"q\"", granted(), 1, 1, 0 - 1));
+    let (alone, none) = asked(heap, proof(), granted(), 0, false);
+    test.assert(alone == 1 && none < 0);
+    return 0;
+}
+
+fn test_both_grants_are_asked_for[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(both_are(heap, "\"p\"", "\"c\",\"p\"", "{\"workers\":\"/w\"}", 2, 2, 2));
+    test.assert(both_are(heap, "\"p\"", "\"c\",\"p\"", "{\"workers\":\"/w\",\"repos\":{\"diff\":{\"proof\":{\"command\":\"sh a\",\"timeout_ms\":1000}}}}", 2, 0, 2));
+    test.assert(both_are(heap, "\"p\"", "\"c\",\"p\"", "{\"workers\":\"/w\",\"proof\":{\"worker\":\"repo_request\",\"provider\":\"anthropic\",\"model\":\"haiku\",\"key_file\":\"/k\",\"host\":\"h\",\"max_tokens\":1,\"sheets\":\"/s\"},\"repos\":{\"diff\":{}}}", 2, 2, 2));
+    test.assert(bytes.equal(proof_step.rule_proof_invalid(), "proof-step-invalid"));
+    test.assert(bytes.equal(proof_step.rule_prove_invalid(), "prove-step-invalid"));
+    test.assert(bytes.equal(proof_step.rule_not_granted(), "proof-not-granted"));
+    return 0;
+}
+
+fn reason_of[&h](heap: &!h Heap, text: &static [byte]) -> [heap] &static [byte] {
+    var why = "not JSON";
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 {
+            why = operator_proof.reason(text, tp);
+        }
+    }
+    unbox_slice(heap, tape);
+    return why;
+}
+
+fn test_the_proof_grant_is_seven_keys_each_in_its_range[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(len(reason_of(heap, "{\"workers\":\"/w\"}")), 0);
+    test.assert_eq(len(reason_of(heap, granted())), 0);
+    test.assert(bytes.find(reason_of(heap, "{\"proof\":[]}"), "proof: not an object of exactly") == 0);
+    test.assert(bytes.find(reason_of(heap, "{\"proof\":{\"worker\":\"w\",\"provider\":\"a\",\"model\":\"m\",\"key_file\":\"/k\",\"host\":\"h\",\"max_tokens\":1}}"), "proof: not an object of exactly") == 0);
+    test.assert(bytes.find(reason_of(heap, "{\"proof\":{\"worker\":\"w\",\"provider\":\"a\",\"model\":\"b m\",\"key_file\":\"/k\",\"host\":\"h\",\"max_tokens\":1,\"sheets\":\"/s\"}}"), "proof: worker, provider and model") == 0);
+    test.assert(bytes.find(reason_of(heap, "{\"proof\":{\"worker\":\"w\",\"provider\":\"a\",\"model\":\"m\",\"key_file\":\"k\",\"host\":\"h\",\"max_tokens\":1,\"sheets\":\"/s\"}}"), "proof: key_file and sheets") == 0);
+    test.assert(bytes.find(reason_of(heap, "{\"proof\":{\"worker\":\"w\",\"provider\":\"a\",\"model\":\"m\",\"key_file\":\"/k\",\"host\":\"a/b\",\"max_tokens\":1,\"sheets\":\"/s\"}}"), "proof.host") == 0);
+    test.assert(bytes.find(reason_of(heap, "{\"proof\":{\"worker\":\"w\",\"provider\":\"a\",\"model\":\"m\",\"key_file\":\"/k\",\"host\":\"h\",\"max_tokens\":32001,\"sheets\":\"/s\"}}"), "proof.max_tokens") == 0);
+    return 0;
+}

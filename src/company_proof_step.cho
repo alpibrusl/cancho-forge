@@ -1,0 +1,509 @@
+edition 12;
+module forge.company_proof_step;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.option;
+import forge.company_budget;
+import forge.company_cmd;
+import forge.company_files;
+import forge.company_manifest;
+import forge.company_needs;
+import forge.company_provision;
+import forge.company_run_io;
+import forge.company_state;
+import forge.company_step;
+import forge.journal_io;
+import forge.proof_prompt;
+import forge.proof_step;
+import forge.proof_text;
+import forge.proof_vote;
+import forge.repo_call;
+import forge.repo_row;
+import forge.repo_task;
+import forge.request_step;
+import forge.review_call;
+
+// A `repo.proof` step (docs/company.md section 45): three acceptance proofs of a change's issue, written before the change is. The change worker
+// copies the repository and has the operator's command build its tools (kind `proof-build`); each proof is then asked of a model in its own context
+// (the request writer's worker: the network and no programs), held to its form here, and run on the base by the same command (kind `proof-base`). A
+// fault of the form and a fault found on the base are each given back once.
+//
+// The step is ACCEPTED whatever became of the proofs: its artifact `proofs.json` says how each ended, and a change without proofs is a person's to
+// merge, as every change is today. What the calls spent is recorded, each after its call. The proofs stay in this step's directory, `proof-<n>.json`.
+
+fn call_timeout_ms() -> [] int {
+    return 300000;
+}
+
+fn field[&s, &t](op: &s [byte], tp: &t [int], name: &static [byte]) -> [] &s [byte] {
+    return json.string_view(op, tp, json.get(op, tp, json.get(op, tp, 0, "proof"), name));
+}
+
+// Write `data` to `<dir><name>`; true when written.
+pub fn keep[&h, &f, &e, &n, &d](heap: &!h Heap, fs: &f Fs(""), dir: &e [byte], name: &n [byte], data: &d [byte]) -> [heap, fs_write(""), file_write] bool {
+    let path = company_run_io.glue(heap, dir, name);
+    var ok = false;
+    borrow path as &pb in {
+        ok = company_run_io.write_file(fs, buffer.bytes(pb), data) == 0;
+    }
+    buffer.drop(heap, path);
+    return ok;
+}
+
+// `/<a>-<n><suffix>`, a name of this step's directory.
+fn named[&h](heap: &!h Heap, a: &static [byte], n: int, suffix: &static [byte]) -> [heap] buffer.Buffer {
+    let b = buffer.push_nat(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 32), "/"), a), "-"), n);
+    return buffer.append(heap, b, suffix);
+}
+
+// The change worker with one of the acceptance proof's kinds, the row's `proof` command in the place of its `suite`. 0 when it answered, and the
+// worker's code when it did not. What the command printed is then `<ev>/build.log`.
+pub fn worker[&h, &f, &x, &c, &i, &m, &s, &t, &w, &e, &r](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], repo: &r [byte], kind: &static [byte], stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] (int, &static [byte]) {
+    let row = repo_row.row_of(op, tp, repo);
+    let proof = json.get(op, tp, row, "proof");
+    // the worker ends what it runs at four fifths of its own time (`repo_task.runner_deadline_ms`), which the copy is also made in
+    var most = json.to_int(op, tp, json.get(op, tp, proof, "timeout_ms")) / 4 * 5 + 120000;
+    if most > repo_task.max_timeout_ms() {
+        most = repo_task.max_timeout_ms();
+    }
+    return repo_call.run_step(heap, fs, exec, clock, io, most, stepdir, company_step.op_text(op, tp, "workers"), repo, kind, company_manifest.provider_of(hm), company_manifest.model_of(hm), repo_row.field_text(op, tp, row, "compiler_rev"), op, tp, json.get(op, tp, row, "pins"), 0 - 1, 0 - 1, json.get(op, tp, row, "copy_untracked"), proof, 1, 0, repo_row.field_text(op, tp, row, "checkout"), company_step.op_text(op, tp, "tools"), company_step.op_text(op, tp, "checker"), company_step.op_text(op, tp, "agent"), evdir, repo_row.vcs_kind(op, tp, row));
+}
+
+// The issue as the proof's writer is shown it, from a derived step's input: its title, a blank line, its body.
+pub fn issue_text[&h, &t](heap: &!h Heap, input: &t [byte]) -> [heap] buffer.Buffer {
+    let issue = request_step.issue_of(input);
+    var out = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(input) + 4), request_step.title(input, issue)), "\n\n");
+    out = buffer.append(heap, out, proof_prompt.trimmed(request_step.body(input, issue)));
+    return buffer.append(heap, out, "\n");
+}
+
+// Step `k`. Refused before admission (exit 1, nothing written): `proof-step-invalid`, `proof-not-granted`, `price-table-missing`, `step-dir-missing`.
+pub fn proof_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &q, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], prices_text: &q [byte], k: int, seq: int, existed: bool, before: company_budget.Usage, before_cost: int, needs: &n [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
+    let step = company_manifest.step_at(hm, k);
+    let id = company_manifest.step_id(hm, step);
+    let pre = proof_step.proof_preflight(hm, op, tp, k);
+    if pre != 0 {
+        if pre == 1 {
+            company_run_io.refuse(io, proof_step.rule_proof_invalid());
+        } else {
+            company_run_io.refuse(io, proof_step.rule_not_granted());
+        }
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    var prices = company_budget.Prices { input: 0, output: 0, cache_write: 0, cache_read: 0, prompt_limit: 0, has_over: false, over_input: 0, over_output: 0, over_cache_write: 0, over_cache_read: 0 };
+    var priced = false;
+    match company_budget.parse_prices_for(heap, prices_text, field(op, tp, "provider"), field(op, tp, "model")) {
+        option.Option::None => {
+            priced = false;
+        }
+        option.Option::Some(p) => {
+            prices = p;
+            priced = true;
+        }
+    }
+    if !priced {
+        company_run_io.refuse(io, company_manifest.rule_name(company_manifest.Refusal::PriceTableMissing));
+        company_run_io.say(io, "step: ", id);
+        return company_step.exit_refused();
+    }
+    let rel = company_run_io.glue(heap, "steps/", id);
+    var code = 0;
+    borrow rel as &rb in {
+        let stepdir = company_cmd.under(heap, dir, buffer.bytes(rb));
+        borrow stepdir as &sb in {
+            let evdir = company_run_io.glue(heap, buffer.bytes(sb), "/ev");
+            borrow evdir as &eb in {
+                if !company_run_io.ev_ready(heap, fs, dir, id, k >= company_manifest.own_step_count(hm), buffer.bytes(eb)) || !company_provision.make_sub(fs, buffer.bytes(eb), "call") {
+                    company_run_io.refuse(io, company_run_io.rule_step_dir_missing());
+                    company_run_io.say(io, "step: ", id);
+                    code = company_step.exit_refused();
+                } else {
+                    code = company_needs.take_needs(heap, fs, io, hm, dir, id, needs, false, buffer.bytes(eb));
+                    if code == 0 {
+                        code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.admitted(heap, seq, id, buffer.bytes(rb)), !existed);
+                    }
+                    if code == 0 {
+                        code = write_all(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, step, seq + 1, before, before_cost, buffer.bytes(sb), buffer.bytes(eb));
+                    }
+                }
+            }
+            buffer.drop(heap, evdir);
+        }
+        buffer.drop(heap, stepdir);
+    }
+    buffer.drop(heap, rel);
+    return code;
+}
+
+// What the step has spent, as the journal holds it, and the next record's number. `stop` is the exit status that ends the step, 0 to go on.
+struct Spent {
+    seq: int,
+    usage: company_budget.Usage,
+    cost: int,
+    stop: int,
+}
+
+// Admitted: the issue, the tools of the base, the first prompt, three proofs, the list of them.
+fn write_all[&h, &f, &x, &c, &i, &m, &j, &s, &t, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, step: company_manifest.Step, seq: int, before: company_budget.Usage, before_cost: int, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
+    let id = company_manifest.step_id(hm, step);
+    let repo = company_manifest.step_repo(hm, step);
+    var issue = buffer.empty(heap, 1);
+    var ready = company_run_io.write_decoded(heap, fs, hm, step, evdir, "/input.txt") == 0;
+    if ready {
+        let (input, why) = company_files.read_artifact(heap, fs, evdir, "input.txt");
+        borrow input as &ib in {
+            buffer.drop(heap, issue);
+            issue = issue_text(heap, buffer.bytes(ib));
+        }
+        buffer.drop(heap, input);
+        ready = why == 0;
+    }
+    if !ready {
+        buffer.drop(heap, issue);
+        company_run_io.say(io, "error: cannot write the issue of step ", id);
+        return company_step.exit_io();
+    }
+    var spent = Spent { seq: seq, usage: before, cost: before_cost, stop: 0 };
+    var w = json.begin_object(heap, json.writer(heap, 512));
+    w = json.put_string(heap, json.put_key(heap, w, "schema"), "forge-proofs/1");
+    w = json.begin_array(heap, json.put_key(heap, w, "proofs"));
+    let (built, worker_code) = worker(heap, fs, exec, clock, io, hm, op, tp, repo, "proof-build", stepdir, evdir);
+    var prompt = buffer.empty(heap, 1);
+    var none = "";
+    if built != 0 {
+        none = "proof-unavailable";
+        company_run_io.say(io, "proof: the tools of the base were not built: ", worker_code);
+    } else {
+        let texts = company_run_io.glue(heap, evdir, "/prover/texts");
+        borrow texts as &xb in {
+            borrow issue as &ib in {
+                let (p, why) = proof_text.first(heap, fs, field(op, tp, "sheets"), buffer.bytes(ib), buffer.bytes(xb));
+                buffer.drop(heap, prompt);
+                prompt = p;
+                if len(why) > 0 {
+                    none = "proof-unavailable";
+                    company_run_io.say(io, "proof: no prompt: ", why);
+                }
+            }
+        }
+        buffer.drop(heap, texts);
+    }
+    var n = 1;
+    while n <= proof_vote.proofs() && spent.stop == 0 {
+        if len(none) > 0 {
+            w = entry(heap, w, n, none, 0, "");
+        } else {
+            borrow issue as &ib in {
+                borrow prompt as &pb in {
+                    let (after, ending, tries, text) = write_one(heap, fs, exec, clock, io, hm, jpath, op, tp, prices, id, repo, n, buffer.bytes(ib), buffer.bytes(pb), spent, stepdir, evdir);
+                    spent = after;
+                    borrow text as &tb in {
+                        w = entry(heap, w, n, ending, tries, buffer.bytes(tb));
+                    }
+                    buffer.drop(heap, text);
+                    company_run_io.say(io, "proof: ", ending);
+                }
+            }
+        }
+        n = n + 1;
+    }
+    buffer.drop(heap, prompt);
+    buffer.drop(heap, issue);
+    let doc = buffer.append(heap, json.finish(json.end_object(heap, json.end_array(heap, w))), "\n");
+    if spent.stop != 0 {
+        buffer.drop(heap, doc);
+        return spent.stop;
+    }
+    var code = 0;
+    borrow doc as &db in {
+        code = accept_with(heap, fs, io, jpath, id, company_step.Runner::Proof, evdir, buffer.bytes(db), spent.seq);
+    }
+    buffer.drop(heap, doc);
+    return code;
+}
+
+// Write the artifact of a step of `runner`, hash it and accept the step with it. -1 when it is accepted, as every runner of the company says it.
+pub fn accept_with[&h, &f, &i, &j, &n, &e, &d](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, jpath: &j [byte], id: &n [byte], runner: company_step.Runner, evdir: &e [byte], doc: &d [byte], seq: int) -> [heap, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let shown = company_step.artifact_rel(heap, id, runner);
+    var code = 0;
+    borrow shown as &wb in {
+        let at = proof_text.last_component(buffer.bytes(wb));
+        let name = buffer.bytes(wb)[at..buffer.size(wb)];
+        if !keep(heap, fs, evdir, buffer.bytes(wb)[at - 1..buffer.size(wb)], doc) {
+            company_run_io.say(io, "error: cannot write the artifact of step ", id);
+            code = company_step.exit_io();
+        } else {
+            let (sha, why) = company_run_io.hash_artifact(heap, fs, evdir, name);
+            if why != 0 {
+                code = company_run_io.refuse_artifact(heap, fs, io, jpath, id, buffer.bytes(wb), why, seq);
+            } else {
+                borrow sha as &hb in {
+                    code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.accepted(heap, seq, id, buffer.bytes(wb), buffer.bytes(hb)), false);
+                }
+                if code == 0 {
+                    company_run_io.say(io, "accepted: ", id);
+                    code = 0 - 1;
+                }
+            }
+            buffer.drop(heap, sha);
+        }
+    }
+    buffer.drop(heap, shown);
+    return code;
+}
+
+// One proof of the list: how it ended, its tries, and, when it was accepted (`text`, its file), its digest and the lines it leaves to a test or cannot say.
+fn entry[&h, &t](heap: &!h Heap, out: json.Writer, n: int, ending: &static [byte], tries: int, text: &t [byte]) -> [heap] json.Writer {
+    var w = json.begin_object(heap, out);
+    w = json.put_int(heap, json.put_key(heap, w, "n"), n);
+    w = json.put_string(heap, json.put_key(heap, w, "ending"), ending);
+    w = json.put_int(heap, json.put_key(heap, w, "tries"), tries);
+    if len(text) > 0 {
+        let sha = company_files.hex_of(heap, text);
+        borrow sha as &sb in {
+            w = json.put_string(heap, json.put_key(heap, w, "sha256"), buffer.bytes(sb));
+        }
+        buffer.drop(heap, sha);
+        w = lines(heap, json.put_key(heap, w, "a_test"), text, "a-test");
+        w = lines(heap, json.put_key(heap, w, "cannot_say"), text, "cannot-say");
+    }
+    return json.end_object(heap, w);
+}
+
+// The numbers of the lines that the proof `text` lists as not covered for the reason `why`.
+fn lines[&h, &t](heap: &!h Heap, out: json.Writer, text: &t [byte], why: &static [byte]) -> [heap] json.Writer {
+    var w = json.begin_array(heap, out);
+    let tape = box_slice(heap, json.tape_len(text), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(text, tp) > 0 {
+            let open = json.get(text, tp, 0, "not_covered");
+            var k = 0;
+            while open >= 0 && k < json.count(tp, open) {
+                let it = json.at(tp, open, k);
+                if bytes.equal(json.string_view(text, tp, json.get(text, tp, it, "why")), why) {
+                    w = json.put_int(heap, w, json.to_int(text, tp, json.get(text, tp, it, "line")));
+                }
+                k = k + 1;
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return json.end_array(heap, w);
+}
+
+// Proof `n`: asked for, judged, given back once for its form and once for what the base says of it. How it ended, its tries, and its text when accepted.
+fn write_one[&h, &f, &x, &c, &i, &m, &j, &s, &t, &n, &r, &u, &p, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, id: &n [byte], repo: &r [byte], n: int, issue: &u [byte], first: &p [byte], start: Spent, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] (Spent, &static [byte], int, buffer.Buffer) {
+    var spent = start;
+    var ending = "";
+    var tries = 0;
+    var form = false;
+    var base = false;
+    var proof = buffer.empty(heap, 1);
+    var prompt = buffer.append(heap, buffer.empty(heap, len(first) + 1), first);
+    while len(ending) == 0 && spent.stop == 0 {
+        tries = tries + 1;
+        var reply = buffer.empty(heap, 1);
+        var answered = false;
+        borrow prompt as &pb in {
+            let (s, r, ok) = ask(heap, fs, exec, clock, io, jpath, op, tp, prices, id, buffer.bytes(pb), spent, stepdir, evdir);
+            spent = s;
+            buffer.drop(heap, reply);
+            reply = r;
+            answered = ok;
+        }
+        if !answered {
+            ending = "proof-request-failed";
+        } else {
+            borrow reply as &rb in {
+                let (verdict, text, rule) = judge(heap, fs, exec, clock, io, hm, op, tp, repo, buffer.bytes(rb), issue, stepdir, evdir);
+                borrow verdict as &vb in {
+                    history(heap, fs, evdir, n, tries, buffer.bytes(rb), buffer.bytes(vb));
+                    if bytes.equal(rule, "ok") {
+                        ending = "ok";
+                        buffer.drop(heap, proof);
+                        proof = text;
+                    } else {
+                        buffer.drop(heap, text);
+                        let back = proof_vote.form_fault(rule) && !form || proof_vote.base_fault(rule) && !base;
+                        form = form || proof_vote.form_fault(rule);
+                        base = base || proof_vote.base_fault(rule);
+                        ending = rule;
+                        if back {
+                            let work = company_run_io.glue(heap, evdir, "/prover/out");
+                            borrow work as &wb in {
+                                let (next, ok) = proof_text.again(heap, fs, field(op, tp, "sheets"), first, buffer.bytes(rb), buffer.bytes(vb), buffer.bytes(wb));
+                                buffer.drop(heap, prompt);
+                                prompt = next;
+                                if ok {
+                                    ending = "";
+                                }
+                            }
+                            buffer.drop(heap, work);
+                        }
+                    }
+                }
+                buffer.drop(heap, verdict);
+            }
+        }
+        buffer.drop(heap, reply);
+    }
+    buffer.drop(heap, prompt);
+    if bytes.equal(ending, "ok") && spent.stop == 0 {
+        let name = named(heap, "proof", n, ".json");
+        borrow name as &nb in {
+            borrow proof as &fb in {
+                if !keep(heap, fs, evdir, buffer.bytes(nb), buffer.bytes(fb)) {
+                    company_run_io.say(io, "error: cannot write a proof of step ", id);
+                    spent = Spent { seq: spent.seq, usage: spent.usage, cost: spent.cost, stop: company_step.exit_io() };
+                }
+            }
+        }
+        buffer.drop(heap, name);
+    }
+    return (spent, ending, tries, proof);
+}
+
+// What was answered and what was said of it, kept for a person to read (`reply-<n>.<try>.txt`, `verdict-<n>.<try>.txt`); nothing reads them again.
+fn history[&h, &f, &e, &r, &v](heap: &!h Heap, fs: &f Fs(""), evdir: &e [byte], n: int, try: int, reply: &r [byte], verdict: &v [byte]) -> [heap, fs_write(""), file_write] int {
+    let a = buffer.append(heap, buffer.push_nat(heap, named(heap, "reply", n, "."), try), ".txt");
+    let b = buffer.append(heap, buffer.push_nat(heap, named(heap, "verdict", n, "."), try), ".txt");
+    borrow a as &ab in {
+        keep(heap, fs, evdir, buffer.bytes(ab), reply);
+    }
+    borrow b as &bb in {
+        keep(heap, fs, evdir, buffer.bytes(bb), verdict);
+    }
+    buffer.drop(heap, a);
+    buffer.drop(heap, b);
+    return 0;
+}
+
+// The proof in a reply: its form, then, when that holds, the base. What was said of it, its text and the rule (`ok`, or what refused it).
+fn judge[&h, &f, &x, &c, &i, &m, &s, &t, &r, &y, &u, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], repo: &r [byte], reply: &y [byte], issue: &u [byte], stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] (buffer.Buffer, buffer.Buffer, &static [byte]) {
+    let (text, formed) = proof_text.cases(heap, reply, issue);
+    var rule = "";
+    if !formed {
+        borrow text as &tb in {
+            rule = proof_vote.said(heap, proof_text.last_line(buffer.bytes(tb)));
+        }
+        return (text, buffer.empty(heap, 1), rule);
+    }
+    var said = buffer.empty(heap, 1);
+    borrow text as &tb in {
+        let (answer, r) = run(heap, fs, exec, clock, io, hm, op, tp, repo, "proof-base", buffer.bytes(tb), stepdir, evdir);
+        buffer.drop(heap, said);
+        said = answer;
+        rule = r;
+    }
+    return (said, text, rule);
+}
+
+// One proof run by the operator's command, on the base or on the change: the runner's lines and the rule it ended with, `proof-unavailable` when it could
+// not say.
+pub fn run[&h, &f, &x, &c, &i, &m, &s, &t, &r, &p, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], repo: &r [byte], kind: &static [byte], proof: &p [byte], stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write, err_write] (buffer.Buffer, &static [byte]) {
+    if !keep(heap, fs, evdir, "/prover/proof.json", proof) {
+        return (buffer.empty(heap, 1), "proof-unavailable");
+    }
+    let (ran, code) = worker(heap, fs, exec, clock, io, hm, op, tp, repo, kind, stepdir, evdir);
+    if ran != 0 {
+        return (buffer.empty(heap, 1), "proof-unavailable");
+    }
+    let (log, why) = company_files.read_artifact(heap, fs, evdir, "build.log");
+    var rule = "";
+    if why == 0 {
+        borrow log as &lb in {
+            rule = proof_vote.said(heap, proof_text.last_line(buffer.bytes(lb)));
+        }
+    }
+    if len(rule) == 0 {
+        rule = "proof-unavailable";
+    }
+    return (log, rule);
+}
+
+// Remove what an earlier call left in `dir`, so that a worker that leaves nothing is not read as one that answered.
+fn clear[&f, &d](fs: &f Fs(""), dir: &d [byte]) -> [fs_read(""), dir_write] int {
+    if !journal_io.path_ok(fs, dir) {
+        return 0;
+    }
+    match open_dir(fs, dir) {
+        DirOpened::Failed(e) => {
+            return 0;
+        }
+        DirOpened::Ok(opened) => {
+            var held = opened;
+            var gone = 0;
+            borrow held as &d in {
+                gone = remove(d, "reply.txt") + remove(d, "usage.jsonl") + remove(d, "report.json");
+            }
+            dir_close(held);
+            return gone;
+        }
+    }
+}
+
+fn remove[&d](d: &d Dir, name: &static [byte]) -> [dir_write] int {
+    match dir_remove(d, name) {
+        Done::Ok(n) => {
+            return 1;
+        }
+        Done::Failed(e) => {
+            return 0;
+        }
+    }
+}
+
+// One call of the model in `<ev>/call`: the prompt, the worker, what it spent added to `<ev>/usage.jsonl` and recorded, the reply. The usage file is added to
+// and never begun again, a start of the step that was killed included, so that it less what the journal holds is always this call's.
+fn ask[&h, &f, &x, &c, &i, &j, &s, &t, &n, &p, &w, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, jpath: &j [byte], op: &s [byte], tp: &t [int], prices: company_budget.Prices, id: &n [byte], prompt: &p [byte], start: Spent, stepdir: &w [byte], evdir: &e [byte]) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write] (Spent, buffer.Buffer, bool) {
+    var spent = start;
+    var reply = buffer.empty(heap, 1);
+    var ok = false;
+    let call = company_run_io.glue(heap, evdir, "/call");
+    borrow call as &cb in {
+        let dir = buffer.bytes(cb);
+        clear(fs, dir);
+        if keep(heap, fs, dir, "/prompt.txt", prompt) {
+            let (ran, code) = review_call.run_step(heap, fs, exec, clock, call_timeout_ms(), stepdir, company_step.op_text(op, tp, "workers"), field(op, tp, "worker"), dir, field(op, tp, "key_file"), field(op, tp, "host"), field(op, tp, "model"), json.to_int(op, tp, json.get(op, tp, json.get(op, tp, 0, "proof"), "max_tokens")), 0, true);
+            let (one, uwhy) = company_files.read_artifact(heap, fs, dir, "usage.jsonl");
+            let (all, awhy) = company_files.read_artifact(heap, fs, evdir, "usage.jsonl");
+            var sum = buffer.empty(heap, 256);
+            borrow all as &ab in {
+                sum = buffer.append(heap, sum, buffer.bytes(ab));
+            }
+            borrow one as &ob in {
+                sum = buffer.append(heap, sum, buffer.bytes(ob));
+            }
+            buffer.drop(heap, one);
+            buffer.drop(heap, all);
+            borrow sum as &ub in {
+                if awhy <= 1 && uwhy <= 1 && keep(heap, fs, evdir, "/usage.jsonl", buffer.bytes(ub)) {
+                    let (stop, next) = company_run_io.record_spend(heap, fs, io, jpath, id, evdir, prices, spent.usage, spent.cost, spent.seq);
+                    let usage = company_budget.parse_usage_for(buffer.bytes(ub), prices);
+                    spent = Spent { seq: next, usage: usage, cost: company_budget.cost_micro(usage, prices), stop: stop };
+                } else {
+                    company_run_io.say(io, "error: cannot write the usage of step ", id);
+                    spent = Spent { seq: spent.seq, usage: spent.usage, cost: spent.cost, stop: company_step.exit_io() };
+                }
+            }
+            buffer.drop(heap, sum);
+            if ran == 0 {
+                let (text, why) = company_files.read_artifact(heap, fs, dir, "reply.txt");
+                buffer.drop(heap, reply);
+                reply = text;
+                ok = why == 0;
+            } else if len(code) > 0 {
+                company_run_io.say(io, "proof: the model did not answer: ", code);
+            }
+        } else {
+            company_run_io.say(io, "error: cannot write the prompt of step ", id);
+            spent = Spent { seq: spent.seq, usage: spent.usage, cost: spent.cost, stop: company_step.exit_io() };
+        }
+    }
+    buffer.drop(heap, call);
+    return (spent, reply, ok);
+}

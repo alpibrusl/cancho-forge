@@ -1,0 +1,46 @@
+edition 12;
+module forge.operator_proof;
+
+import std.json;
+import forge.operator_request;
+import forge.operator_review;
+
+// The operator file's `proof` (docs/company.md section 45): what the operator allows a `repo.proof` step to ask a model, and where its two
+// sheets are. The shape of `request` (src/operator_request.cho), for the same worker. Pure: it reads a parsed operator file and opens nothing.
+//
+//   "proof": { "worker", "provider", "model", "key_file", "host", "max_tokens", "sheets" }
+//
+// What runs the proofs is the repository's, its row's `proof` (`repo_row.proof_ok`).
+
+// Why the `proof` of the operator file is refused, or "" when there is none or it is of the shape.
+pub fn reason[&s, &t](src: &s [byte], tp: &t [int]) -> [] &static [byte] {
+    let node = json.get(src, tp, 0, "proof");
+    if node < 0 {
+        return "";
+    }
+    if !json.is_object(tp, node) || !operator_review.keys_of(src, tp, node, " worker provider model key_file host max_tokens sheets ", 7) {
+        return "proof: not an object of exactly worker, provider, model, key_file, host, max_tokens and sheets";
+    }
+    if !operator_review.token_ok(src, tp, json.get(src, tp, node, "worker"), 64) || !operator_review.token_ok(src, tp, json.get(src, tp, node, "provider"), 32) || !operator_review.token_ok(src, tp, json.get(src, tp, node, "model"), 64) {
+        return "proof: worker, provider and model are names of A-Za-z0-9._- (at most 64, 32 and 64 bytes)";
+    }
+    if !operator_review.path_ok(src, tp, json.get(src, tp, node, "key_file")) || !operator_review.path_ok(src, tp, json.get(src, tp, node, "sheets")) {
+        return "proof: key_file and sheets are absolute paths";
+    }
+    if !operator_review.host_ok(src, tp, json.get(src, tp, node, "host")) {
+        return "proof.host: not a host name of letters, digits, dots and dashes";
+    }
+    if !operator_review.number_ok(src, tp, json.get(src, tp, node, "max_tokens"), operator_request.max_tokens_limit()) {
+        return "proof.max_tokens: not a whole number from 1 to 32000";
+    }
+    return "";
+}
+
+pub fn ok[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return len(reason(src, tp)) == 0;
+}
+
+// Is there a `proof` of the shape?
+pub fn granted[&s, &t](src: &s [byte], tp: &t [int]) -> [] bool {
+    return json.get(src, tp, 0, "proof") >= 0 && ok(src, tp);
+}

@@ -75,6 +75,7 @@ the pull request's head commit:
 | `authority-ceiling` | `cancho authority` of every program, compared to the checked-in ceiling; a widening needs the ceiling file changed **in the same pull request**, and that file is protected (below), so a widening is never mergeable by policy | reviewer step; **today the reviewer is qa under another name** (`company.md` section 11); this is the first thing to build |
 | `audit` | the held-out audit for the package the change touches, at or above the score recorded for its base commit | analyst step over an oracle the builders never saw (section 6) |
 | `review` | a verdict from a reviewer that did not build the change and did not see the builder's context | a separate model step, own context, given the diff and the brief only |
+| `acceptance` | the issue's acceptance proofs, written before the change by a step that never saw it, pass the change: two of three (`acceptance-proof.md`) | the `repo.proof` and `repo.prove` steps (`company.md` section 45), built 2026-12-15, in shadow |
 | `selfhost` | for the compiler only: the compiler rebuilds and the pinned dependents' gates stay green | qa steps of the repositories that `need` it |
 
 And these must also hold, whatever `require` says:
