@@ -1271,7 +1271,7 @@ pub fn replay[&h, &t, &m](heap: &!h Heap, journal_text: &t [byte], m: &m company
     borrow mut accepted as &!aw in {
         borrow mut passed as &!pw in {
             borrow admitted as &am in {
-                pass_over(m, contents(aw), contents(pw), am);
+                pass_over(heap, m, contents(aw), contents(pw), am);
                 borrow changes as &cb in {
                     borrow mut held as &!hw in {
                         pass_abandoned(m, contents(aw), contents(pw), contents(hw), cb);
@@ -1285,39 +1285,56 @@ pub fn replay[&h, &t, &m](heap: &!h Heap, journal_text: &t [byte], m: &m company
     return CompanyState { accepted: accepted, spend: spend, held: held, scores: scores, reviews: reviews, arts: arts, art_at: art_at, gates: gates, admitted: admitted, changes: changes, chginfo: chginfo, passed: passed, report: report };
 }
 
-// Passed over (docs/company.md section 41): a derived step that was never admitted while a derived step that needs it was. The flow gained
-// the step after its change had started (the change was derived from the flow as it was), so the step was not part of what ran: it counts as
-// done for what follows (`accepted`), is never admitted, and has no artifact (`needs` leaves it out). Set after the replay, from the admitted
-// counts; a step admitted even once is never passed over, and the manifest's own steps never are.
-fn pass_over[&m, &a, &p, &d](m: &m company_manifest.Manifest, acc: &!a [bool], passed: &!p [bool], admitted: &d map.Map[int]) -> [] int {
+// Passed over (docs/company.md section 41): a derived step that was never admitted while a derived step that needs it was admitted or was
+// itself passed over. The flow gained the step after its change had started (the change was derived from the flow as it was), so the step was
+// not part of what ran: it counts as done for what follows (`accepted`), is never admitted, and has no artifact (`needs` leaves it out). Set
+// after the replay, from the admitted counts; a step admitted even once is never passed over, and the manifest's own steps never are. Two
+// steps gained at once in a chain (a proof step needed only by a request step, both added after the change ran) are both passed over: the steps
+// are walked from the last, so a chain in the flow's order settles in one pass, and the walk is made again until a pass passes nothing over.
+fn pass_over[&h, &m, &a, &p, &d](heap: &!h Heap, m: &m company_manifest.Manifest, acc: &!a [bool], passed: &!p [bool], admitted: &d map.Map[int]) -> [heap] int {
     let n = company_manifest.step_count(m);
-    var i = company_manifest.own_step_count(m);
-    while i < n && i < len(acc) && i < len(passed) {
-        let id = company_manifest.step_id(m, company_manifest.step_at(m, i));
-        if acc[i] == false && map.get(admitted, id, 0) == 0 {
-            var j = company_manifest.own_step_count(m);
-            var found = false;
-            while j < n && found == false {
-                let sj = company_manifest.step_at(m, j);
-                if j != i && map.get(admitted, company_manifest.step_id(m, sj), 0) > 0 {
-                    var k = 0;
-                    while k < company_manifest.step_needs_count(m, sj) {
-                        if bytes.equal(company_manifest.step_need(m, sj, k), id) {
-                            found = true;
-                        }
-                        k = k + 1;
-                    }
-                }
-                j = j + 1;
-            }
-            if found {
-                acc[i] = true;
-                passed[i] = true;
-            }
-        }
+    let own = company_manifest.own_step_count(m);
+    // each derived step's number + 1, by its id (ids are unique: `step-id-duplicate`)
+    var at = map.empty(heap, 16, 0, 0);
+    var i = own;
+    while i < n {
+        at = map.put(heap, at, company_manifest.step_id(m, company_manifest.step_at(m, i)), i + 1);
         i = i + 1;
     }
+    borrow at as &ab in {
+        var more = true;
+        while more {
+            more = pass_over_once(m, acc, passed, admitted, ab, own, n);
+        }
+    }
+    map.drop(heap, at);
     return 0;
+}
+
+// One walk of `pass_over`, from the last derived step to the first: each step that was admitted or passed over passes over what it needs that
+// was never admitted. Linear in the needs of the derived steps (each need found by id in `at`). True when it passed a step over.
+fn pass_over_once[&m, &a, &p, &d, &b](m: &m company_manifest.Manifest, acc: &!a [bool], passed: &!p [bool], admitted: &d map.Map[int], at: &b map.Map[int], own: int, n: int) -> [] bool {
+    var more = false;
+    var j = n - 1;
+    while j >= own {
+        let sj = company_manifest.step_at(m, j);
+        if j < len(passed) && (map.get(admitted, company_manifest.step_id(m, sj), 0) > 0 || passed[j]) {
+            var k = 0;
+            while k < company_manifest.step_needs_count(m, sj) {
+                let i = map.get(at, company_manifest.step_need(m, sj, k), 0) - 1;
+                if i >= own && i != j && i < len(acc) && i < len(passed) {
+                    if acc[i] == false && map.get(admitted, company_manifest.step_id(m, company_manifest.step_at(m, i)), 0) == 0 {
+                        acc[i] = true;
+                        passed[i] = true;
+                        more = true;
+                    }
+                }
+                k = k + 1;
+            }
+        }
+        j = j - 1;
+    }
+    return more;
 }
 
 // The derived steps of a change abandoned after it was admitted (docs/company.md section 43) that were not accepted: counted as done (`passed`), and
