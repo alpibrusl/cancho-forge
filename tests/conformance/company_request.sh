@@ -182,6 +182,12 @@ check "passed over: once the flow gains the step, the started change's step is p
 check "passed over: status JSON names it passed, with no artifact" sh -c "grep -q '\"id\":\"chg-0001.q\",\"role\":\"writer\",\"state\":\"passed\",\"held\":null,\"gate\":null,\"artifact\":null' '$w/stj'"
 run "$copo" "$w/oppo.json"
 check "passed over: a run admits nothing and the writer is never called" sh -c "[ \$(cat '$w/rc') = 10 ] && ! grep -q '\"task\":\"chg-0001.q\"' '$copo/company.journal' && [ ! -e '$copo/steps/chg-0001.q' ]"
+# two steps gained at once, in a chain (p is needed only by q, which was never admitted either): both are passed over, not p ready (found
+# 2026-12-15: the proof step put before the request step was ready on every change that ran before either existed)
+mkpo '{"bug":[{"id":"p","role":"writer","task_type":"repo.request","needs":[],"input":"write"},{"id":"q","role":"writer","task_type":"repo.request","needs":["p"],"input":"write"},{"id":"fix","role":"builder","task_type":"repo.change","needs":["q"],"input":"unused","check":"audit_change.sh"}]}'
+"$F" company status "$copo" > "$w/st" 2>&1
+check "passed over: two steps gained in a chain are both passed, neither ready" sh -c "grep -qx 'chg-0001.p passed' '$w/st' && grep -qx 'chg-0001.q passed' '$w/st' && ! grep -q ' ready' '$w/st'"
+mkpo "$flow_new"
 "$F" company change add "$copo" repo=diff kind=bug justification=defect "title=the second issue" "file=$w/po-issue.txt" "url=https://github.com/o/diff/issues/9" > "$w/out" 2>&1
 run "$copo" "$w/oppo.json"
 check "passed over: a change added after the edit has the step, and it runs before fix" sh -c "[ \$(cat '$w/rc') = 10 ] && grep -qx 'accepted: chg-0002.q' '$w/out' && grep -qx 'accepted: chg-0002.fix' '$w/out' && grep -q 'edit(a, b)' '$copo/steps/chg-0002.fix/ev/change.txt'"

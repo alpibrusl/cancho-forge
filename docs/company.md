@@ -1038,7 +1038,16 @@ read or replayed derives nothing and the verb reports it as it always did. An ad
 derivation is made once per invocation. `publish` does not derive: a derived step is not published (slice 2, later).
 
 **Refusals** (exit 1, nothing written): `change-body-missing` (an admitted change whose request file is not there: put it back or the company
-cannot be read), `derived-steps-too-many` (manifest steps and derived steps pass 256), `derived-steps-invalid` (a defect of Forge).
+cannot be read), `derived-steps-too-many` (manifest steps and derived steps pass 2,048), `derived-steps-invalid` (a defect of Forge).
+
+**The bound** (`company_manifest.max_all_steps`, 2,048; 256 until 2026-12-15). Every admitted change keeps its derived steps, finished or not,
+so the bound is how many changes a company holds: about 290 at seven steps a change. The manifest's own steps keep their 256 (`max_steps`);
+only the sum is 2,048. It was 256 for both, and the cancho-tools company stood at 221 after 44 changes, so the two steps of section 45 could not be
+added to its flow. Measured 2026-12-15 on a copy of that company (its journal of 812 records and its 44 changes) filled with 248 more `bug` changes
+to 2,045 steps, `forge company status`, three runs: 3.0 to 3.2 s (0.04 s at today's 308 steps), 2.9 s of it with the passed-over walk of
+section 41 left out, and 24 to 26 s with that walk as it was. Derived text is at most 16 KiB a step (`max_text`), 32 MiB at the bound.
+**What a full company does** is unchanged: the change that passes the bound is admitted, and every verb that derives then refuses the company
+(`derived-steps-too-many`, measured). It reached that at 256 without a warning; it is now further off, not handled.
 
 **Where the design and the code differ.** (1) The request is read from `changes/<id>.txt` at each invocation, not once at admission: replacing the
 file changes the next derivation, as editing `company.json` changes the steps. The journal holds the file's SHA-256 but nothing compares it yet; a
@@ -1675,6 +1684,12 @@ step that needs it was admitted is **passed over**. The flow gained it after its
 * `forge company status` names it `passed`, not `accepted`.
 * A step admitted even once is never passed over (a request step that started and was held stays held), and the manifest's own steps never
   are: only the derived ones change when a flow does. A change derived after the edit has the new step, and it runs.
+* Steps gained in a chain are passed over together: a derived step never admitted is passed over also when a step that needs it was
+  itself passed over. Found 2026-12-15 when the proof step (section 45) was put before the request step: on the 17 changes that ran before
+  either existed, the request step was passed over but the proof step, needed only by it, was `ready`, and the next run would have paid for
+  proofs of changes long finished. `tests/conformance/company_request.sh`, "two steps gained in a chain". The walk goes from the last
+  derived step to the first and is made again until it passes nothing over; each walk looks each need up by id, so it is linear in the needs
+  (it compared every step with every other one before: 24 to 26 s of `status` at 2,045 steps, against 3.0 to 3.2 s now; section 19).
 
 Nothing is written to the journal for it: the same journal under the same manifest always replays to the same answer, and the old flow
 replays as before.
