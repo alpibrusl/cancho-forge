@@ -10,6 +10,7 @@ import forge.gate_env;
 import forge.gate_task;
 import forge.journal_io;
 import forge.patch_check;
+import forge.proof_text;
 import forge.repo_row;
 import forge.repo_task;
 import forge.repo_vcs;
@@ -51,6 +52,10 @@ import forge.verbs;
 //   For the request writer's selection check (`kind` `select-<kind>`, docs/request-step.md section 8): one copy, `base`, step 4 with
 //   `--select-only yes` (the build tool calls no model and writes no patch) and nothing of step 5. It succeeds with the ending `selected` (the
 //   tool selected) or `unfit` (it refused `bundle-too-large`); any other refusal is the build's code. The tool's lines are in `build.log`.
+//   For the acceptance proof (docs/company.md section 45), after steps 1 and 2 and with nothing of step 5: `proof-build` makes one copy, `base`, and has the
+//   row's `proof` command (sent as `suite`) build its tools there; `proof-build-change` does it with `<ev>/change.patch` applied; `proof-base` and
+//   `proof-change` make no copy and have the command run one proof on what was built, its lines in `build.log`. The ending is `built`, or `ok` or `refused`
+//   as the command's lines say; a command that could not say is `proof-unavailable`.
 //   6. writes `report.json` and `build.log` and answers with `change.patch`, `report.json` and `build.log` as evidence.
 //
 // The patch is a CLAIM: Forge reads it again and bounds it (`patch_check`), and its check judges it. This worker never writes the checkout:
@@ -505,10 +510,13 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
         buffer.drop(heap, s1);
         // 2. the two copies; a copy for the request writer (`kind` `copy`, docs/request-step.md section 5) makes `base` alone and builds nothing
         let selecting = repo_task.is_select(kind);
-        let building = repo_task.is_copy(kind) == false && selecting == false;
+        let building = repo_task.is_copy(kind) == false && selecting == false && repo_task.is_proof(kind) == false;
         var wanted = 2;
         if building == false {
             wanted = 1;
+        }
+        if repo_task.is_proof_run(kind) {
+            wanted = 0;
         }
         var copies = 0;
         while len(code) == 0 && copies < wanted {
@@ -559,6 +567,23 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
         }
         if len(code) == 0 && building == false {
             ending = "copied";
+        }
+        if len(code) == 0 && repo_task.is_proof(kind) {
+            let (pc, pm, pe, said) = proved(heap, clock, exec, ev, kind, src, tp, json.get(src, tp, input, "suite"), buffer.bytes(eb), total - (clock_ms(clock) - start));
+            code = pc;
+            message = pm;
+            ending = pe;
+            buffer.drop(heap, log);
+            log = said;
+            // the command ran what a model may have written: the checkout is asked again
+            if len(code) == 0 {
+                borrow state1 as &st1 in {
+                    if !still(heap, clock, exec, vcs, checkout, buffer.bytes(eb), buffer.bytes(st1), total) {
+                        code = "repo-checkout-changed";
+                        message = "the checkout is not what it was when the step began";
+                    }
+                }
+            }
         }
         // 3b. a retry starts from the base plus the first patch (docs/review-retry.md section 3)
         if len(code) == 0 && repo_task.is_retry(kind) {
@@ -762,20 +787,12 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, more);
             // the suite ran what a model wrote, and a second build may have run: the checkout is asked again
             if len(code) == 0 {
-                let s3 = repo_task.state_script(heap, vcs, checkout);
-                borrow s3 as &s3b in {
-                    let (status, out) = sh(heap, exec, clock, buffer.bytes(s3b), buffer.bytes(eb), 4096, total);
-                    borrow state1 as &st1 in {
-                        borrow out as &ob in {
-                            if status != 0 || !unchanged(buffer.bytes(st1), buffer.bytes(ob)) {
-                                code = "repo-checkout-changed";
-                                message = "the checkout is not what it was when the step began";
-                            }
-                        }
+                borrow state1 as &st1 in {
+                    if !still(heap, clock, exec, vcs, checkout, buffer.bytes(eb), buffer.bytes(st1), total) {
+                        code = "repo-checkout-changed";
+                        message = "the checkout is not what it was when the step began";
                     }
-                    buffer.drop(heap, out);
                 }
-                buffer.drop(heap, s3);
             }
         }
         if len(code) == 0 && building {
@@ -791,6 +808,78 @@ fn execute_task[&h, &i, &f, &c, &x, &r, &k, &s, &t](heap: &!h Heap, io: &!i Io, 
     buffer.drop(heap, log);
     buffer.drop(heap, env);
     return 0;
+}
+
+// Is the checkout's state still `was`?
+fn still[&h, &c, &x, &k, &v, &w](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"), vcs: int, checkout: &k [byte], env: &v [byte], was: &w [byte], deadline_ms: int) -> [heap, exec("/bin/sh"), exec_detached, clock, poll] bool {
+    let script = repo_task.state_script(heap, vcs, checkout);
+    var same = false;
+    borrow script as &sb in {
+        let (status, out) = sh(heap, exec, clock, buffer.bytes(sb), env, 4096, deadline_ms);
+        borrow out as &ob in {
+            same = status == 0 && unchanged(was, buffer.bytes(ob));
+        }
+        buffer.drop(heap, out);
+    }
+    buffer.drop(heap, script);
+    return same;
+}
+
+// The acceptance proof's kinds (docs/company.md section 45): the operator's command, node `node` of the request, run once. Answers the code and the
+// message ("" when it answered), the ending and what it printed.
+fn proved[&h, &c, &x, &e, &k, &s, &t, &v](heap: &!h Heap, clock: &c Clock, exec: &x Exec("/bin/sh"), ev: &e [byte], kind: &k [byte], src: &s [byte], tp: &t [int], node: int, env: &v [byte], remaining: int) -> [heap, exec("/bin/sh"), exec_detached, clock, poll] (&static [byte], &static [byte], &static [byte], buffer.Buffer) {
+    if !repo_row.suite_ok(src, tp, node) {
+        return ("proof-unavailable", "the row's proof is not of its shape", "not-started", buffer.empty(heap, 1));
+    }
+    let command = member_text(src, tp, node, "command");
+    var left = least(int_of_node(src, tp, json.get(src, tp, node, "timeout_ms")), remaining);
+    if left < 1 {
+        left = 1;
+    }
+    if repo_task.is_proof_build(kind) {
+        let script = repo_task.proof_build_script(heap, ev, command, bytes.equal(kind, "proof-build-change"));
+        var status = 0;
+        var said = buffer.empty(heap, 1);
+        borrow script as &sb in {
+            let (s, out) = sh(heap, exec, clock, buffer.bytes(sb), env, log_cap(), left);
+            buffer.drop(heap, said);
+            said = out;
+            status = s;
+        }
+        buffer.drop(heap, script);
+        if status == 0 {
+            return ("", "", "built", said);
+        }
+        if status == 4 {
+            return ("patch-not-applicable", "the accepted patch does not apply to a copy of the checkout", "exited", said);
+        }
+        return ("proof-unavailable", "the row's proof command did not build the copy's tools (build.log)", "exited", said);
+    }
+    let script = repo_task.proof_run_script(heap, ev, command, bytes.equal(kind, "proof-change"));
+    var status = 0;
+    var said = buffer.empty(heap, 1);
+    borrow script as &sb in {
+        let (s, out) = sh(heap, exec, clock, buffer.bytes(sb), env, log_cap(), left);
+        buffer.drop(heap, said);
+        said = out;
+        status = s;
+    }
+    buffer.drop(heap, script);
+    // its last line says what its exit code says, or neither is believed
+    var ok = false;
+    var ends = false;
+    borrow said as &ob in {
+        let line = proof_text.last_line(buffer.bytes(ob));
+        ok = bytes.starts_with(line, "{\"verdict\":\"ok\"");
+        ends = bytes.starts_with(line, "{\"verdict\":\"");
+    }
+    if status == 0 && ok {
+        return ("", "", "ok", said);
+    }
+    if (status == 1 || status == 2) && ends && !ok {
+        return ("", "", "refused", said);
+    }
+    return ("proof-unavailable", "the row's proof command could not say whether the proof passes (build.log, proof.err)", "exited", said);
 }
 
 // Step 5b (docs/company.md section 33): the row's `derive` (node `derive` of the request), for the patch in `<ev>/change.patch`. Answers the code

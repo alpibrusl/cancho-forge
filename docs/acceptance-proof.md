@@ -172,7 +172,9 @@ needs the repository to run case files in its gate, which none does, and is not 
 
 ### 3.5 Refusals
 
-The runner says six of these now and the proof step's text a seventh, `proof-line-missing` (`architecture.md` section 7); the others are designed.
+The runner says six of these and the proof step's text a seventh, `proof-line-missing` (`architecture.md` section 7). The steps of a company ([`company.md`](company.md)
+section 45, built 2026-12-15) say `proof-changed` and `proof-request-failed`; `proof-missing` and `merge-conflict` are still designed: a change without proofs is
+`unsettled`, not refused.
 
 | tag | meaning |
 |---|---|
@@ -183,7 +185,8 @@ The runner says six of these now and the proof step's text a seventh, `proof-lin
 | `proof-wrong-about-today` | a case marked `holds_today` fails on the base commit |
 | `proof-unsteady` | two runs on the same files do not say the same |
 | `proof-line-missing` | a "done when" line is neither covered by a case nor listed as not covered |
-| `proof-unavailable` | the operator's command could not say (it ended other than 0 or 1, or ran out of time) |
+| `proof-unavailable` | the operator's command could not say (it ended other than 0 or 1, or ran out of time), or the tools were not built |
+| `proof-request-failed` | the model was not reached, or its reply was cut |
 | `proof-failed` | the proof fails on the head merged onto the base (the change does not do what the issue asked) |
 | `merge-conflict` | the head does not merge cleanly onto the current base |
 
@@ -205,9 +208,11 @@ Each gets a test that reaches it when it is built, as every refusal does.
 ## 5. Build order
 
 1. The form and its runner (a cancho program; no model), and M0. *(Built and passed, 2026-12-14.)*
-2. The proof step, `repo.proof` *(its text is built, `workers/proof_prompt.cho`; it is no step of a company yet)*, and **M2 before anything else is built on it**: if the model cannot write proofs, the rest has no use. *(Until 2026-12-14 this was last.)*
-3. `company.change.proof`, the `proofs/` directory, the runs on the base and on the head, the section in the pull request, the item `acceptance` in
-   `src/merge_policy.cho`, in shadow: the verdict that says `merge-evidence-missing: gate` on every pull request today gets its first facts, and D4's count of
+2. The proof step, `repo.proof` *(built 2026-12-15 as a step of a company, [`company.md`](company.md) section 45; its text is `src/proof_text.cho`, which
+   `workers/proof_prompt.cho` prints)*, and **M2 before anything else is built on it**: if the model cannot write proofs, the rest has no use. *(Until 2026-12-14 this was last.)*
+3. *(Built 2026-12-15, [`company.md`](company.md) section 45, without `company.change.proof` or a `proofs/` directory: the proof step's accepted artifact and the
+   flow's `needs` fix the proofs before the change, and they stay in that step's directory.)* The runs on the base and on the change, the section in the pull
+   request, the item `acceptance` in `src/merge_policy.cho`, in shadow: the verdict that says `merge-evidence-missing: gate` on every pull request today gets its first facts, and D4's count of
    agreements can start. M1.
 4. Piece 3, the merge ([`autonomy.md`](autonomy.md) section 4), and piece 4 before it is turned on. M3.
 

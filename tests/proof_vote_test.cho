@@ -1,0 +1,78 @@
+edition 12;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import std.test;
+import forge.proof_vote;
+
+// Unit tests for src/proof_vote.cho (docs/acceptance-proof.md section 3.2, docs/company.md section 45). Run with `cancho test`.
+
+fn test_two_of_three_decide() -> [] int {
+    test.assert(bytes.equal(proof_vote.verdict(3, 0), "holds"));
+    test.assert(bytes.equal(proof_vote.verdict(2, 1), "holds"));
+    test.assert(bytes.equal(proof_vote.verdict(2, 0), "holds"));
+    test.assert(bytes.equal(proof_vote.verdict(1, 2), "fails"));
+    test.assert(bytes.equal(proof_vote.verdict(0, 2), "fails"));
+    test.assert(bytes.equal(proof_vote.verdict(1, 1), "unsettled"));
+    test.assert(bytes.equal(proof_vote.verdict(1, 0), "unsettled"));
+    test.assert(bytes.equal(proof_vote.verdict(0, 0), "unsettled"));
+    return 0;
+}
+
+fn test_a_word_it_does_not_know_is_unsettled() -> [] int {
+    test.assert(bytes.equal(proof_vote.word("holds"), "holds"));
+    test.assert(bytes.equal(proof_vote.word("fails"), "fails"));
+    test.assert(bytes.equal(proof_vote.word("none"), "none"));
+    test.assert(bytes.equal(proof_vote.word("HOLDS"), "unsettled"));
+    test.assert(bytes.equal(proof_vote.word(""), "unsettled"));
+    return 0;
+}
+
+fn test_what_is_given_back() -> [] int {
+    test.assert(proof_vote.form_fault("proof-unreadable") && proof_vote.form_fault("proof-line-missing"));
+    test.assert(proof_vote.base_fault("proof-passes-on-base") && proof_vote.base_fault("proof-wrong-about-today") && proof_vote.base_fault("proof-unsteady"));
+    test.assert(!proof_vote.form_fault("proof-unavailable") && !proof_vote.base_fault("proof-unavailable"));
+    test.assert(!proof_vote.form_fault("ok") && !proof_vote.base_fault("proof-request-failed"));
+    return 0;
+}
+
+fn test_the_rule_is_read_from_the_runners_last_line[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(bytes.equal(proof_vote.said(heap, "{\"verdict\":\"ok\",\"why\":\"\",\"case\":0}"), "ok"));
+    test.assert(bytes.equal(proof_vote.said(heap, "{\"verdict\":\"proof-failed\",\"why\":\"exit\",\"case\":2}"), "proof-failed"));
+    test.assert_eq(len(proof_vote.said(heap, "{\"verdict\":\"fine\"}")), 0);
+    test.assert_eq(len(proof_vote.said(heap, "{\"verdict\":1}")), 0);
+    test.assert_eq(len(proof_vote.said(heap, "not json")), 0);
+    test.assert_eq(len(proof_vote.said(heap, "")), 0);
+    return 0;
+}
+
+fn section_is[&h](heap: &!h Heap, src: &static [byte], want: &static [byte]) -> [heap] bool {
+    var same = false;
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(src, tp) > 0 {
+            let out = proof_vote.section(heap, src, tp);
+            borrow out as &ob in {
+                same = bytes.equal(buffer.bytes(ob), want);
+            }
+            buffer.drop(heap, out);
+        }
+    }
+    unbox_slice(heap, tape);
+    return same;
+}
+
+fn test_the_section_names_the_case_that_fails_as_code[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(section_is(heap, "{\"verdict\":\"fails\",\"why\":\"\",\"passed\":1,\"failed\":2,\"proofs\":[{\"n\":1,\"answer\":\"passes\",\"why\":\"\",\"a_test\":[3,4],\"cannot_say\":[]},{\"n\":2,\"answer\":\"fails\",\"case\":\"@all see\\n# this\",\"why\":\"exit\",\"run\":2,\"exit\":1,\"a_test\":[],\"cannot_say\":[]},{\"n\":3,\"answer\":\"fails\",\"case\":\"b\",\"why\":\"no exit\",\"run\":1,\"exit\":-1,\"a_test\":[],\"cannot_say\":[]}]}", "acceptance proof: fails (1 of 3 proofs pass)\n\n- proof 1 passes; leaves to a test of the change: line 3, 4\n- proof 2 fails: `@all see # this`, exit (command 2, exit 1)\n- proof 3 fails: `b`, no exit (command 1, exit none)\n"));
+    return 0;
+}
+
+fn test_the_section_of_a_change_that_was_not_judged[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(section_is(heap, "{\"verdict\":\"unsettled\",\"why\":\"the change began before its flow had proofs\",\"passed\":0,\"failed\":0,\"proofs\":[]}", "acceptance proof: unsettled (the change began before its flow had proofs)\n"));
+    test.assert(section_is(heap, "{\"verdict\":\"unsettled\",\"why\":\"fewer than two proofs could be used\",\"passed\":0,\"failed\":0,\"proofs\":[{\"n\":1,\"answer\":\"not-used\",\"why\":\"proof-passes-on-base\",\"a_test\":[],\"cannot_say\":[]}]}", "acceptance proof: unsettled (fewer than two proofs could be used)\n\n- proof 1 was not used: proof-passes-on-base\n"));
+    // a file of another shape is never a verdict that holds
+    test.assert(section_is(heap, "{}", "acceptance proof: unsettled (0 of 3 proofs pass)\n"));
+    return 0;
+}

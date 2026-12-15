@@ -1,0 +1,117 @@
+edition 12;
+module forge.proof_step;
+
+import std.json;
+import forge.company_graph;
+import forge.company_manifest;
+import forge.operator_proof;
+import forge.repo_row;
+
+// What is decided before a `repo.proof` or a `repo.prove` step runs (docs/company.md section 45). Pure. The runners are `company_proof_step` and
+// `company_prove_step`.
+
+pub fn rule_proof_invalid() -> [] &static [byte] {
+    return "proof-step-invalid";
+}
+
+pub fn rule_prove_invalid() -> [] &static [byte] {
+    return "prove-step-invalid";
+}
+
+pub fn rule_not_granted() -> [] &static [byte] {
+    return "proof-not-granted";
+}
+
+// Does step `from` need step `to`, directly or through what it needs? A held manifest has no ring of needs, so this ends.
+fn after[&m](hm: &m company_manifest.Manifest, from: int, to: int) -> [] bool {
+    let step = company_manifest.step_at(hm, from);
+    var j = 0;
+    while j < company_manifest.step_needs_count(hm, step) {
+        let at = company_graph.index_of(hm, company_manifest.step_need(hm, step, j));
+        if at == to || at >= 0 && after(hm, at, to) {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+// The steps a `repo.prove` step `k` is about: the change step and the proof step it needs, or (-1, -1) when it does not need exactly one of each and
+// nothing else, or when the change did not have to wait for the proofs.
+pub fn pair[&m](hm: &m company_manifest.Manifest, k: int) -> [] (int, int) {
+    let step = company_manifest.step_at(hm, k);
+    if company_manifest.step_needs_count(hm, step) != 2 {
+        return (0 - 1, 0 - 1);
+    }
+    var change = 0 - 1;
+    var proof = 0 - 1;
+    var j = 0;
+    while j < 2 {
+        let at = company_graph.index_of(hm, company_manifest.step_need(hm, step, j));
+        if at >= 0 && company_manifest.is_repo_change(company_manifest.step_at(hm, at)) {
+            change = at;
+        }
+        if at >= 0 && company_manifest.is_repo_proof(company_manifest.step_at(hm, at)) {
+            proof = at;
+        }
+        j = j + 1;
+    }
+    if change < 0 || proof < 0 || !after(hm, change, proof) {
+        return (0 - 1, 0 - 1);
+    }
+    return (change, proof);
+}
+
+// The `repo.prove` step that judges the change of step `change`, or -1.
+pub fn prove_of[&m](hm: &m company_manifest.Manifest, change: int) -> [] int {
+    var k = 0;
+    while k < company_manifest.step_count(hm) {
+        if company_manifest.is_repo_prove(company_manifest.step_at(hm, k)) {
+            let (c, p) = pair(hm, k);
+            if c == change {
+                return k;
+            }
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// Has the repository of step `k` a row that says how a proof is run?
+fn row_granted[&m, &s, &t](hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], k: int) -> [] bool {
+    let row = repo_row.row_of(op, tp, company_manifest.step_repo(hm, company_manifest.step_at(hm, k)));
+    return row >= 0 && repo_row.proof_ok(op, tp, json.get(op, tp, row, "proof"));
+}
+
+// Can the `repo.proof` step `k` run? 0 when it can; 1 when no `repo.prove` step reads its proofs; 2 when the operator file has no `proof`, or its
+// row for the repository none.
+pub fn proof_preflight[&m, &s, &t](hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], k: int) -> [] int {
+    var read = false;
+    var i = 0;
+    while i < company_manifest.step_count(hm) {
+        if company_manifest.is_repo_prove(company_manifest.step_at(hm, i)) {
+            let (c, p) = pair(hm, i);
+            read = read || p == k;
+        }
+        i = i + 1;
+    }
+    if !read {
+        return 1;
+    }
+    if !operator_proof.granted(op, tp) || !row_granted(hm, op, tp, k) {
+        return 2;
+    }
+    return 0;
+}
+
+// Can the `repo.prove` step `k` run? 0 when it can; 1 when its needs are not `pair`'s; 2 when the row of the change's repository has no `proof`.
+pub fn prove_preflight[&m, &s, &t](hm: &m company_manifest.Manifest, op: &s [byte], tp: &t [int], k: int) -> [] int {
+    let (change, proof) = pair(hm, k);
+    if change < 0 {
+        return 1;
+    }
+    if !row_granted(hm, op, tp, change) {
+        return 2;
+    }
+    return 0;
+}

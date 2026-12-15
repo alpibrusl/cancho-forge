@@ -1,0 +1,226 @@
+edition 12;
+module forge.proof_vote;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.publish_plan;
+
+// What is decided about a change from its acceptance proofs (docs/acceptance-proof.md section 3.2, docs/company.md section 45). Pure: the runner's
+// last line read, the rules that are given back, the vote, and what the pull request says of it.
+
+pub fn proofs() -> [] int {
+    return 3;
+}
+
+pub fn holds() -> [] &static [byte] {
+    return "holds";
+}
+
+pub fn fails() -> [] &static [byte] {
+    return "fails";
+}
+
+pub fn unsettled() -> [] &static [byte] {
+    return "unsettled";
+}
+
+// The verdict of a change whose flow has no prove step.
+pub fn none() -> [] &static [byte] {
+    return "none";
+}
+
+// The vote: whole proofs, two of the three agreeing.
+pub fn verdict(passed: int, failed: int) -> [] &static [byte] {
+    if passed >= 2 {
+        return holds();
+    }
+    if failed >= 2 {
+        return fails();
+    }
+    return unsettled();
+}
+
+// One of the four words, as this module's own text; anything else is `unsettled`.
+pub fn word[&w](text: &w [byte]) -> [] &static [byte] {
+    if bytes.equal(text, holds()) {
+        return holds();
+    }
+    if bytes.equal(text, fails()) {
+        return fails();
+    }
+    if bytes.equal(text, none()) {
+        return none();
+    }
+    return unsettled();
+}
+
+// A rule a proof ends with, as this module's own text, or "" for a word that is none.
+pub fn rule[&w](text: &w [byte]) -> [] &static [byte] {
+    if bytes.equal(text, "ok") {
+        return "ok";
+    }
+    if bytes.equal(text, "proof-unreadable") {
+        return "proof-unreadable";
+    }
+    if bytes.equal(text, "proof-line-missing") {
+        return "proof-line-missing";
+    }
+    if bytes.equal(text, "proof-passes-on-base") {
+        return "proof-passes-on-base";
+    }
+    if bytes.equal(text, "proof-wrong-about-today") {
+        return "proof-wrong-about-today";
+    }
+    if bytes.equal(text, "proof-unsteady") {
+        return "proof-unsteady";
+    }
+    if bytes.equal(text, "proof-failed") {
+        return "proof-failed";
+    }
+    if bytes.equal(text, "proof-unavailable") {
+        return "proof-unavailable";
+    }
+    if bytes.equal(text, "proof-request-failed") {
+        return "proof-request-failed";
+    }
+    if bytes.equal(text, "proof-changed") {
+        return "proof-changed";
+    }
+    return "";
+}
+
+// A fault of the proof's form, given back once.
+pub fn form_fault[&r](r: &r [byte]) -> [] bool {
+    return bytes.equal(r, "proof-unreadable") || bytes.equal(r, "proof-line-missing");
+}
+
+// A fault found by running it on the base, given back once.
+pub fn base_fault[&r](r: &r [byte]) -> [] bool {
+    return bytes.equal(r, "proof-passes-on-base") || bytes.equal(r, "proof-wrong-about-today") || bytes.equal(r, "proof-unsteady");
+}
+
+// The rule of the line the runner ends with, `{"verdict", ...}`, or "" when `line` is not one.
+pub fn said[&h, &l](heap: &!h Heap, line: &l [byte]) -> [heap] &static [byte] {
+    var r = "";
+    let tape = box_slice(heap, json.tape_len(line), 0);
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+            let v = json.get(line, tp, 0, "verdict");
+            if v >= 0 && json.string_plain(tp, v) {
+                r = rule(json.string_view(line, tp, v));
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return r;
+}
+
+// ---- what the pull request says ------------------------------------------------------------------------------------------------
+
+fn number[&s, &t](src: &s [byte], tp: &t [int], node: int, name: &static [byte]) -> [] int {
+    let n = json.get(src, tp, node, name);
+    if n < 0 || !json.is_int(tp, n) || !json.fits_int(src, tp, n) {
+        return 0;
+    }
+    return json.to_int(src, tp, n);
+}
+
+fn text[&s, &t](src: &s [byte], tp: &t [int], node: int, name: &static [byte]) -> [] &s [byte] {
+    let n = json.get(src, tp, node, name);
+    if n < 0 || !json.string_plain(tp, n) {
+        return src[0..0];
+    }
+    return json.string_view(src, tp, n);
+}
+
+// `, <words> line 2, 4` for the numbers in the list `name`, nothing for an empty one.
+fn put_lines[&h, &s, &t](heap: &!h Heap, out: buffer.Buffer, src: &s [byte], tp: &t [int], node: int, name: &static [byte], words: &static [byte]) -> [heap] buffer.Buffer {
+    let list = json.get(src, tp, node, name);
+    if list < 0 || !json.is_array(tp, list) || json.count(tp, list) == 0 {
+        return out;
+    }
+    var b = buffer.append(heap, out, words);
+    var k = 0;
+    while k < json.count(tp, list) {
+        let at = json.at(tp, list, k);
+        if k > 0 {
+            b = buffer.append(heap, b, ", ");
+        }
+        if json.is_int(tp, at) && json.fits_int(src, tp, at) {
+            b = buffer.push_nat(heap, b, json.to_int(src, tp, at));
+        }
+        k = k + 1;
+    }
+    return b;
+}
+
+// The lines of the pull request's section about a verdict (`acceptance.json`, `src` and its tape): the verdict and the count, then one for each
+// proof. A case's name is a model's, so it goes through `publish_plan.quoted`: one line, written as code.
+pub fn section[&h, &s, &t](heap: &!h Heap, src: &s [byte], tp: &t [int]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, 512), "acceptance proof: ");
+    out = buffer.append(heap, out, word(text(src, tp, 0, "verdict")));
+    let why = text(src, tp, 0, "why");
+    out = buffer.append(heap, out, " (");
+    if len(why) > 0 {
+        out = publish_plan.put_clean(heap, out, why);
+    } else {
+        out = buffer.push_nat(heap, out, number(src, tp, 0, "passed"));
+        out = buffer.append(heap, out, " of ");
+        out = buffer.push_nat(heap, out, proofs());
+        out = buffer.append(heap, out, " proofs pass");
+    }
+    out = buffer.append(heap, out, ")\n");
+    let list = json.get(src, tp, 0, "proofs");
+    if list < 0 || !json.is_array(tp, list) {
+        return out;
+    }
+    if json.count(tp, list) > 0 {
+        out = buffer.append(heap, out, "\n");
+    }
+    var k = 0;
+    while k < json.count(tp, list) && k < proofs() {
+        let p = json.at(tp, list, k);
+        let answer = text(src, tp, p, "answer");
+        out = buffer.append(heap, out, "- proof ");
+        out = buffer.push_nat(heap, out, number(src, tp, p, "n"));
+        if bytes.equal(answer, "passes") {
+            out = buffer.append(heap, out, " passes");
+        } else if bytes.equal(answer, "fails") {
+            out = buffer.append(heap, out, " fails");
+            let name = json.get(src, tp, p, "case");
+            if name >= 0 && json.is_string(tp, name) && json.string_length(src, tp, name) > 0 {
+                let decoded = box_slice(heap, json.string_length(src, tp, name), byte_of(0));
+                borrow mut decoded as &!dw in {
+                    json.string_into(src, tp, name, contents(dw));
+                }
+                out = buffer.append(heap, out, ": ");
+                borrow decoded as &dr in {
+                    out = publish_plan.quoted(heap, out, contents(dr));
+                }
+                unbox_slice(heap, decoded);
+                out = buffer.append(heap, out, ", ");
+                out = publish_plan.put_clean(heap, out, text(src, tp, p, "why"));
+                out = buffer.append(heap, out, " (command ");
+                out = buffer.push_nat(heap, out, number(src, tp, p, "run"));
+                out = buffer.append(heap, out, ", exit ");
+                let exit = number(src, tp, p, "exit");
+                if exit < 0 {
+                    out = buffer.append(heap, out, "none");
+                } else {
+                    out = buffer.push_nat(heap, out, exit);
+                }
+                out = buffer.append(heap, out, ")");
+            }
+        } else {
+            out = buffer.append(heap, out, " was not used: ");
+            out = publish_plan.put_clean(heap, out, text(src, tp, p, "why"));
+        }
+        out = put_lines(heap, out, src, tp, p, "a_test", "; leaves to a test of the change: line ");
+        out = put_lines(heap, out, src, tp, p, "cannot_say", "; cannot say: line ");
+        out = buffer.append(heap, out, "\n");
+        k = k + 1;
+    }
+    return out;
+}

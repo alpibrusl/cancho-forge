@@ -13,6 +13,7 @@ import forge.company_state;
 import forge.company_step;
 import forge.journal_io;
 import forge.pr_plan;
+import forge.proof_step;
 
 // A `system` step's `repo.pr` (docs/pr-publish.md section 7, docs/company.md section 31): the commit the `repo.publish` step it needs made for a
 // `repo.change` step, put on GitHub and its pull request opened, by the code of `forge company pr` (`company_pr.for_step`), for a repository the
@@ -23,13 +24,23 @@ import forge.pr_plan;
 // step is accepted, and a journal that holds the record already (a person ran the verb) is adopted.
 
 // The index of the `repo.change` step whose publish step `k` puts on GitHub, or -1 when the step does not need exactly one `repo.publish` step
-// that needs a `repo.change` step.
+// that needs a `repo.change` step, with or without the `repo.prove` step that judges the same change (docs/company.md section 45).
 fn change_of[&m](hm: &m company_manifest.Manifest, k: int) -> [] int {
     let step = company_manifest.step_at(hm, k);
-    if company_manifest.step_needs_count(hm, step) != 1 {
+    let n = company_manifest.step_needs_count(hm, step);
+    if n < 1 || n > 2 {
         return 0 - 1;
     }
-    let pub_at = company_graph.index_of(hm, company_manifest.step_need(hm, step, 0));
+    var pub_at = company_graph.index_of(hm, company_manifest.step_need(hm, step, 0));
+    var prove = 0 - 1;
+    if n == 2 {
+        prove = company_graph.index_of(hm, company_manifest.step_need(hm, step, 1));
+        if pub_at >= 0 && company_manifest.is_repo_prove(company_manifest.step_at(hm, pub_at)) {
+            let first = pub_at;
+            pub_at = prove;
+            prove = first;
+        }
+    }
     if pub_at < 0 || company_manifest.is_repo_publish(company_manifest.step_at(hm, pub_at)) == false {
         return 0 - 1;
     }
@@ -37,6 +48,15 @@ fn change_of[&m](hm: &m company_manifest.Manifest, k: int) -> [] int {
     let at = company_graph.index_of(hm, company_manifest.step_need(hm, pub_step, 0));
     if company_manifest.step_needs_count(hm, pub_step) != 1 || at < 0 || company_manifest.is_repo_change(company_manifest.step_at(hm, at)) == false {
         return 0 - 1;
+    }
+    if n == 2 {
+        if prove < 0 || !company_manifest.is_repo_prove(company_manifest.step_at(hm, prove)) {
+            return 0 - 1;
+        }
+        let (judges, proof) = proof_step.pair(hm, prove);
+        if judges != at {
+            return 0 - 1;
+        }
     }
     return at;
 }

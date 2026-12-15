@@ -1,0 +1,209 @@
+edition 12;
+module forge.proof_text;
+
+import std.buffer;
+import std.bytes;
+import std.json;
+import forge.journal_io;
+import forge.proof_form;
+import forge.proof_prompt;
+
+// The proof step's texts put together from files (docs/acceptance-proof.md section 3.2): the first prompt, the proof in a reply, the prompt that
+// gives a refused one back. `workers/proof_prompt.cho` prints them; the `repo.proof` step (`company_proof_step`) sends them.
+
+// The file `<dir>/<name><suffix>` (`<dir>` itself when `name` is empty) and whether it was read.
+pub fn read[&h, &f, &d, &n](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte], name: &n [byte], suffix: &static [byte]) -> [heap, fs_read(""), file_read] (buffer.Buffer, bool) {
+    var path = buffer.append(heap, buffer.empty(heap, len(dir) + len(name) + 8), dir);
+    if len(name) > 0 {
+        path = buffer.append(heap, buffer.append(heap, buffer.append(heap, path, "/"), name), suffix);
+    }
+    var out = buffer.empty(heap, 1);
+    var ok = false;
+    borrow path as &p in {
+        if journal_io.path_ok(fs, buffer.bytes(p)) && journal_io.exists(fs, buffer.bytes(p)) {
+            let (data, errno) = journal_io.read_all(heap, fs, buffer.bytes(p));
+            buffer.drop(heap, out);
+            out = data;
+            ok = errno == 0;
+        }
+    }
+    buffer.drop(heap, path);
+    return (out, ok);
+}
+
+// The kind of line the proof's runner ends with: `{"verdict", "why", "case"}`.
+pub fn verdict_line[&h](heap: &!h Heap, verdict: &static [byte], why: &static [byte], n: int) -> [heap] buffer.Buffer {
+    var w = json.begin_object(heap, json.writer(heap, 128));
+    w = json.put_string(heap, json.put_key(heap, w, "verdict"), verdict);
+    w = json.put_string(heap, json.put_key(heap, w, "why"), why);
+    w = json.put_int(heap, json.put_key(heap, w, "case"), n);
+    return buffer.append(heap, json.finish(json.end_object(heap, w)), "\n");
+}
+
+// The prompt that asks for a proof of `issue`: `<sheets>/instruction.txt`, the issue, and the text of each tool it is about
+// (`<texts>/<tool>.txt`, the tools named one a line in `<texts>/tools.txt`). With it, why it could not be put together, or "".
+pub fn first[&h, &f, &s, &u, &t](heap: &!h Heap, fs: &f Fs(""), sheets: &s [byte], issue: &u [byte], texts: &t [byte]) -> [heap, fs_read(""), file_read] (buffer.Buffer, &static [byte]) {
+    let (sheet, a) = read(heap, fs, sheets, "instruction", ".txt");
+    let (names, c) = read(heap, fs, texts, "tools", ".txt");
+    var why = "";
+    var prompt = buffer.empty(heap, 1);
+    if !a || !c {
+        why = "the sheet or the list of tools could not be read";
+    } else {
+        var found = 0;
+        var missing = false;
+        let lines = proof_prompt.done_when(heap, issue);
+        borrow lines as &lb in {
+            borrow sheet as &sb in {
+                buffer.drop(heap, prompt);
+                prompt = proof_prompt.head(heap, buffer.bytes(sb), issue, buffer.bytes(lb));
+            }
+        }
+        buffer.drop(heap, lines);
+        borrow names as &nb in {
+            let list = buffer.bytes(nb);
+            var at = 0;
+            while at < len(list) {
+                let e = proof_prompt.line_end(list, at);
+                let tool = list[at..e];
+                if proof_form.tool_ok(tool) && proof_prompt.about(issue, tool) {
+                    let (text, ok) = read(heap, fs, texts, tool, ".txt");
+                    borrow text as &tb in {
+                        prompt = proof_prompt.tool_text(heap, prompt, tool, buffer.bytes(tb));
+                    }
+                    buffer.drop(heap, text);
+                    missing = missing || !ok;
+                    found = found + 1;
+                }
+                at = e + 1;
+            }
+        }
+        if missing {
+            why = "the text of a tool the issue is about could not be read";
+        } else if found == 0 {
+            why = "the issue is about none of the tools";
+        }
+    }
+    buffer.drop(heap, sheet);
+    buffer.drop(heap, names);
+    return (prompt, why);
+}
+
+// The proof `src`, judged: itself and a newline when it is of the form and answers for every one of `lines` lines, else the verdict's line.
+fn judged[&h, &s](heap: &!h Heap, src: &s [byte], lines: int) -> [heap] (buffer.Buffer, bool) {
+    if len(src) == 0 {
+        return (verdict_line(heap, "proof-unreadable", "the answer holds no JSON object", 0), false);
+    }
+    if len(src) > proof_form.max_bytes() {
+        return (verdict_line(heap, "proof-unreadable", "the file is larger than 1 MiB", 0), false);
+    }
+    let tape = box_slice(heap, json.tape_len(src), 0);
+    var out = buffer.empty(heap, 1);
+    var ok = false;
+    borrow mut tape as &!tw in {
+        let tp = contents(tw);
+        buffer.drop(heap, out);
+        if json.parse(src, tp) <= 0 {
+            out = verdict_line(heap, "proof-unreadable", "the file is not JSON", 0);
+        } else {
+            let (why, n) = proof_form.check(heap, src, tp);
+            if len(why) > 0 {
+                out = verdict_line(heap, "proof-unreadable", why, n);
+            } else {
+                let line = proof_prompt.line_missing(src, tp, lines);
+                if line > lines {
+                    out = verdict_line(heap, "proof-line-missing", "the proof names a line the issue does not have", line);
+                } else if line > 0 {
+                    out = verdict_line(heap, "proof-line-missing", "no case covers the line and not_covered does not list it", line);
+                } else {
+                    out = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(src) + 1), src), "\n");
+                    ok = true;
+                }
+            }
+        }
+    }
+    unbox_slice(heap, tape);
+    return (out, ok);
+}
+
+// The proof in `reply`, judged against `issue`: the proof and true, or the line that says what is wrong with it and false.
+pub fn cases[&h, &r, &u](heap: &!h Heap, reply: &r [byte], issue: &u [byte]) -> [heap] (buffer.Buffer, bool) {
+    let lines = proof_prompt.done_when(heap, issue);
+    var n = 0;
+    borrow lines as &lb in {
+        n = proof_prompt.count(buffer.bytes(lb));
+    }
+    buffer.drop(heap, lines);
+    return judged(heap, proof_prompt.proof_of(reply), n);
+}
+
+// How each case of the runner's lines ended, with what its last command printed. The lines of `cases` (a verdict alone) give an empty text.
+fn endings[&h, &f, &v, &w](heap: &!h Heap, fs: &f Fs(""), verdict: &v [byte], work: &w [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 4096);
+    var at = 0;
+    while at < len(verdict) {
+        let e = proof_prompt.line_end(verdict, at);
+        let line = verdict[at..e];
+        let tape = box_slice(heap, json.tape_len(line), 0);
+        borrow mut tape as &!tw in {
+            let tp = contents(tw);
+            if json.parse(line, tp) > 0 && json.is_object(tp, 0) {
+                let number = json.get(line, tp, 0, "case");
+                let run = json.get(line, tp, 0, "run");
+                if number >= 0 && run >= 0 && json.is_int(tp, number) && json.is_int(tp, run) && json.to_int(line, tp, number) > 0 && json.to_int(line, tp, run) > 0 {
+                    var name = buffer.push_nat(heap, buffer.append(heap, buffer.empty(heap, 32), "case-"), json.to_int(line, tp, number));
+                    name = buffer.push_nat(heap, buffer.append(heap, name, "."), json.to_int(line, tp, run));
+                    borrow name as &nb in {
+                        let (printed, ok) = read(heap, fs, work, buffer.bytes(nb), ".out");
+                        borrow printed as &pb in {
+                            out = proof_prompt.ended(heap, out, line, buffer.bytes(pb));
+                        }
+                        buffer.drop(heap, printed);
+                    }
+                    buffer.drop(heap, name);
+                }
+            }
+        }
+        unbox_slice(heap, tape);
+        at = e + 1;
+    }
+    return out;
+}
+
+// The last line of `text`.
+pub fn last_line[&t](text: &t [byte]) -> [] &t [byte] {
+    let t = proof_prompt.trimmed(text);
+    var a = len(t);
+    while a > 0 && int_of(t[a - 1]) != 10 {
+        a = a - 1;
+    }
+    return t[a..len(t)];
+}
+
+// Where the last component of the path `p` starts, after its last `/`; 1 for a path without one.
+pub fn last_component[&p](p: &p [byte]) -> [] int {
+    var at = len(p);
+    while at > 1 && int_of(p[at - 1]) != 47 {
+        at = at - 1;
+    }
+    return at;
+}
+
+// The prompt that gives a refused proof back: `prompt` (the first one), `reply`, `<sheets>/again.txt`, the last line of `verdict`, and what each
+// case's last command printed, which the runner left in `work`. False when the sheet could not be read.
+pub fn again[&h, &f, &s, &p, &r, &v, &w](heap: &!h Heap, fs: &f Fs(""), sheets: &s [byte], prompt: &p [byte], reply: &r [byte], verdict: &v [byte], work: &w [byte]) -> [heap, fs_read(""), file_read] (buffer.Buffer, bool) {
+    let (sheet, ok) = read(heap, fs, sheets, "again", ".txt");
+    var text = buffer.empty(heap, 1);
+    if ok {
+        let shown = endings(heap, fs, verdict, work);
+        borrow shown as &ob in {
+            borrow sheet as &sb in {
+                buffer.drop(heap, text);
+                text = proof_prompt.again(heap, prompt, reply, buffer.bytes(sb), last_line(verdict), buffer.bytes(ob));
+            }
+        }
+        buffer.drop(heap, shown);
+    }
+    buffer.drop(heap, sheet);
+    return (text, ok);
+}

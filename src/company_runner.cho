@@ -29,6 +29,8 @@ import forge.company_publish;
 import forge.company_pr_step;
 import forge.company_repo_steps;
 import forge.company_retry_step;
+import forge.company_proof_step;
+import forge.company_prove_step;
 import forge.company_request_step;
 import forge.company_review_step;
 import forge.company_review;
@@ -573,7 +575,7 @@ fn name_step[&i, &m](io: &!i Io, hm: &m company_manifest.Manifest, k: int, with_
 }
 
 // A `repo.review` step needs the price of the operator's review model before it is admitted: the price table is read here, then the step runs (company_review_step).
-fn review_dispatch[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], k: int, seq: int, existed: bool, before: company_budget.Usage, before_cost: int, needs: &n [byte], writer: bool) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
+fn review_dispatch[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &n](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], k: int, seq: int, existed: bool, before: company_budget.Usage, before_cost: int, needs: &n [byte], runner: company_step.Runner) -> [heap, exec_under, clock, poll, fs_read(""), fs_write(""), dir_read, dir_write, file_read, file_write, io_write, err_write] int {
     let ppath = company_cmd.under(heap, dir, company_manifest.price_table_of(hm));
     var code = company_step.exit_refused();
     borrow ppath as &pp in {
@@ -583,7 +585,10 @@ fn review_dispatch[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &n](heap: &!h Heap, f
             company_run_io.say(io, "step: ", company_manifest.step_id(hm, company_manifest.step_at(hm, k)));
         } else {
             borrow text as &tb in {
-                if writer {
+                let name = company_step.artifact_name(runner);
+                if bytes.equal(name, company_step.artifact_name(company_step.Runner::Proof)) {
+                    code = company_proof_step.proof_step(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, buffer.bytes(tb), k, seq, existed, before, before_cost, needs);
+                } else if bytes.equal(name, company_step.artifact_name(company_step.Runner::Request)) {
                     code = company_request_step.request_step(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, buffer.bytes(tb), k, seq, existed, before, before_cost, needs);
                 } else {
                     code = company_review_step.review_step(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, buffer.bytes(tb), k, seq, existed, before, before_cost, needs);
@@ -656,10 +661,16 @@ fn run_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &n, &z](heap: &!h Heap, fs: 
             return company_repo_steps.authority_step(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed);
         }
         company_step.Runner::Review => {
-            return review_dispatch(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed, before, before_cost, needs, false);
+            return review_dispatch(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed, before, before_cost, needs, company_step.Runner::Review);
         }
         company_step.Runner::Request => {
-            return review_dispatch(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed, before, before_cost, needs, true);
+            return review_dispatch(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed, before, before_cost, needs, company_step.Runner::Request);
+        }
+        company_step.Runner::Proof => {
+            return review_dispatch(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed, before, before_cost, needs, company_step.Runner::Proof);
+        }
+        company_step.Runner::Prove => {
+            return company_prove_step.prove_step(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed, needs);
         }
         company_step.Runner::Publish => {
             return company_repo_steps.publish_step(heap, fs, exec, clock, io, hm, dir, jpath, op, tp, k, seq, existed);

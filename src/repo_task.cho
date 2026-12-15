@@ -99,9 +99,9 @@ pub fn patch_file() -> [] &static [byte] {
 
 // Is `kind` one of the four kinds of `cancho-build --kind`, `copy` (no build; docs/request-step.md section 5), a selection check
 // (`select-bug`, `select-feature`, `select-refactor`: the build tool's `--select-only`, no model; docs/request-step.md section 8), or `retry` (docs/review-retry.md section 3: one more build from a review's items, built
-// with refactor's rules from the base plus the first patch, `prior.patch` in the execution directory)?
+// with refactor's rules from the base plus the first patch, `prior.patch` in the execution directory), or one of the four of the acceptance proof (`is_proof`)?
 pub fn kind_ok[&k](kind: &k [byte]) -> [] bool {
-    return bytes.equal(kind, "bug") || bytes.equal(kind, "feature") || bytes.equal(kind, "refactor") || bytes.equal(kind, "rename") || is_retry(kind) || is_copy(kind) || is_select(kind);
+    return bytes.equal(kind, "bug") || bytes.equal(kind, "feature") || bytes.equal(kind, "refactor") || bytes.equal(kind, "rename") || is_retry(kind) || is_copy(kind) || is_select(kind) || is_proof(kind);
 }
 
 // Is `kind` the request writer's selection check (docs/request-step.md section 8): one copy, `<ev>/base`, and the build tool asked only whether
@@ -125,7 +125,23 @@ pub fn is_copy[&k](kind: &k [byte]) -> [] bool {
     return bytes.equal(kind, "copy");
 }
 
+// Is `kind` one of the acceptance proof's (docs/company.md section 45)? `proof-build`: `<ev>/base` is made and the row's `proof` command builds its
+// tools; `proof-build-change`: the same with `<ev>/change.patch` applied to it first; `proof-base` and `proof-change`: the command runs
+// `<ev>/prover/proof.json` on what such a build left, and no copy is made. None of them runs the build tool or an agent.
+pub fn is_proof[&k](kind: &k [byte]) -> [] bool {
+    return is_proof_build(kind) || is_proof_run(kind);
+}
+
+pub fn is_proof_build[&k](kind: &k [byte]) -> [] bool {
+    return bytes.equal(kind, "proof-build") || bytes.equal(kind, "proof-build-change");
+}
+
+pub fn is_proof_run[&k](kind: &k [byte]) -> [] bool {
+    return bytes.equal(kind, "proof-base") || bytes.equal(kind, "proof-change");
+}
+
 // Is `kind` the retry's?
+
 pub fn is_retry[&k](kind: &k [byte]) -> [] bool {
     return bytes.equal(kind, "retry");
 }
@@ -306,6 +322,9 @@ pub fn known_code[&c](code: &c [byte]) -> [] &static [byte] {
     if bytes.equal(code, "suite-unavailable") {
         return "suite-unavailable";
     }
+    if bytes.equal(code, "proof-unavailable") {
+        return "proof-unavailable";
+    }
     return "";
 }
 
@@ -438,6 +457,31 @@ pub fn suite_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte
     b = buffer.append(heap, b, ".log\"; rm -rf \"$S\" \"$L\"; cp -R \"$E/fresh\" \"$S\" && (cd \"$S\" && patch -E -p1 -s -i \"$E/change.patch\") || { rm -rf \"$S\"; exit 3; }; (cd \"$S\" && ");
     b = buffer.append(heap, buffer.append(heap, b, command), ") > \"$L\" 2>&1; s=$?; rm -rf \"$S\"; case $s in 0) exit 0;; 1) exit 4;; esac; exit 5");
     return b;
+}
+
+// The acceptance proof's build (docs/company.md section 45): `<ev>/prover` is made new, with `built`, `texts` and `out` in it, the accepted patch is
+// applied to `<ev>/base` when `change`, and the row's `command` is run there with `build <ev>/prover`. Exit 0 built, 3 the directory could not be made, 4
+// the patch does not apply, 5 the command did not build.
+pub fn proof_build_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte], change: bool) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.empty(heap, 512), "exec 2>&1; E='", ev, "'; P=\"$E/prover\"; rm -rf \"$P\"; mkdir -p \"$P/built\" \"$P/texts\" \"$P/out\" || exit 3; ");
+    if change {
+        b = buffer.append(heap, b, "patch -E -p1 -s -F 0 -d \"$E/base\" -i \"$E/change.patch\" || exit 4; ");
+    }
+    b = cat3(heap, b, "cd \"$E/base\" || exit 3; ", command, " build \"$P\" || exit 5");
+    return b;
+}
+
+// One proof, `<ev>/prover/proof.json`, run on what the last build left: the row's `command` with `run <ev>/prover base` (or `change`), what it says on its
+// standard error in `<ev>/proof.err`. The exit code is the command's; 3 also when the copy is not there.
+pub fn proof_run_script[&h, &e, &c](heap: &!h Heap, ev: &e [byte], command: &c [byte], change: bool) -> [heap] buffer.Buffer {
+    var b = cat3(heap, buffer.empty(heap, 512), "E='", ev, "'; P=\"$E/prover\"; rm -rf \"$P/out\"; mkdir \"$P/out\" 2> /dev/null && cd \"$E/base\" || exit 3; ");
+    b = buffer.append(heap, buffer.append(heap, b, command), " run \"$P\" ");
+    if change {
+        b = buffer.append(heap, b, "change");
+    } else {
+        b = buffer.append(heap, b, "base");
+    }
+    return buffer.append(heap, b, " 2> \"$E/proof.err\"");
 }
 
 // What the suite's answer needs, kept before the regeneration of `derive` joins the patch: the build's own patch, `<ev>/first.patch`. What an

@@ -23,6 +23,7 @@
 #   repository layer    each question of src/repo_vcs.cho asked of a git and of a cancho vcs repository with the same files (tests/conformance/repo_vcs.sh)
 #   company review      `forge company run` of a repo.review step, the model reviewer's worker a stand-in (tests/conformance/company_review.sh)
 #   company request     `forge company run` of a repo.request step, the request writer's worker a stand-in (tests/conformance/company_request.sh)
+#   company proof       `forge company run` of the acceptance proof's two steps, the model a stand-in, the proofs' runner real (tests/conformance/company_proof.sh)
 #   company retry       `forge company run` of a retry step and its publish, the build tool and the reviewer stand-ins (tests/conformance/company_retry.sh)
 #   company blocked     a change blocked on a sibling: the claim held, the issue: gate, retry:, every refusal (tests/conformance/company_blocked.sh)
 #   company change add  `forge company change add` and the `admit:` gate end to end, every tag of the verb (tests/conformance/company_change_add.sh)
@@ -338,6 +339,12 @@ CANCHO="$C" sh tests/conformance/company_request.sh "$scratch/company-request" >
 cat "$scratch/company-request.out"
 if grep -q '^FAIL ' "$scratch/company-request.out"; then fail=1; fi
 
+echo "== forge company run of a flow with repo.proof and repo.prove (the change, publish and proof workers real, the model and the pull request's worker stand-ins: holds, fails, unsettled, given back, fewer than two, no tools, a changed list or proof, killed and run again, begun before, every refusal; tests/conformance/company_proof.sh)"
+mkdir "$scratch/company-proof" || exit 1
+CANCHO="$C" sh tests/conformance/company_proof.sh "$scratch/company-proof" > "$scratch/company-proof.out" || fail=1
+cat "$scratch/company-proof.out"
+if grep -q '^FAIL ' "$scratch/company-proof.out"; then fail=1; fi
+
 echo "== forge company run of a retry step, then its publish (the change and publish workers real, the build tool and the model reviewer's worker stand-ins: skipped, retried, stands on a stuck build and on a refused check, retry-step-invalid; tests/conformance/company_retry.sh)"
 mkdir "$scratch/company-retry" || exit 1
 CANCHO="$C" sh tests/conformance/company_retry.sh "$scratch/company-retry" > "$scratch/company-retry.out" || fail=1
@@ -518,7 +525,7 @@ fi
 
 echo "== docs: every rule tag the company code can print is in docs/company.md and docs/architecture.md"
 # An oracle from outside the program: the tags are the kebab-case string literals of the company files and the tool task (listed; workers/*.cho are left out: their literals include non-tag names).
-company_tags=$( { grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/company_budget.cho src/company_change.cho src/company_change_cmd.cho src/company_intake_cmd.cho src/company_issue.cho src/company_waiting.cho src/company_waiting_cmd.cho src/company_notify.cho src/notify_plan.cho src/company_check.cho src/company_cmd.cho src/company_derive.cho src/company_files.cho src/company_graph.cho src/company_manifest.cho src/company_needs.cho src/company_provision.cho src/company_run.cho src/company_runner.cho src/company_run_io.cho src/company_repo_steps.cho src/company_review_step.cho src/review_step.cho src/company_request_step.cho src/request_step.cho src/request_reply.cho src/request_build.cho src/operator_request.cho src/company_retry_step.cho src/retry_step.cho src/company_check_run.cho src/company_state.cho src/company_step.cho src/company_time.cho src/company_publish.cho src/publish_plan.cho src/step_run.cho src/tool_call.cho src/tool_task.cho src/repo_row.cho src/patch_check.cho src/repo_task.cho src/repo_call.cho src/company_authority.cho src/company_review.cho src/company_autopub.cho src/company_pr.cho src/company_pr_step.cho src/pr_plan.cho src/company_tick.cho src/tick_plan.cho src/company_shadow.cho src/shadow_plan.cho src/merge_policy.cho src/company_owners.cho src/company_owners_io.cho | tr -d '"'; echo "journal-corrupt event-malformed workspace-locked path-invalid" | tr ' ' '\n'; } | sort -u)
+company_tags=$( { grep -ho '"[a-z][a-z]*\(-[a-z][a-z]*\)\+"' src/company_budget.cho src/company_change.cho src/company_change_cmd.cho src/company_intake_cmd.cho src/company_issue.cho src/company_waiting.cho src/company_waiting_cmd.cho src/company_notify.cho src/notify_plan.cho src/company_check.cho src/company_cmd.cho src/company_derive.cho src/company_files.cho src/company_graph.cho src/company_manifest.cho src/company_needs.cho src/company_provision.cho src/company_run.cho src/company_runner.cho src/company_run_io.cho src/company_repo_steps.cho src/company_review_step.cho src/review_step.cho src/company_request_step.cho src/company_proof_step.cho src/company_prove_step.cho src/proof_step.cho src/proof_vote.cho src/operator_proof.cho src/request_step.cho src/request_reply.cho src/request_build.cho src/operator_request.cho src/company_retry_step.cho src/retry_step.cho src/company_check_run.cho src/company_state.cho src/company_step.cho src/company_time.cho src/company_publish.cho src/publish_plan.cho src/step_run.cho src/tool_call.cho src/tool_task.cho src/repo_row.cho src/patch_check.cho src/repo_task.cho src/repo_call.cho src/company_authority.cho src/company_review.cho src/company_autopub.cho src/company_pr.cho src/company_pr_step.cho src/pr_plan.cho src/company_tick.cho src/tick_plan.cho src/company_shadow.cho src/shadow_plan.cho src/merge_policy.cho src/company_owners.cho src/company_owners_io.cho | tr -d '"'; echo "journal-corrupt event-malformed workspace-locked path-invalid" | tr ' ' '\n'; } | sort -u)
 for t in $company_tags; do
   for d in docs/company.md docs/architecture.md; do
     if grep -qF "\`$t\`" "$d"; then :; else echo "FAIL docs: tag $t is not in $d"; fail=1; fi
