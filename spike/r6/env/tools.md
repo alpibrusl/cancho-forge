@@ -3,12 +3,13 @@ A script test of this repository is a cancho PROGRAM, tests/conformance/NAME.cho
 built and run as CI runs it:
 
     cancho build tests/conformance/NAME.cho dev/lib/*.cho contract/*.cho --std -o build/dev/NAME
-    build/dev/NAME --build /abs/path/of/build --strace /path/of/strace
+    build/dev/NAME --build /abs/path/of/build
 
-on Linux, in a container with no network. It passes when it exits 0; it exits 1 when a case fails (2 for bad usage).
+on Linux, in a container with no network. It passes when it exits 0; it exits 1 when a case fails (2 for bad usage). It is given
+`--build DIR` and nothing else (`--strace PATH` is added only for a program whose source holds the string "--strace").
 
 Write it in the shape of tests/conformance/dotdot_hint.cho, which you are shown whole: copy its imports, `usage`, `body` (which takes
-`--build DIR` and an optional `--strace PATH`) and `main` as they are, and change the module name, the comment at the top, the cases and
+`--build DIR` and nothing else: `n != 3` is bad usage) and `main` as they are, and change the module name, the comment at the top, the cases and
 the scratch directory's name. The first two lines are `edition 12;` and `module tests.NAME;`.
 
 What the program may use (read dev/lib/race.cho and dev/lib/judge.cho for the rest):
