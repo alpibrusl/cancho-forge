@@ -309,6 +309,12 @@ check "script tests: the tool is given --script-tests and the file" sh -c "grep 
 printf 'tests/conformance\nsh $SCRIPT_PATH -p $SCRIPT_NAME\ntests/conformance/h.py tests/conformance/one.py\n' > "$w/want.scr"
 check "script tests: the file is the directory, the command and the scripts shown" cmp -s "$w/want.scr" "$w/co-scr/steps/chg/ev/script.tests"
 check "script tests: a row without them gives the tool no such option" sh -c "! grep -q 'script-tests' '$w/co-ver/steps/chg/ev/work/args.txt'"
+# a row whose scripts are cancho programs ("cho": true): the file has a fourth line, `cho`
+mkrepo ck-cho; SCRIPTS='{"dir":"tests/conformance","command":"sh $SCRIPT_PATH","show":["tests/conformance/h.cho"],"cho":true}'; operator op-cho "$w/ck-cho"; SCRIPTS=; mkco co-cho "good"
+run "$w/co-cho" "$w/op-cho.json"
+check "cho script tests: the step is accepted" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out'"
+printf 'tests/conformance\nsh $SCRIPT_PATH\ntests/conformance/h.cho\ncho\n' > "$w/want.cho"
+check "cho script tests: the file has the fourth line cho" cmp -s "$w/want.cho" "$w/co-cho/steps/chg/ev/script.tests"
 mkrepo ck-scr2; SCRIPTS='{"dir":"src/x","command":"sh a"}'; operator op-scr2 "$w/ck-scr2"; SCRIPTS=
 refused scr2 operator-invalid good op-scr2 "" 1
 # the row's test environment (`env`, docs/company.md section 29): the operator's file, after the request the tool is given; one that is not
