@@ -1261,6 +1261,12 @@ A row of the operator file's `repos` may say that its repository has script test
   what a script test of this repository may assume: the variables `command` sets, which programs exist and which do not, how the
   repository's helpers start what they test. A plain absolute path (no `.` or `..` part, no empty part, no space, 2 to 512 bytes).
 
+* `cho` (optional; added 2026-12-17): `true` when the repository's scripts are cancho programs, the `.cho` files of `dir`, each with its own
+  `main`, which `command` builds and runs. The worker then writes a fourth line, `cho`, to `<ev>/script.tests`, and the build tool takes the
+  `.cho` files of `dir` as the scripts and refuses a script in another language (cancho-code `docs/repo-patch.md`, "Script tests", line 4).
+  Why: with Python as the only way to write a test of a program's `main`, the builder wrote Python tests into a cancho repository, which its
+  owner does not want; a cancho program run against the built tools is the same kind of test.
+
 Any other shape is `operator-invalid`.
 
 **The test environment goes after every request.** With `env`, Forge reads the file when a `repo.change` step of the row runs (a retry
