@@ -1,0 +1,89 @@
+edition 9;
+module forge.company_recheck;
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import std.json;
+import forge.company_check_run;
+import forge.company_cmd;
+import forge.company_files;
+import forge.company_manifest;
+import forge.company_run_io;
+import forge.company_state;
+import forge.company_step;
+import forge.patch_check;
+import forge.repo_row;
+
+// A retry re-checks the recorded patch first (docs/recheck.md). The first admission of a `repo.change` step after an approved
+// `retry:<step>` that freed a `check-failed` hold runs the step's check on the patch the journal recorded, and builds nothing: no
+// model call. Written: `company.step.rechecked` (the digest `sha`), `company.step.admitted`, then what the check says
+// (`company_check_run.check_and_accept`: accepted, or `check_failed` and held). A patch that is not there, not readable, or not
+// the one recorded is `artifact-invalid` (held); one the operator's bounds now refuse is `change-refused` with its `patch-...` tag.
+// The re-check is owed once per recorded patch: the next approved retry of a step held again builds, as before.
+//
+// `rel` is the step's directory beneath the company directory (`steps/<id>`), `evdir` its execution directory, `row` the
+// operator's row of the step's repository, `seq` the next record's number. 0 accepted, else the exit status of the refusal.
+pub fn recheck_step[&h, &f, &x, &c, &i, &m, &d, &j, &s, &t, &q, &r, &e](heap: &!h Heap, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, io: &!i Io, hm: &m company_manifest.Manifest, dir: &d [byte], jpath: &j [byte], op: &s [byte], tp: &t [int], step: company_manifest.Step, row: int, seq: int, existed: bool, sha: &q [byte], rel: &r [byte], evdir: &e [byte]) -> [heap, exec_under, exec_detached, clock, poll, fs_read(""), fs_write(""), dir_read, file_read, file_write, io_write] int {
+    let id = company_manifest.step_id(hm, step);
+    var code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.rechecked(heap, seq, id, sha), existed == false);
+    if code == 0 {
+        code = company_run_io.record_buffer(heap, fs, io, jpath, company_state.admitted(heap, seq + 1, id, rel), false);
+    }
+    if code != 0 {
+        return code;
+    }
+    company_run_io.say(io, "recheck: the patch recorded for step ", id);
+    company_run_io.say(io, "patch_sha256: ", sha);
+    let next = seq + 2;
+    let shown = buffer.append(heap, company_run_io.glue(heap, rel, "/ev/"), "change.patch");
+    let (patch, why) = company_files.read_artifact(heap, fs, evdir, "change.patch");
+    var now = buffer.empty(heap, 1);
+    if why == 0 {
+        borrow patch as &pb in {
+            buffer.drop(heap, now);
+            now = company_run_io.hex_of(heap, buffer.bytes(pb));
+        }
+    }
+    var same = false;
+    borrow now as &nb in {
+        same = why == 0 && bytes.equal(buffer.bytes(nb), sha);
+    }
+    buffer.drop(heap, now);
+    if same == false {
+        // not there or unreadable: the reader's reason; there but another patch: `artifact_not_recorded`
+        var reason = why;
+        if why == 0 {
+            reason = company_step.artifact_not_recorded();
+        }
+        borrow shown as &swb in {
+            code = company_run_io.refuse_artifact(heap, fs, io, jpath, id, buffer.bytes(swb), reason, next);
+        }
+        buffer.drop(heap, shown);
+        buffer.drop(heap, patch);
+        return code;
+    }
+    var verdict = patch_check.Verdict { code: 1, files: 0, added: 0 };
+    borrow patch as &pb in {
+        verdict = patch_check.check_with(buffer.bytes(pb), op, tp, json.get(op, tp, row, "publish_allow"), json.get(op, tp, row, "publish_deny"), repo_row.field_int(op, tp, row, "max_patch_files"), repo_row.field_int(op, tp, row, "max_patch_lines"), repo_row.derive_writes(op, tp, row));
+    }
+    buffer.drop(heap, patch);
+    if verdict.code != 0 {
+        buffer.drop(heap, shown);
+        return company_run_io.change_refused(heap, fs, io, jpath, id, patch_check.rule_name(verdict.code), next);
+    }
+    let artifact = company_cmd.under(heap, evdir, "change.patch");
+    borrow artifact as &ab in {
+        borrow shown as &wb in {
+            code = company_check_run.check_and_accept(heap, fs, exec, clock, io, dir, company_step.op_text(op, tp, "workers"), jpath, id, company_manifest.step_check(hm, step), buffer.bytes(ab), buffer.bytes(wb), evdir, "change.patch", next, company_step.op_ms(op, tp, "check_timeout_ms", check_timeout_default()));
+        }
+    }
+    buffer.drop(heap, artifact);
+    buffer.drop(heap, shown);
+    return code;
+}
+
+// The check's time limit when the operator file names none: the change step's (src/company_runner.cho, `check_timeout_default`).
+fn check_timeout_default() -> [] int {
+    return 600000;
+}

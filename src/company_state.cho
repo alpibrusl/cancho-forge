@@ -321,6 +321,19 @@ pub fn change_files[&h, &s, &r, &b, &t, &p](heap: &!h Heap, seq: int, step: &s [
     return closed(heap, w);
 }
 
+// A retry re-checks the patch the journal recorded instead of building again (docs/recheck.md): written before the re-check's admission.
+pub fn kind_rechecked() -> [] &static [byte] {
+    return "company.step.rechecked";
+}
+
+// Step `step` is re-checked on its recorded patch `patch_sha256` (docs/recheck.md section 2).
+pub fn rechecked[&h, &s, &p](heap: &!h Heap, seq: int, step: &s [byte], patch_sha256: &p [byte]) -> [heap] buffer.Buffer {
+    var w = opened(heap, seq, kind_rechecked(), step);
+    w = json.put_key(heap, w, "patch_sha256");
+    w = json.put_string(heap, w, patch_sha256);
+    return closed(heap, w);
+}
+
 // Step `step` was published as the commit `commit` on the branch `branch`.
 pub fn published[&h, &s, &b, &c](heap: &!h Heap, seq: int, step: &s [byte], branch: &b [byte], commit: &c [byte]) -> [heap] buffer.Buffer {
     var w = opened(heap, seq, kind_published(), step);
@@ -688,6 +701,74 @@ fn bump[&h, &k](heap: &!h Heap, ledger: map.Map[int], key: &k [byte], add: int) 
     return map.put(heap, ledger, key, clamp_add(now, add));
 }
 
+// ---- the re-check of a recorded patch (docs/recheck.md section 4): `r:<step id>` its state, `q:<step id>` where its digest is in `arts` -------------
+
+// Does step number `at` re-check its recorded patch on a retry? A `repo.change` step of a kind other than `retry` (whose name
+// src/retry_step.cho keeps: it imports this module).
+fn rechecks[&m](man: &m company_manifest.Manifest, at: int) -> [] bool {
+    if at < 0 || at >= company_manifest.step_count(man) {
+        return false;
+    }
+    let step = company_manifest.step_at(man, at);
+    return company_manifest.is_repo_change(step) && bytes.equal(company_manifest.step_change_kind(man, step), "retry") == false;
+}
+
+fn put_mark[&h, &n](heap: &!h Heap, ledger: map.Map[int], prefix: &static [byte], name: &n [byte], value: int) -> [heap] map.Map[int] {
+    var out = ledger;
+    let k = ledger_key(heap, prefix, name);
+    borrow k as &kb in {
+        out = map.put(heap, out, buffer.bytes(kb), value);
+    }
+    buffer.drop(heap, k);
+    return out;
+}
+
+fn mark_in[&h, &l, &n](heap: &!h Heap, ledger: &l map.Map[int], prefix: &static [byte], name: &n [byte]) -> [heap] int {
+    let k = ledger_key(heap, prefix, name);
+    var v = 0;
+    borrow k as &kb in {
+        v = map.get(ledger, buffer.bytes(kb), 0);
+    }
+    buffer.drop(heap, k);
+    return v;
+}
+
+// `r:<name>` back to 0 when it is set (an accepted step, or one held for a reason that is not its check's verdict).
+fn clear_mark[&h, &n](heap: &!h Heap, ledger: map.Map[int], name: &n [byte]) -> [heap] map.Map[int] {
+    var now = 0;
+    borrow ledger as &lb in {
+        now = mark_in(heap, lb, "r:", name);
+    }
+    if now == 0 {
+        return ledger;
+    }
+    return put_mark(heap, ledger, "r:", name, 0);
+}
+
+// Is a re-check owed to step number `i` (docs/recheck.md section 2)? Its patch's check failed, a person approved `retry:<id>` after
+// it, and it has not been re-checked: not accepted, not held, `r:` 2.
+pub fn recheck_owed[&h, &m, &s](heap: &!h Heap, man: &m company_manifest.Manifest, s: &s CompanyState, i: int) -> [heap] bool {
+    if i < 0 || i >= company_manifest.step_count(man) || accepted_at(s, i) || held_by_check(s, i) != 0 {
+        return false;
+    }
+    return mark_in(heap, s.chginfo, "r:", company_manifest.step_id(man, company_manifest.step_at(man, i))) == 2;
+}
+
+// The SHA-256 of the patch step number `i` re-checks, as the journal recorded it; empty when no re-check is owed.
+pub fn recheck_sha[&h, &m, &s](heap: &!h Heap, man: &m company_manifest.Manifest, s: &s CompanyState, i: int) -> [heap] &s [byte] {
+    let text = buffer.bytes(s.arts);
+    if recheck_owed(heap, man, s, i) == false {
+        return text[0..0];
+    }
+    let v = mark_in(heap, s.chginfo, "q:", company_manifest.step_id(man, company_manifest.step_at(man, i)));
+    let at = v / 4096;
+    let n = v % 4096;
+    if v <= 0 || at + n > len(text) {
+        return text[0..0];
+    }
+    return text[at..at + n];
+}
+
 // The part of a step id before its first dot (all of it when it has none): the change a derived step's id names.
 fn change_part[&i](id: &i [byte]) -> [] &i [byte] {
     var k = 0;
@@ -865,7 +946,14 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                         }
                         ad = map.put(heap, ad, id, seen + 1);
                         let who = company_graph.index_of(man, id);
-                        if who >= 0 && uses_model(company_manifest.step_at(man, who).role) {
+                        var was = 0;
+                        borrow inf as &ib in {
+                            was = mark_in(heap, ib, "r:", id);
+                        }
+                        if was == 4 {
+                            // a re-check's admission (docs/recheck.md section 3): no model call, not a model admission
+                            inf = put_mark(heap, inf, "r:", id, 3);
+                        } else if who >= 0 && uses_model(company_manifest.step_at(man, who).role) {
                             inf = ledger_step(heap, inf, man, who, 0, 1);
                         }
                     }
@@ -884,6 +972,7 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                             accepted[at] = true;
                         }
                         set_held(held, at, 0);
+                        inf = clear_mark(heap, inf, id);
                         ar = keep_artifact(heap, ar, art_at, at, line, tp, artifact, sha);
                     }
                 } else if bytes.equal(kind, kind_library()) {
@@ -895,6 +984,27 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                     let strings = json.is_string(tp, json.get(line, tp, 0, "repo")) && json.is_string(tp, json.get(line, tp, 0, "base")) && json.is_string(tp, json.get(line, tp, 0, "tree")) && json.is_string(tp, json.get(line, tp, 0, "patch_sha256"));
                     if named == false || strings == false || field(line, tp, 0, "files") < 0 || field(line, tp, 0, "added") < 0 {
                         rule = bad;
+                    } else if rechecks(man, company_graph.index_of(man, id)) {
+                        // the patch a later retry re-checks (docs/recheck.md section 4): its digest kept, `r:` 1
+                        let (q0, qs) = size_of(ar);
+                        let (q1, qe) = size_of(put_decoded(heap, q0, line, tp, json.get(line, tp, 0, "patch_sha256")));
+                        ar = q1;
+                        if qe - qs > 0 && qe - qs < 4096 {
+                            inf = put_mark(heap, inf, "q:", id, qs * 4096 + (qe - qs));
+                            inf = put_mark(heap, inf, "r:", id, 1);
+                        }
+                    }
+                } else if bytes.equal(kind, kind_rechecked()) {
+                    if named == false || json.is_string(tp, json.get(line, tp, 0, "patch_sha256")) == false {
+                        rule = bad;
+                    } else {
+                        var was = 0;
+                        borrow inf as &ib in {
+                            was = mark_in(heap, ib, "r:", id);
+                        }
+                        if was == 2 {
+                            inf = put_mark(heap, inf, "r:", id, 4);
+                        }
                     }
                 } else if bytes.equal(kind, kind_reviewed()) {
                     let word = json.get(line, tp, 0, "verdict");
@@ -1052,6 +1162,13 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                         set_held(held, at, 1);
                         set_held(scores, 2 * at, score);
                         set_held(scores, 2 * at + 1, total);
+                        var was = 0;
+                        borrow inf as &ib in {
+                            was = mark_in(heap, ib, "r:", id);
+                        }
+                        if was == 1 {
+                            inf = put_mark(heap, inf, "r:", id, 2);
+                        }
                     }
                 } else if bytes.equal(kind, kind_check_unavailable()) {
                     let why = json.get(line, tp, 0, "reason");
@@ -1072,6 +1189,7 @@ fn apply[&h, &l, &m, &a, &s, &k, &c, &y, &x](heap: &!h Heap, line: &l [byte], ex
                             code = 6;
                         }
                         set_held(held, company_graph.index_of(man, id), code);
+                        inf = clear_mark(heap, inf, id);
                     }
                 } else if bytes.equal(kind, company_blocked.kind_blocked()) || bytes.equal(kind, company_blocked.kind_claim_refused()) {
                     // a claim taken or refused (docs/blocked-on-sibling.md): its shape only; the hold is the check_unavailable record before it
