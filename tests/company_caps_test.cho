@@ -439,3 +439,180 @@ fn test_a_cap_approval_for_a_change_that_is_not_admitted_counts_for_nothing[&h](
     buffer.drop(heap, j);
     return 0;
 }
+
+// ---- a retry re-checks the recorded patch first (docs/recheck.md) --------------------------------------------------------------------------
+
+fn sha64() -> [] &static [byte] {
+    return "d350b76e733ddfc258ab23186e43c35b2fbe66afd987d1658a85ecb9fb67fc4e";
+}
+
+// The derived fix step admitted once, spending $3, its patch recorded and its check failed at 3/4.
+fn failed_once[&h](heap: &!h Heap) -> [heap] buffer.Buffer {
+    var j = buffer.empty(heap, 1024);
+    j = add(heap, j, company_state.admitted(heap, 2, "chg-0001.fix", "steps/chg-0001.fix"));
+    j = add(heap, j, spend(heap, 3, 3000000));
+    j = add(heap, j, company_state.change_files(heap, 4, "chg-0001.fix", "diff", "b", "t", sha64(), 3, 170));
+    j = add(heap, j, company_state.check_failed(heap, 5, "chg-0001.fix", 3, 4));
+    return j;
+}
+
+// Is a re-check owed to the derived fix step after `journal`, and is `sha` the digest it re-checks?
+fn owed[&h, &j, &x](heap: &!h Heap, journal: &j [byte], sha: &x [byte]) -> [heap] bool {
+    var yes = false;
+    let d = manifest_with(heap, "");
+    borrow d as &db in {
+        match company_manifest.parse(heap, buffer.bytes(db)) {
+            company_manifest.ManifestResult::Held(m) => {
+                let (m2, why) = company_manifest.extend(heap, m, derived());
+                test.assert_eq(why, 0);
+                borrow m2 as &mr in {
+                    // the manifest's own qa step accepted first, as `decide` writes it
+                    var full = add(heap, buffer.empty(heap, 512), company_state.accepted(heap, 1, "a", "steps/a/ev/report.json", "00"));
+                    full = buffer.append(heap, full, journal);
+                    borrow full as &fu in {
+                        let s = company_state.replay(heap, buffer.bytes(fu), mr);
+                        borrow s as &sr in {
+                            test.assert_eq(company_state.report_of(sr).rule, 0);
+                            let owes = company_state.recheck_owed(heap, mr, sr, 1);
+                            yes = owes && bytes.equal(company_state.recheck_sha(heap, mr, sr, 1), sha);
+                            test.assert(owes || len(company_state.recheck_sha(heap, mr, sr, 1)) == 0);
+                        }
+                        company_state.drop(heap, s);
+                    }
+                    buffer.drop(heap, full);
+                }
+                company_manifest.drop(heap, m2);
+            }
+            company_manifest.ManifestResult::Refused(r) => {
+                test.assert(false);
+            }
+        }
+    }
+    buffer.drop(heap, d);
+    return yes;
+}
+
+fn test_a_retry_after_a_failed_check_owes_a_recheck_of_the_recorded_patch[&h](heap: &!h Heap) -> [heap] int {
+    var j = failed_once(heap);
+    borrow j as &jb in {
+        // held, so nothing is owed yet
+        test.assert(owed(heap, buffer.bytes(jb), sha64()) == false);
+    }
+    j = add(heap, j, company_state.gate_decided(heap, 6, "retry:chg-0001.fix", "approved", "ana", "the check was wrong"));
+    borrow j as &jb in {
+        test.assert(owed(heap, buffer.bytes(jb), sha64()));
+        test.assert(owed(heap, buffer.bytes(jb), "00") == false);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_recheck_starts_past_the_change_cap_it_spends_nothing_of[&h](heap: &!h Heap) -> [heap] int {
+    var j = failed_once(heap);
+    j = add(heap, j, company_state.gate_decided(heap, 6, "retry:chg-0001.fix", "approved", "ana", "the check was wrong"));
+    borrow j as &jb in {
+        // $3 spent against a $3 cap: a build would be held, the re-check starts
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000), 1);
+        // and the lifetime budget spent does not hold it either
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), company_budget.dollars_to_micro(100)), 1);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_recheck_is_owed_once_and_the_next_retry_builds_under_the_caps[&h](heap: &!h Heap) -> [heap] int {
+    var j = failed_once(heap);
+    j = add(heap, j, company_state.gate_decided(heap, 6, "retry:chg-0001.fix", "approved", "ana", "the check was wrong"));
+    j = add(heap, j, company_state.rechecked(heap, 7, "chg-0001.fix", sha64()));
+    j = add(heap, j, company_state.admitted(heap, 8, "chg-0001.fix", "steps/chg-0001.fix"));
+    j = add(heap, j, company_state.check_failed(heap, 9, "chg-0001.fix", 3, 4));
+    j = add(heap, j, company_state.gate_decided(heap, 10, "retry:chg-0001.fix", "approved", "ana", "build it again"));
+    borrow j as &jb in {
+        test.assert(owed(heap, buffer.bytes(jb), sha64()) == false);
+        let code = decide(heap, buffer.bytes(jb), caps(0, 0, 0, 3, 0), 3000000);
+        test.assert_eq(code % 8, company_run.stop_change_cost());
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 4, 0), 3000000), 1);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_rechecks_admission_is_not_a_model_attempt[&h](heap: &!h Heap) -> [heap] int {
+    var j = failed_once(heap);
+    j = add(heap, j, company_state.gate_decided(heap, 6, "retry:chg-0001.fix", "approved", "ana", "the check was wrong"));
+    j = add(heap, j, company_state.rechecked(heap, 7, "chg-0001.fix", sha64()));
+    j = add(heap, j, company_state.admitted(heap, 8, "chg-0001.fix", "steps/chg-0001.fix"));
+    j = add(heap, j, company_state.check_failed(heap, 9, "chg-0001.fix", 3, 4));
+    j = add(heap, j, company_state.gate_decided(heap, 10, "retry:chg-0001.fix", "approved", "ana", "build it again"));
+    borrow j as &jb in {
+        // two admissions, one of them the re-check's: one attempt used of two, so the build starts
+        test.assert_eq(decide(heap, buffer.bytes(jb), caps(0, 0, 0, 0 - 1, 2), 0), 1);
+        let code = decide(heap, buffer.bytes(jb), caps(0, 0, 0, 0 - 1, 1), 0);
+        test.assert_eq(code % 8, company_run.stop_attempts());
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_hold_that_is_not_the_checks_verdict_owes_no_recheck[&h](heap: &!h Heap) -> [heap] int {
+    var j = buffer.empty(heap, 1024);
+    j = add(heap, j, company_state.admitted(heap, 2, "chg-0001.fix", "steps/chg-0001.fix"));
+    j = add(heap, j, company_state.change_files(heap, 3, "chg-0001.fix", "diff", "b", "t", sha64(), 3, 170));
+    j = add(heap, j, company_state.check_unavailable(heap, 4, "chg-0001.fix", "check-unavailable"));
+    j = add(heap, j, company_state.gate_decided(heap, 5, "retry:chg-0001.fix", "approved", "ana", "again"));
+    borrow j as &jb in {
+        test.assert(owed(heap, buffer.bytes(jb), sha64()) == false);
+    }
+    buffer.drop(heap, j);
+    // a check that failed with no patch recorded before it (a build that recorded none) owes none either
+    var k = buffer.empty(heap, 1024);
+    k = add(heap, k, company_state.admitted(heap, 2, "chg-0001.fix", "steps/chg-0001.fix"));
+    k = add(heap, k, company_state.check_failed(heap, 3, "chg-0001.fix", 0, 4));
+    k = add(heap, k, company_state.gate_decided(heap, 4, "retry:chg-0001.fix", "approved", "ana", "again"));
+    borrow k as &kb in {
+        test.assert(owed(heap, buffer.bytes(kb), sha64()) == false);
+    }
+    buffer.drop(heap, k);
+    return 0;
+}
+
+fn test_an_accepted_step_owes_no_recheck[&h](heap: &!h Heap) -> [heap] int {
+    var j = failed_once(heap);
+    j = add(heap, j, company_state.gate_decided(heap, 6, "retry:chg-0001.fix", "approved", "ana", "the check was wrong"));
+    j = add(heap, j, company_state.rechecked(heap, 7, "chg-0001.fix", sha64()));
+    j = add(heap, j, company_state.admitted(heap, 8, "chg-0001.fix", "steps/chg-0001.fix"));
+    j = add(heap, j, company_state.accepted(heap, 9, "chg-0001.fix", "steps/chg-0001.fix/ev/change.patch", sha64()));
+    borrow j as &jb in {
+        test.assert(owed(heap, buffer.bytes(jb), sha64()) == false);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}
+
+fn test_a_rechecked_record_without_its_digest_is_event_malformed[&h](heap: &!h Heap) -> [heap] int {
+    var j = buffer.empty(heap, 256);
+    j = buffer.append(heap, j, "{\"v\":1,\"seq\":1,\"kind\":\"company.step.rechecked\",\"task\":\"a\"}\n");
+    borrow j as &jb in {
+        let d = manifest_with(heap, "");
+        borrow d as &db in {
+            match company_manifest.parse(heap, buffer.bytes(db)) {
+                company_manifest.ManifestResult::Held(m) => {
+                    borrow m as &mr in {
+                        let s = company_state.replay(heap, buffer.bytes(jb), mr);
+                        borrow s as &sr in {
+                            test.assert(company_state.report_of(sr).rule != 0);
+                        }
+                        company_state.drop(heap, s);
+                    }
+                    company_manifest.drop(heap, m);
+                }
+                company_manifest.ManifestResult::Refused(r) => {
+                    test.assert(false);
+                }
+            }
+        }
+        buffer.drop(heap, d);
+    }
+    buffer.drop(heap, j);
+    return 0;
+}

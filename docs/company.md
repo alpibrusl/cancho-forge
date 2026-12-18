@@ -241,7 +241,9 @@ rejected gate can be approved later (a new entry, never an edit). Two kinds of g
 
 * a name in the manifest's `human_gates`;
 * **`retry:<step id>`** for a step of the manifest: the decision that lets the run start a step *held* by a failed or unavailable check
-  (section 8). Only an `approved` recorded **after** the hold frees it.
+  (section 8). Only an `approved` recorded **after** the hold frees it. For a `repo.change` step held by `check-failed` on a patch
+  the journal recorded, the first admission after it re-checks that patch and builds nothing (docs/recheck.md); a retry after that
+  builds again.
 
 Anything else is `refusal: gate-unknown`. Exit 0 recorded; 1 refused (`gate-unknown`, a manifest refusal, `journal-corrupt` with `line: N`,
 `workspace-locked` while a run holds the lock); 2 usage (fewer than one reason word, a verdict that is neither word, a reason over

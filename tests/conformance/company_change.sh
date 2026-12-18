@@ -9,7 +9,7 @@
 # was given (the checkout and the fresh copy unchanged), one case per refusal tag of the slice (patch-path-denied for a path outside
 # publish_allow and one inside publish_deny, patch-kind-invalid for a rename and a binary hunk, patch-too-large, patch-not-applicable,
 # repo-checkout-dirty, repo-checkout-changed, repo-pin-mismatch, repo-untracked-missing, suite-failed, suite-unavailable, repo-unconfigured, repo-kind-mismatch, operator-invalid), a lying worker (a
-# patch that applies and breaks the gate: check-failed, held, `retry:` frees it), runs that end without a claim, a build that hangs (its group
+# patch that applies and breaks the gate: check-failed, held, `retry:` frees it and re-checks the recorded patch first, docs/recheck.md), runs that end without a claim, a build that hangs (its group
 # killed), spend recorded, a patch edited after acceptance, publish refusing a change step, and a Forge killed in the middle of a change.
 # Prints `ok ...` / `FAIL ...` lines; exit 1 if any FAIL or a build failed.
 # Usage: CANCHO=path/to/cancho tests/conformance/company_change.sh <scratch directory, empty>
@@ -425,7 +425,35 @@ check "derive: a derive object with a key more is operator-invalid, with the rea
 unset DERIVE
 # ---- a lying worker: the patch applies, the repository's gate fails
 refused lie check-failed lie op-lie "$w/ck-lie" 13
-check "lie: score 1/2 and no company.step.accepted; retry:chg frees it and the step is admitted again" sh -c "grep -qx 'score: 1/2' '$w/out' && '$F' company decide '$w/co-lie' retry:chg approved again > /dev/null && '$F' company run '$w/co-lie' '$w/op-lie.json' > /dev/null 2>&1; [ \$(grep -c 'company.step.admitted' '$w/co-lie/company.journal') = 2 ]"
+check "lie: score 1/2 and no company.step.accepted" grep -qx 'score: 1/2' "$w/out"
+# ---- a retry re-checks the recorded patch first (docs/recheck.md): no build, the check run on the patch the journal recorded
+rm -f "$w/co-lie/steps/chg/ev/work/args.txt"
+"$F" company decide "$w/co-lie" retry:chg approved again > /dev/null
+run "$w/co-lie" "$w/op-lie.json"
+check "recheck: retry:chg re-checks the recorded patch: a rechecked record with its digest, admitted again, the build tool not run" sh -c "grep -qx 'recheck: the patch recorded for step chg' '$w/out' && [ \$(grep -c 'company.step.rechecked' '$w/co-lie/company.journal') = 1 ] && grep 'company.step.rechecked' '$w/co-lie/company.journal' | grep -q \"\$(grep 'company.step.change' '$w/co-lie/company.journal' | sed 's/.*patch_sha256\":\"\\([0-9a-f]*\\)\".*/\\1/')\" && [ \$(grep -c 'company.step.admitted' '$w/co-lie/company.journal') = 2 ] && [ ! -e '$w/co-lie/steps/chg/ev/work/args.txt' ]"
+check "recheck: the check still fails it: check-failed, score 1/2, exit 13, held" sh -c "[ \$(cat '$w/rc') = 13 ] && grep -qx 'score: 1/2' '$w/out' && ! grep -q 'company.step.accepted' '$w/co-lie/company.journal'"
+"$F" company decide "$w/co-lie" retry:chg approved build > /dev/null
+run "$w/co-lie" "$w/op-lie.json"
+check "recheck: owed once: the next retry builds again (the build tool runs, no second rechecked record)" sh -c "[ -e '$w/co-lie/steps/chg/ev/work/args.txt' ] && [ \$(grep -c 'company.step.rechecked' '$w/co-lie/company.journal') = 1 ] && [ \$(grep -c 'company.step.admitted' '$w/co-lie/company.journal') = 3 ]"
+# the check was what was wrong: fixed, the recorded patch is accepted with no build
+mkco co-rck lie
+run "$w/co-rck" "$w/op-lie.json"
+printf '#!/bin/sh\nt=$(mktemp -d) || exit 1\ncp -r "$2/fresh/." "$t/"\nif (cd "$t" && patch -p1 -s -i "$1") > /dev/null 2>&1; then echo "TOTAL 1/1"; else echo "TOTAL 0/1"; fi\nrm -rf "$t"\n' > "$w/co-rck/audit_change.sh"
+rm -f "$w/co-rck/steps/chg/ev/work/args.txt"
+"$F" company decide "$w/co-rck" retry:chg approved the check was wrong > /dev/null
+run "$w/co-rck" "$w/op-lie.json"
+check "recheck: a fixed check accepts the recorded patch: exit 0, accepted with the recorded digest, the build tool not run" sh -c "[ \$(cat '$w/rc') = 0 ] && grep -qx 'accepted: chg' '$w/out' && grep 'company.step.accepted' '$w/co-rck/company.journal' | grep -q \"\$(grep 'company.step.change' '$w/co-rck/company.journal' | sed 's/.*patch_sha256\":\"\\([0-9a-f]*\\)\".*/\\1/')\" && [ ! -e '$w/co-rck/steps/chg/ev/work/args.txt' ] && [ \$(grep -c 'company.step.change' '$w/co-rck/company.journal') = 1 ]"
+# a patch that is not the one recorded is refused, never checked
+mkco co-rcm lie
+run "$w/co-rcm" "$w/op-lie.json"
+printf '+one more line\n' >> "$w/co-rcm/steps/chg/ev/change.patch"
+"$F" company decide "$w/co-rcm" retry:chg approved again > /dev/null
+run "$w/co-rcm" "$w/op-lie.json"
+check "recheck: a patch that is not the recorded one is artifact-invalid (exit 14), not checked, not accepted" sh -c "[ \$(cat '$w/rc') = 14 ] && grep -qx 'refusal: artifact-invalid' '$w/out' && grep -qx 'reason: not the patch the journal recorded' '$w/out' && ! grep -q 'company.step.accepted' '$w/co-rcm/company.journal' && ! grep -q '^score:' '$w/out'"
+rm -f "$w/co-rcm/steps/chg/ev/change.patch"
+"$F" company decide "$w/co-rcm" retry:chg approved again > /dev/null
+run "$w/co-rcm" "$w/op-lie.json"
+check "recheck: after that hold the next retry builds (no second re-check)" sh -c "[ \$(grep -c 'company.step.rechecked' '$w/co-rcm/company.journal') = 1 ] && [ -e '$w/co-rcm/steps/chg/ev/change.patch' ]"
 
 # ---- runs that end without a claim: step-failed, nothing held, the next run admits the step again
 for m in stuck:change-stuck provider:change-provider-error usage:change-refused-args; do
