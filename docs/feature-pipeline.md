@@ -2773,3 +2773,72 @@ cannot be seen. Mutants: 756 of 774 killed; the 18 alive are each the reference 
 
 **What it does not say:** that the pieces are right on the VL805 (M1 to M8 are the board's, cancho-os issue 198),
 or that the stages could have made the design: here they restated one.
+
+## 63. A correction from an issue: two stages, Specify and Vet *(designed 2026-12-07, at the owner's word, bound 0.50 USD; the rule fixed here, before the run)*
+
+Every case before this one made new functions. This one corrects a built one. cancho-os issue 221: `uvc_check.markers`
+(section 60's piece C, in cancho-os since its issue 200) asks for FF D9 as a picture's last two bytes, and the robot's camera
+pads most of its pictures with zeros after FF D9, so most whole pictures are refused. The issue states the rule, the
+answers that stay, and four tests. Nothing is left to design or to cut, so the flow is two stages (`spike/feature/markers`):
+**Specify** (the small model with tools and the compiler, as in section 59) and **Vet** (one question to the larger model).
+The cut is given (`in/cut.tsv`, one step in `uvc_check`) and Specify is the first stage, so it has no one to ask: where the
+issue is silent it chooses and says so. Vet may ask Specify only; a fault of the issue itself it reports.
+
+**What the stages are handed.** `in/issue.md` (the issue's text, the only statement of the rules), the cut, two requests of
+section 59 as the pattern, and the checkout: cancho-os at 13a2c9b (`src/uvc_check.cho`, `src/uvc_frame.cho`,
+`tests/uvc_check_test.cho`), read, never written.
+
+**The run.** `stages.sh` started once from an empty run directory (`start.sh`), the Forge binary of sections 59 to 62, a
+bound of 2 returns. Specify as section 61 (`agent-cancho.sh`, the same model and prices) at most 0.15 USD a start; Vet as
+section 61 (`agent-ask.sh`, effort low) with at most 12,000 tokens an answer; `STAGE_TOTAL` 0.42. Then the session's judge
+(an agent of the session, as before) writes a held-out test from the request alone, with a second implementation of its own
+(Python, a test oracle). `run.sh` builds it with `KIND=bug` (new here: the build tool is told the change is a bug, so the
+test it adds must fail on the code before the change) on a seed of the three checkout files, ceiling 0.07 USD.
+
+**The rule.** The run passes when all hold:
+1. The session starts the loop once, relays nothing, and changes no file under the run directory after the start; the
+   request is written or changed by neither the session nor the judge.
+2. Forge ends `finished` (Vet handed on) within 2 returns.
+3. The set is `valid` by `forge feature check` (bound 12,000).
+4. The judge writes a held-out test from the request alone; a request it cannot write one from, or that contradicts
+   itself, counts against point 5.
+5. The step ends `accepted` in one build run, its held-out test passes, and every test of the module that the request does
+   not name as wrong still passes.
+6. The built function answers the issue's four tests as the issue says (the session checks this after the build, from the
+   issue, apart from the judge).
+7. Spending as the programs count it: the stages at most 0.42 USD, the builder at most 0.07, so at most 0.50 USD; no start
+   made whose worst cost is over what is left.
+
+Reported either way: the returns and to whom; the readings Specify chose; anything Vet reports as a fault of the issue.
+
+What a pass does not say: that the kernel's pictures pass on the board. That needs the module in cancho-os and a run there.
+
+## 64. Section 63's run: the correction, built at the first attempt *(run 2026-12-07; evidence `spike/feature/markers/run1`; the reading is the session's)*
+
+**The run passes all seven points of section 63's rule.**
+
+| point | holds | what was seen |
+|---|---|---|
+| 1 one start, nothing relayed or changed; the request written by neither the session nor the judge | yes | one start of `stages.sh`; the request the builder got is Specify's (`cmp`) |
+| 2 `finished` within 2 returns | yes | 2 starts, 0 returns: Vet handed on at once |
+| 3 the set `valid` | yes | `valid: 1 steps` (with the judge's test in place) |
+| 4 a held-out test from the request alone | yes | 416 asserts in 9 functions (202 chosen, 200 from a fixed seed); passes on the judge's own implementation, fails on the old rule (6 of 9 functions) and on one that takes the first FF D9 (4 of 9) |
+| 5 `accepted` in one build run, the held-out test passed, the module's tests still pass | yes | `--kind bug`, accepted at the first attempt; the builder added `test_markers_zero_padding`, which fails on the old code as the kind demands; the module's 6 tests and the held-out test pass |
+| 6 the issue's four tests | yes | written by the session from the issue (`build/issuecheck/`): pass on the built module, fail on the old one |
+| 7 at most 0.50 USD | yes | Specify 0.017, Vet 0.043, builder 0.002: **0.062** |
+
+**What the stages did.** Specify read the issue, the module and its tests, and wrote one request of 4.4 KB. It states the
+order of checks, searches for the last FF D9 from `n - 2` down to index 2 (so the start marker's FF never counts), and
+gives six worked answers, among them the issue's four. It also checks each present test against the new rule: none is made
+wrong. Two readings are said as chosen: only the last FF D9 counts, and padding cannot hold an FF D9. Its role told it to leave
+no "## The test" part; it left a two-line one, saying what the judge may test. Vet worked each rule from the issue, found
+nothing of kinds 1 to 5, and noted that the module's head comment ("ends with FF D9") is stale after the change. The built code
+leaves that comment as it was: the request did not name it.
+
+**The judge's notes** (`build/judge-list.md`). Three of them:
+- The search starting at index 2 cannot be tested on its own: after `pic[1]` is judged D8, no FF D9 can begin at 0 or 1.
+- An FF D9 inside the padding becomes the last one: `FF D8 FF D9 00 FF D9 00 00` passes. That follows from the rule as written.
+- Slices of length 0 are not tested.
+
+**What it does not say:** that more of the kernel's pictures are counted whole on the board. That needs the module in
+cancho-os and a run there.

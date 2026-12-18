@@ -1,0 +1,506 @@
+You are one stage of a pipeline that takes a feature from a sentence to tested code. Nobody answers you: there is no person and
+no other agent you can talk to. You have no tools: you cannot open a file or run anything. Every file you may read is below this
+text, each under a line `=== FILE <path> ===`. Your whole reply is taken by a script, as said at the end.
+
+# Your stage: VET
+
+This feature is a correction of a function that is already built. One stage ran before you, on a small model: SPECIFY, which
+wrote the request (`spec/01.md`): the only thing a small-model builder will be given, and the only thing the Judge, who never
+sees the issue, will write the tests from. The statement of the rules is the issue, `in/issue.md`. The module as it is now is
+`stub/src/uvc_check.cho` (Specify copied it from the checkout), and its present tests `tests/uvc_check_test.cho` are not below:
+Specify's notes (`out/specify.*.md`) say which of them, if any, the rule makes wrong. So a request that says something else
+than the issue becomes code and tests that agree with each other and are wrong. You are the reader.
+
+Work each rule out yourself from the issue's words and compare. Look for:
+1. a rule in the request that the issue contradicts, or that the issue does not give and that decides what a caller sees
+   (a rule Specify made up where the issue is silent is this kind, unless the request says plainly that it is a reading chosen);
+2. an input for which the issue gives an answer and the request gives none, or another (the issue's four tests among them);
+3. a request that contradicts itself: two checks that cannot both hold, an example that its own rules answer otherwise (work
+   it through the request's checks in their order);
+4. a request that cannot be built as it stands: a signature other than the module's, a rule that can trap (an index not
+   judged first), or a stub that Specify's notes do not say the compiler accepted;
+5. a fault of the ISSUE itself: a rule that contradicts another, or under which a caller is handed something wrong (say what).
+What is not a fault: style, a case you would have added that no rule of the issue turns on, the choice between two readings
+where the issue allows both and the request says which was taken.
+
+The lines after "What Forge asks of this run" are a first line and then lines of a word and a path: `write` is your report's
+file, `read` Specify's output (it is below), `ask <path>` a file by which you may send questions back to Specify INSTEAD of
+handing on, `before` what your own stage left the last time (a report, or an answer you were given). An ask is a return: every
+one is counted, the feature has a bound on them, and after the answer you run again. If you have a `before` file that is an
+answer, check first that what was asked is now right in the files below.
+- A fault of kind 1 to 4: ask `specify`. Each question gives the file, the words as they stand, what they must be, and the
+  issue's words that demand it. Ask for every such fault you found, in the one reply.
+- A fault of kind 5 only, or nothing: hand on, and put a fault of kind 5 in your report (there is no stage to ask about the
+  issue: a person reads it).
+
+Your reply, exactly:
+- first line: `HAND ON` or `ASK specify`;
+- then, after HAND ON, the report: `step 01: sound` and which rules you worked out; every lesser thing you saw and did not ask
+  about, with its place; any fault of kind 5; then one line `verdict: the request can be built from` or
+  `verdict: the request cannot be built from` with the reason;
+- or, after ASK, the questions, numbered;
+- last line: `END`.
+At most about 2,500 words.
+
+---
+What Forge asks of this run (paths are under the run directory):
+
+run vet.1
+write out/vet.1.md
+read out/specify.1.md
+ask asks/vet.1-to-specify.md
+
+
+=== FILE out/specify.1.md ===
+# Specify 01: uvc_check.markers zero padding
+
+## Step and function
+
+Step 01, `uvc_check`. The function changed: `pub fn markers[&p](pic: &p [byte], n: int) -> [] int`. The request is `spec/01.md`.
+
+## Readings chosen
+
+- The last FF D9 is searched from index 2 to n - 2 (downward). The FF of the start marker never counts as the end marker.
+- Every byte after the last FF D9, up to n - 1, must be 0; any non-zero byte refuses the picture with -3.
+- Answers -1 (bad n), -2 (no FF D8 start) and -3 (no FF D9, or a non-zero byte after it) are kept in that order of checks.
+- `size_ok`, `crc32`, `judge` and `uvc_frame` are not changed.
+
+## Present tests
+
+No present test is made wrong by the rule. Checked: `test_markers_oracle` (both the 6-byte pass and the 5-byte -3),
+`test_markers_start_and_length`, and `test_judge_rules` (through -41, -42, -43).
+
+## Stub compiler answer
+
+`cancho test --std stub/tests/x_test.cho stub/src/uvc_check.cho stub/src/uvc_frame.cho`, exit 0:
+
+```
+running 1 test
+test test_x ... ok
+
+test result: ok. 1 passed; 0 failed
+```
+
+## Files
+
+- `spec/01.md`
+- `stub/src/uvc_check.cho`, `stub/src/uvc_frame.cho` (the checkout's files as they are)
+- `stub/tests/x_test.cho`
+
+=== FILE in/issue.md ===
+# uvc_check.markers: allow the camera's zero padding after FF D9 (correction for Forge)
+
+`uvc_check.markers` (src/uvc_check.cho, built by Forge's feature pipeline for #194, brought in by #200) refuses most whole pictures from the robot's camera.
+
+## What it does now
+
+It answers -3 unless the last two bytes of the picture (`pic[n - 2]`, `pic[n - 1]`) are FF D9.
+
+## What the camera sends
+
+The camera pads its MJPEG pictures with zeros to a multiple of 8 bytes, so most pictures end FF D9 and then zeros (docs/uvc.md section 9):
+
+- Linux (`v4l2-ctl`, the same camera model on the Pi 5, MJPEG 320 x 240 at 5 a second): only 6 of 40 frames end exactly with FF D9. Every length is a multiple of 8.
+- The kernel on the Pi 4: 10 of 75 pictures end exactly with FF D9, and 26 of 193 in a longer run. Every length is a multiple of 8.
+
+The others are refused with -43 (-40 + -3 in `uvc_stream`), although they are whole: their CRC-32 matches Python's `zlib.crc32` and Pillow decodes them at 320 x 240.
+
+## The correction
+
+A picture passes when it starts FF D8 and its last FF D9 is followed by nothing but zero bytes, up to `n`. The rest of the contract stays the same: nothing written, no trap on any bytes, the same answers for everything else (-1 for a bad `n`, -2 for no FF D8, -3 when there is no FF D9 or a non-zero byte follows it).
+
+Tests to add, beside the existing ones:
+- FF D8 … FF D9 00 00 00 passes.
+- FF D8 … FF D9 00 01 is refused with -3.
+- A picture of only FF D8 and zeros is refused with -3.
+- FF D8 FF D9 with `n` = 4 still passes.
+
+## Where it goes
+
+This is a correction for Forge's pipeline (`forge/features/usb-cameras`), the way the module was made: a request, built and tested by cancho-code. It is not to be patched by hand in the kernel. Once it lands, `uvc_stream.markers_only` and `uvc_stream.checked` need no change.
+
+
+
+=== FILE spec/01.md ===
+# uvc_check.markers: allow zero padding after the end marker
+
+`src/uvc_check.cho`, module `uvc_check`: one function **changed**. Nothing else in the file is changed, and `src/uvc_frame.cho`
+(imported, not changed) stays as it is. The module stays pure: the effect row of every function is `[]`, and it imports only
+`uvc_frame`.
+
+## What `markers` answers now
+
+`markers(pic, n)` answers -1 when `n` is under 4 or over `len(pic)`; -2 when `pic[0]` is not 255 or `pic[1]` is not 216; -3 when
+`pic[n - 2]` is not 255 or `pic[n - 1]` is not 217; and 0 otherwise. So a picture passes only when its last two bytes are FF D9.
+
+That is wrong for the robot's camera. The camera pads each picture with zero bytes up to a multiple of 8, so a whole picture
+usually ends `FF D9` followed by zeros. Most real pictures are refused with -3 today although they are whole.
+
+## What `markers` must answer after the change
+
+A picture passes when it starts FF D8 and its **last FF D9 is followed by nothing but zero bytes, up to `n`**. Concretely,
+in this order:
+
+1. `n` under 4, or `n` over `len(pic)`: **-1** (as now).
+2. `pic[0]` is not 255 or `pic[1]` is not 216: **-2** (as now).
+3. Otherwise, look for the last position `i` with `2 <= i <= n - 2` such that `pic[i]` is 255 and `pic[i + 1]` is 217. If there
+   is none, **-3**. Search from `n - 2` downward, so the last one is found first; the search starts at index 2, so the FF of
+   the start marker (index 0) never counts.
+4. Otherwise, if any byte at index `i + 2` up to `n - 1` is not 0, **-3**. (Zero bytes after the FF D9 are the padding; any
+   non-zero byte after the last FF D9 refuses the picture.)
+5. Otherwise **0**.
+
+Every byte is compared as an unsigned value 0 to 255 (the type is `byte`; use `int_of(...)` as the module already does). Nothing
+is written and nothing traps: every index used is between 0 and `n - 1`, and `n` is already judged against `len(pic)` in step 1.
+
+Worked answers (`pic` holds the bytes shown, `n` is the count given):
+
+- `FF D8 ... FF D9 00 00 00`, n = length: **0** (passes).
+- `FF D8 ... FF D9 00 01`, n = length: **-3** (a non-zero byte follows the last FF D9).
+- `FF D8 00 00 00 00 00 00`, n = 8 (only FF D8 and zeros): **-3** (no FF D9).
+- `FF D8 FF D9`, n = 4: **0** (passes; the FF D9 is at 2 and 3, nothing follows).
+- `FF D8 00 00 FF`, n = 5: **-3** (no FF D9 before n - 1; the byte at n - 2 is 00 and the byte at n - 1 is FF, not D9).
+- `00 D8 FF D9`, n = 4: **-2** (as now).
+
+Two points are chosen where the issue is silent: an FF D9 that appears inside the picture before the last one does not matter
+(only the last FF D9 counts, and the bytes after it must be zero); and an FF byte followed by D9 that is itself part of the
+padding cannot occur, since padding is zero.
+
+The other answers of the module do not change: `size_ok`, `crc32`, and `judge` keep their code. `judge` calls `markers` and
+turns its -1, -2 and -3 into -41, -42 and -43 exactly as now.
+
+## Which answers stay as they are
+
+Everything not listed above stays the same. In particular: `markers` answers 0 for a picture that ends FF D9 with no padding
+(as now); -1 for a bad `n`; -2 for no FF D8 at the start.
+
+## Present tests
+
+The file `tests/uvc_check_test.cho` has tests that must still pass after the change; the rule above keeps all of them true:
+
+- `test_markers_oracle`: six bytes FF D8 00 00 FF D9 answer 0; `n` = 5 on the same bytes answers -3 (the byte at 3 is 00,
+  and no FF D9 ends before index 4). The bytes at 2 and 3 are not read for the start, and a corrupt middle still answers 0.
+- `test_markers_start_and_length`: a bad start answers -2; four bytes FF D8 FF D9 answer 0; `n` = 5 over a slice of length 4
+  answers -1; `n` = 3 and `n` = -1 answer -1.
+- `test_size_ok_rules`, `test_crc32_check_value`: no change.
+- `test_judge_rules`: the `judge` answers depend on `markers` only through -41, -42, -43. The picture with bytes FF D8 00 00 FF D9
+  passes (0); the picture with bytes 00 D8 00 00 FF D9 and count 6 still answers -42; a count of 3 still answers -41.
+
+No present test is made wrong by the rule.
+
+## The test
+
+The judge makes the tests from this request. The judge may test the worked answers above, zero padding of several lengths,
+a non-zero byte in the padding, a picture with no end marker, and the `n` checks.
+
+## The functions
+
+The function the step changes:
+
+```
+pub fn markers[&p](pic: &p [byte], n: int) -> [] int
+```
+
+=== FILE stub/src/uvc_check.cho ===
+edition 12;
+
+module uvc_check;
+import uvc_frame;
+
+// uvc_check.cho -- the markers of a delivered JPEG picture: it starts with FF D8 and ends with FF D9.
+
+// Judges the two markers of the picture `pic` of `n` bytes. Answers -1 when n is under 4 or over len(pic), -2 when byte 0 is not FF
+// or byte 1 is not D8, -3 when byte n-2 is not FF or byte n-1 is not D9, and 0 otherwise. Only the four marker bytes are read.
+// Nothing is written and nothing traps.
+pub fn markers[&p](pic: &p [byte], n: int) -> [] int {
+    if n < 4 {
+        return 0 - 1;
+    }
+    if n > len(pic) {
+        return 0 - 1;
+    }
+    if int_of(pic[0]) != 255 || int_of(pic[1]) != 216 {
+        return 0 - 2;
+    }
+    if int_of(pic[n - 2]) != 255 || int_of(pic[n - 1]) != 217 {
+        return 0 - 3;
+    }
+    return 0;
+}
+
+fn xor32(a: int, b: int) -> [] int {
+    var x = a;
+    var y = b;
+    var r = 0;
+    var pow = 1;
+    var i = 0;
+    while i < 32 {
+        if x % 2 != y % 2 {
+            r = r + pow;
+        }
+        x = x / 2;
+        y = y / 2;
+        pow = pow * 2;
+        i = i + 1;
+    }
+    return r;
+}
+
+// Judges the picture's byte count `n` against the size the stream says, `expected` (0 for a compressed picture, not judged).
+// Answers -2 when expected is under 0, 0 when expected is 0, 0 when n equals expected, and -1 otherwise. Nothing is written
+// and nothing traps.
+pub fn size_ok(n: int, expected: int) -> [] int {
+    if expected < 0 {
+        return 0 - 2;
+    }
+    if expected == 0 {
+        return 0;
+    }
+    if n == expected {
+        return 0;
+    }
+    return 0 - 1;
+}
+
+// Answers the CRC-32 (IEEE 802.3, reflected, bitwise) of the first `n` bytes of `pic`. Answers -1 when n is under 0 or over
+// len(pic), and otherwise the checksum as an int from 0 to 4294967295. Nothing is written and nothing traps.
+pub fn crc32[&p](pic: &p [byte], n: int) -> [] int {
+    if n < 0 || n > len(pic) {
+        return 0 - 1;
+    }
+    var reg = 4294967295;
+    var i = 0;
+    while i < n {
+        reg = xor32(reg, int_of(pic[i]));
+        var k = 0;
+        while k < 8 {
+            if reg % 2 == 1 {
+                reg = reg / 2;
+                reg = xor32(reg, 3988292384);
+            } else {
+                reg = reg / 2;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return 4294967295 - reg;
+}
+
+// Judges the picture held in the state block at `at` in `s` against its bytes `pic`, and on success writes the picture's CRC-32 to
+// out[at_out]. `expected` is the picture's size, or 0 for a compressed picture whose size is not judged. Answers -2 when expected is
+// under 0, the answer of uvc_frame.whole when that is -1 or -2, 6 when the picture is damaged, and 5 when its byte count is not expected.
+// Otherwise the state must be 3 (delivered) and the count inside pic and at_out inside out, or -5, -3 and -4. When expected is 0 the
+// markers are judged too, and a marker refusal answers -40 plus its answer (-41, -42, -43). Answers 0 and writes out[at_out] on success.
+// Nothing is written on any other answer, and nothing traps.
+pub fn judge[&s, &p, &o](s: &s [int], at: int, pic: &p [byte], expected: int, out: &!o [int], at_out: int) -> [] int {
+    if expected < 0 {
+        return 0 - 2;
+    }
+    let w = uvc_frame.whole(s, at, expected);
+    if w == 0 - 1 || w == 0 - 2 {
+        return w;
+    }
+    if w == 6 {
+        return 6;
+    }
+    if w == 5 {
+        return 5;
+    }
+    if s[at] != 3 {
+        return 0 - 5;
+    }
+    let n = s[at + 2];
+    if n < 0 || n > len(pic) {
+        return 0 - 3;
+    }
+    if at_out < 0 || at_out >= len(out) {
+        return 0 - 4;
+    }
+    if expected == 0 {
+        let r = markers(pic, n);
+        if r == 0 - 1 || r == 0 - 2 || r == 0 - 3 {
+            return 0 - 40 + r;
+        }
+    }
+    let c = crc32(pic, n);
+    out[at_out] = c;
+    return 0;
+}
+
+=== FILE stub/src/uvc_frame.cho ===
+edition 12;
+
+module uvc_frame;
+
+// uvc_frame.cho -- the header of one video payload: its length, and the flags that say what follows it.
+
+// Reads the payload of `n` bytes at the start of `p`. Writes m[0] the FID, m[1] the EOF bit and m[2] the ERR bit,
+// and answers the offset of the data (byte 0, the header's length). Answers -1 when n is not within p, -2 when n
+// is under 1, when byte 0 is under 2, or when byte 0 is over n, -3 when the header is too short for its flags (PTS
+// needs 6, SCR needs 8, both need 12), and -4 when m is shorter than 3. Nothing is written when it refuses.
+pub fn header[&p, &m](p: &p [byte], n: int, m: &!m [int]) -> [] int {
+    if n < 0 || n > len(p) {
+        return 0 - 1;
+    }
+    if n < 1 {
+        return 0 - 2;
+    }
+    let h = int_of(p[0]);
+    if h < 2 || h > n {
+        return 0 - 2;
+    }
+    let flags = int_of(p[1]);
+    let pts = flags / 4 % 2;
+    let scr = flags / 8 % 2;
+    var need = 2;
+    if pts == 1 {
+        need = need + 4;
+    }
+    if scr == 1 {
+        need = need + 6;
+    }
+    if h < need {
+        return 0 - 3;
+    }
+    if len(m) < 3 {
+        return 0 - 4;
+    }
+    m[0] = flags % 2;
+    m[1] = flags / 2 % 2;
+    m[2] = flags / 64 % 2;
+    return h;
+}
+
+// Appends `n` bytes of `src` from offset `from` into `pic`, at the word-2 offset of the state block at `at` in `s`,
+// and adds `n` to word 2. Answers 0. Answers -1 when the block is not inside s, -2 when from or n is under 0 or
+// from + n is over len(src), -3 when word 2 is under 0 or over len(pic), and -4 when the bytes do not fit, in which
+// case word 0 becomes 2 (damaged). Nothing is written on a refusal, except word 0 on -4.
+pub fn append[&s, &p, &q](s: &!s [int], at: int, pic: &!p [byte], src: &q [byte], from: int, n: int) -> [] int {
+    if at < 0 || at + 5 > len(s) {
+        return 0 - 1;
+    }
+    if from < 0 || n < 0 || from + n > len(src) {
+        return 0 - 2;
+    }
+    let used = s[at + 2];
+    if used < 0 || used > len(pic) {
+        return 0 - 3;
+    }
+    if used + n > len(pic) {
+        s[at] = 2;
+        return 0 - 4;
+    }
+    var i = 0;
+    while i < n {
+        pic[used + i] = src[from + i];
+        i = i + 1;
+    }
+    s[at + 2] = used + n;
+    return 0;
+}
+
+// Judges whether the picture of the state block at `at` in `s` is whole. Reads word 0 (the state) and word 2 (the bytes so far) only.
+// `expected` is the picture's size in bytes, and 0 means a compressed picture whose size is not judged. Answers 6 when the state is
+// damaged (2), else 1 when `expected` is 0 or the bytes so far equal it, else 5. Answers -1 when the block is not inside s, and -2
+// when expected is under 0. Nothing is written.
+pub fn whole[&s](s: &s [int], at: int, expected: int) -> [] int {
+    if at < 0 || at + 5 > len(s) {
+        return 0 - 1;
+    }
+    if expected < 0 {
+        return 0 - 2;
+    }
+    if s[at] == 2 {
+        return 6;
+    }
+    if expected == 0 || s[at + 2] == expected {
+        return 1;
+    }
+    return 5;
+}
+
+// Judges one video payload against the state block at `at` in `s`, and does what the payload does to the picture held there.
+// Every picture ends exactly once: delivered (the answer is its byte count) or dropped (word 3 grows and word 4 says why).
+// The answer says what became of this payload: a count when it ends a delivered picture, -10 when the picture is not yet
+// whole, and otherwise a refusal (-1, -2, -3, -5) or the reason the payload was dropped (-11, -12, -14, -15, -16).
+pub fn decide[&s, &p, &q](s: &!s [int], at: int, pic: &!p [byte], expected: int, fid: int, eof: int, err: int, src: &q [byte], from: int, n: int) -> [] int {
+    if at < 0 || at + 5 > len(s) {
+        return 0 - 1;
+    }
+    if s[at] < 0 || s[at] > 3 {
+        return 0 - 1;
+    }
+    if s[at + 2] < 0 || s[at + 2] > len(pic) {
+        return 0 - 1;
+    }
+    if from < 0 || n < 0 || from + n > len(src) {
+        return 0 - 2;
+    }
+    if expected < 0 {
+        return 0 - 3;
+    }
+    if fid < 0 || fid > 1 || eof < 0 || eof > 1 || err < 0 || err > 1 {
+        return 0 - 5;
+    }
+    if fid != s[at + 1] {
+        if s[at] == 1 {
+            drop_held(s, at, 7);
+        } else if s[at] == 2 {
+            drop_held(s, at, 6);
+        } else if s[at] == 3 {
+            s[at] = 0;
+        }
+    }
+    if s[at] == 3 {
+        return 0 - 12;
+    }
+    if s[at] == 2 {
+        if eof == 1 {
+            drop_held(s, at, 6);
+        }
+        return 0 - 16;
+    }
+    if s[at] == 0 {
+        if err == 1 {
+            return 0 - 11;
+        }
+        s[at] = 1;
+        s[at + 1] = fid;
+        s[at + 2] = 0;
+    }
+    if err == 1 {
+        s[at] = 2;
+        if eof == 1 {
+            drop_held(s, at, 6);
+        }
+        return 0 - 11;
+    }
+    let got = append(s, at, pic, src, from, n);
+    if got == 0 - 4 {
+        if eof == 1 {
+            drop_held(s, at, 6);
+        }
+        return 0 - 14;
+    }
+    if got < 0 {
+        return got;
+    }
+    if eof == 0 {
+        return 0 - 10;
+    }
+    if expected == 0 || s[at + 2] == expected {
+        s[at] = 3;
+        return s[at + 2];
+    }
+    drop_held(s, at, 5);
+    return 0 - 15;
+}
+
+// Ends the picture held at `at` in `s` as dropped for `reason`: word 3 grows by 1, word 4 is the reason, word 0 is 0.
+fn drop_held[&s](s: &!s [int], at: int, reason: int) -> [] int {
+    s[at + 3] = s[at + 3] + 1;
+    s[at + 4] = reason;
+    s[at] = 0;
+    return 0;
+}
